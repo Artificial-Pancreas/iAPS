@@ -1246,9 +1246,9 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
         guard let override = overrideStorage.fetchNumberOfOverrides(numbers: 10)
             .first(where: { override in
                 guard let overrideDate = override.date else { return false }
-                return override.succeeding != nil && abs(overrideDate.timeIntervalSince(date)) < 1
+                return override.succeedingPreset != nil && abs(overrideDate.timeIntervalSince(date)) < 1
             }),
-            override.succeeding != nil
+            override.succeedingPreset != nil
         else {
             return nil
         }

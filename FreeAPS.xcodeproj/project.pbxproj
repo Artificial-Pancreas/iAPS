@@ -364,6 +364,8 @@
 		B9CAAEFC2AE70836000F68BC /* branch.txt in Resources */ = {isa = PBXBuildFile; fileRef = B9CAAEFB2AE70836000F68BC /* branch.txt */; };
 		BA00D96F7B2FF169A06FB530 /* CGMStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C018D1680307A31C9ED7120 /* CGMStateModel.swift */; };
 		BA90041DC8991147E5C8C3AA /* CalibrationsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500371C09F54F89A97D65FDB /* CalibrationsRootView.swift */; };
+		BC8A86033099FC0900DE6B47 /* Override+Configuration.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8A86023099FC0900DE6B47 /* Override+Configuration.swift */; };
+		BC8A86053099FC1D00DE6B47 /* OverrideRelationshipTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8A86043099FC1D00DE6B47 /* OverrideRelationshipTests.swift */; };
 		BD2B464E0745FBE7B79913F4 /* NightscoutConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BF768BD6264FF7D71D66767 /* NightscoutConfigProvider.swift */; };
 		BD2FF1A02AE29D43005D1C5D /* CheckboxToggleStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD2FF19F2AE29D43005D1C5D /* CheckboxToggleStyle.swift */; };
 		BD7DA9A52AE06DFC00601B20 /* BolusCalculatorConfigDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD7DA9A42AE06DFC00601B20 /* BolusCalculatorConfigDataFlow.swift */; };
@@ -1067,6 +1069,8 @@
 		A0A48AE3AC813A49A517846A /* NightscoutConfigStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutConfigStateModel.swift; sourceTree = "<group>"; };
 		A401509D21F7F35D4E109EDA /* DataTableDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DataTableDataFlow.swift; sourceTree = "<group>"; };
 		A8630D58BDAD6D9C650B9B39 /* PumpConfigProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PumpConfigProvider.swift; sourceTree = "<group>"; };
+		A912B7D73AF1000000000001 /* OverrideRelationships.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = OverrideRelationships.xcdatamodel; sourceTree = "<group>"; };
+		A912B7D73AF1000000000002 /* SucceedingOverrideRelationships.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = SucceedingOverrideRelationships.xcdatamodel; sourceTree = "<group>"; };
 		AA01VOICE0001000000000001 /* SpeechRecognitionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechRecognitionService.swift; sourceTree = "<group>"; };
 		AA01VOICE0002000000000002 /* VoiceInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInputView.swift; sourceTree = "<group>"; };
 		AAFF91130F2FCCC7EBBA11AD /* BasalProfileEditorStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BasalProfileEditorStateModel.swift; sourceTree = "<group>"; };
@@ -1079,6 +1083,8 @@
 		B9B5C0607505A38F256BF99A /* CGMDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CGMDataFlow.swift; sourceTree = "<group>"; };
 		B9CAAEFB2AE70836000F68BC /* branch.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = branch.txt; sourceTree = SOURCE_ROOT; };
 		BA49538D56989D8DA6FCF538 /* TargetsEditorDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TargetsEditorDataFlow.swift; sourceTree = "<group>"; };
+		BC8A86023099FC0900DE6B47 /* Override+Configuration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Override+Configuration.swift"; sourceTree = "<group>"; };
+		BC8A86043099FC1D00DE6B47 /* OverrideRelationshipTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverrideRelationshipTests.swift; sourceTree = "<group>"; };
 		BD2FF19F2AE29D43005D1C5D /* CheckboxToggleStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckboxToggleStyle.swift; sourceTree = "<group>"; };
 		BD7DA9A42AE06DFC00601B20 /* BolusCalculatorConfigDataFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BolusCalculatorConfigDataFlow.swift; sourceTree = "<group>"; };
 		BD7DA9A62AE06E2B00601B20 /* BolusCalculatorConfigProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BolusCalculatorConfigProvider.swift; sourceTree = "<group>"; };
@@ -2263,16 +2269,17 @@
 		38A0362725ECF05300FCBB52 /* Storage */ = {
 			isa = PBXGroup;
 			children = (
-				38AEE75625F0F18E0013F05B /* CarbsStorage.swift */,
-				385CEAC325F2F154002D6D5B /* AnnouncementsStorage.swift */,
-				38A0363A25ECF07E00FCBB52 /* GlucoseStorage.swift */,
-				38FCF3FC25E997A80078B0D1 /* PumpHistoryStorage.swift */,
-				38F3B2EE25ED8E2A005C48AA /* TempTargetsStorage.swift */,
 				CE82E02428E867BA00473A9C /* AlertStorage.swift */,
+				385CEAC325F2F154002D6D5B /* AnnouncementsStorage.swift */,
+				38AEE75625F0F18E0013F05B /* CarbsStorage.swift */,
 				1956FB202AFF79E200C7B4FF /* CoreDataStorage.swift */,
-				198CED9C2B2E62940073032D /* OverrideStorage.swift */,
-				1982F7DA2BA6509D00EAFADE /* PumpStorage.swift */,
 				F29FC35C2E7F670000DC04FE /* CoreDataStorageGlucoseSaver.swift */,
+				38A0363A25ECF07E00FCBB52 /* GlucoseStorage.swift */,
+				BC8A86023099FC0900DE6B47 /* Override+Configuration.swift */,
+				198CED9C2B2E62940073032D /* OverrideStorage.swift */,
+				38FCF3FC25E997A80078B0D1 /* PumpHistoryStorage.swift */,
+				1982F7DA2BA6509D00EAFADE /* PumpStorage.swift */,
+				38F3B2EE25ED8E2A005C48AA /* TempTargetsStorage.swift */,
 			);
 			path = Storage;
 			sourceTree = "<group>";
@@ -2448,6 +2455,7 @@
 				38FCF3F125E9028E0078B0D1 /* Info.plist */,
 				38FCF3F825E902C20078B0D1 /* FileStorageTests.swift */,
 				F2A1C00130950A0100D6581E /* AIFoodAnalysisTests.swift */,
+				BC8A86043099FC1D00DE6B47 /* OverrideRelationshipTests.swift */,
 			);
 			path = FreeAPSTests;
 			sourceTree = "<group>";
@@ -3751,6 +3759,7 @@
 				F25D829B2F61AD51007AE22C /* AnalyzingPill.swift in Sources */,
 				A33352ED40476125EBAC6EE0 /* CREditorDataFlow.swift in Sources */,
 				17A9D0899046B45E87834820 /* CREditorProvider.swift in Sources */,
+				BC8A86033099FC0900DE6B47 /* Override+Configuration.swift in Sources */,
 				69B9A368029F7EB39F525422 /* CREditorStateModel.swift in Sources */,
 				38E44538274E411700EC9A94 /* Disk+[Data].swift in Sources */,
 				98641AF4F92123DA668AB931 /* CREditorRootView.swift in Sources */,
@@ -3925,6 +3934,7 @@
 				056EB47F2B4C8B3D00CDE36E /* SystemSoundsManager.swift in Sources */,
 				38FCF3F925E902C20078B0D1 /* FileStorageTests.swift in Sources */,
 				F2A1C00230950A0100D6581E /* AIFoodAnalysisTests.swift in Sources */,
+				BC8A86053099FC1D00DE6B47 /* OverrideRelationshipTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4675,9 +4685,11 @@
 		FEFA5C0D299F810B00765C17 /* Core_Data.xcdatamodeld */ = {
 			isa = XCVersionGroup;
 			children = (
+				A912B7D73AF1000000000002 /* SucceedingOverrideRelationships.xcdatamodel */,
+				A912B7D73AF1000000000001 /* OverrideRelationships.xcdatamodel */,
 				FEFA5C0E299F810B00765C17 /* Core_Data.xcdatamodel */,
 			);
-			currentVersion = FEFA5C0E299F810B00765C17 /* Core_Data.xcdatamodel */;
+			currentVersion = A912B7D73AF1000000000002 /* SucceedingOverrideRelationships.xcdatamodel */;
 			path = Core_Data.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

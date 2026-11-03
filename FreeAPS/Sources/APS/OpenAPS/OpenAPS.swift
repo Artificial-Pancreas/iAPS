@@ -921,15 +921,17 @@ final class OpenAPS {
                     }
 
                     // If there is a succeeding override preset, start new override
-                    if let nextID = cancel.id, os.otherEndTogglesOff(override: overrideArray.first) {
-                        let succeeding = os.activatePreset(nextID)
-                        useOverride = true
-                        if let succeedingOverride = succeeding.override, let name = succeeding.name {
+                    if let nextPreset = cancel.succeedingPreset, !nextPreset.isDeleted,
+                       os.otherEndTogglesOff(override: overrideArray.first)
+                    {
+                        let succeedingOverride = os.overrideFromPreset(nextPreset)
+                        useOverride = succeedingOverride.enabled
+                        if useOverride {
                             overrideArray = [succeedingOverride]
                             duration = (succeedingOverride.duration ?? 0) as Decimal
                             overrideTarget = (succeedingOverride.target ?? 0) as Decimal
                             unlimited = succeedingOverride.indefinite
-                            debug(.openAPS, "Succeeding Override \(name) now activated.")
+                            debug(.openAPS, "Succeeding Override \(nextPreset.name ?? "") now activated.")
                         }
                     }
                 }
@@ -940,7 +942,7 @@ final class OpenAPS {
                 {
                     useOverride = false
                     let activeOverride = overrideArray.first
-                    let presetName = os.isPresetName()
+                    let presetName = activeOverride?.preset?.name
                     if let duration = os.cancelProfile().duration, let activeOverride {
                         let nsString = presetName ??
                             (
@@ -967,7 +969,7 @@ final class OpenAPS {
                 {
                     useOverride = false
                     let activeOverride = overrideArray.first
-                    let presetName = os.isPresetName()
+                    let presetName = activeOverride?.preset?.name
                     if let duration = os.cancelProfile().duration, let activeOverride {
                         let nsString = presetName ??
                             (
@@ -989,7 +991,7 @@ final class OpenAPS {
                 {
                     useOverride = false
                     let activeOverride = overrideArray.first
-                    let presetName = os.isPresetName()
+                    let presetName = activeOverride?.preset?.name
                     if let duration = os.cancelProfile().duration, let activeOverride {
                         let nsString = presetName ??
                             (
@@ -1045,7 +1047,7 @@ final class OpenAPS {
             let maxIOB = overrideArray.first?.maxIOB ?? (preferences?.maxIOB ?? 0) as NSDecimalNumber
 
             var name = ""
-            if useOverride, overrideArray.first?.isPreset ?? false, let overridePreset = os.isPresetName() {
+            if useOverride, overrideArray.first?.isPreset ?? false, let overridePreset = overrideArray.first?.preset?.name {
                 name = overridePreset
             }
 

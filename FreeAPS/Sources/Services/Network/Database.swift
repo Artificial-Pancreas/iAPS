@@ -741,7 +741,7 @@ extension Database {
                 target: (item.target ?? 0) as Decimal,
                 uamMinutes: (item.uamMinutes ?? 0) as Decimal,
                 autoISF: autoISF,
-                succeeding: item.succeeding,
+                succeeding: item.succeedingPreset?.id,
                 endWIthNewCarbs: item.endWIthNewCarbs,
                 overrideAutoISF: item.overrideAutoISF,
                 glucoseOverrideThresholdActive: item.glucoseOverrideThresholdActive,

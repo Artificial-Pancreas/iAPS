@@ -33,7 +33,8 @@ extension Home {
 
         @FetchRequest(
             entity: Override.entity(),
-            sortDescriptors: [NSSortDescriptor(key: "date", ascending: false)]
+            sortDescriptors: [NSSortDescriptor(key: "date", ascending: false)],
+            predicate: NSPredicate(format: "isTemplate == NO")
         ) var fetchedPercent: FetchedResults<Override>
 
         @FetchRequest(
@@ -626,7 +627,7 @@ extension Home {
             HStack(spacing: 0) {
                 if let override = fetchedPercent.first {
                     if override.enabled {
-                        let consecutiveOverrideIllustration = (override.succeeding != nil) ?
+                        let consecutiveOverrideIllustration = (override.succeedingPreset != nil) ?
                             illustrateCombination(override: override) : nil
                         if override.isPreset {
                             let profile = fetchedProfiles.first(where: { $0.id == override.id })
@@ -670,7 +671,7 @@ extension Home {
         }
 
         private func illustrateCombination(override: Override) -> some View {
-            fetchedProfiles.first(where: { $0.id == override.succeeding }) != nil ?
+            override.succeedingPreset != nil ?
                 Image(systemName: "person.2.fill").symbolRenderingMode(.palette).foregroundStyle(.blue, .purple)
                 .padding(.horizontal, 2) :
                 nil

@@ -429,7 +429,7 @@ extension Home {
             let os = OverrideStorage()
             // Is there a saved Override?
             if let activeOveride = os.fetchLatestOverride().first {
-                let presetName = os.isPresetName()
+                let presetName = activeOveride.preset?.name
                 // Is the Override a Preset?
                 if let preset = presetName {
                     if let duration = os.cancelProfile().duration {
@@ -587,8 +587,8 @@ extension Home {
                 guard let self = self else { return }
                 self.data.latestOverride = self.provider.latestOverride()
 
-                if let or = self.data.latestOverride, or.enabled, let id = or.succeeding {
-                    self.data.consecutiveOverride = self.provider.consecutiveOverride(id)
+                if let or = self.data.latestOverride, or.enabled {
+                    self.data.consecutiveOverride = or.succeedingPreset
                 } else { self.data.consecutiveOverride = nil }
 
                 self.data.overrideHistory = self.provider.overrideHistory()

@@ -723,7 +723,7 @@ final class BaseAPSManager: APSManager, Injectable {
             // Command to Cancel Active Override
             if name.lowercased() == "cancel", isActive {
                 if let activeOveride = lastActiveOveride {
-                    let presetName = storage.isPresetName()
+                    let presetName = activeOveride.preset?.name
                     let nsString = presetName != nil ? presetName : activeOveride.percentage.formatted()
 
                     if let duration = storage.cancelProfile().duration {

@@ -519,7 +519,7 @@ extension BaseWatchManager: WCSessionDelegate {
                 return
             } else if overrideID == "cancel" {
                 if let activeOveride = storage.fetchLatestOverride().first, activeOveride.enabled {
-                    let presetName = storage.isPresetName()
+                    let presetName = activeOveride.preset?.name
                     let nsString = presetName != nil ? presetName : activeOveride.percentage.formatted()
 
                     if let duration = storage.cancelProfile().duration {
