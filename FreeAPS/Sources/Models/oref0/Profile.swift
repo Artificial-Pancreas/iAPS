@@ -12,7 +12,7 @@ struct Profile: Codable {
     var sensitivityRaisesTarget: Bool = false
     var resistanceLowersTarget: Bool = false
     var exerciseMode: Bool = false
-    var halfBasalExerciseTarget: Int = 0
+    var halfBasalExerciseTarget: Decimal = 0
     var maxCOB: Double = 0
     var skipNeutralTemps: Bool = false
     var min5mCarbImpact: Double = 0
@@ -29,7 +29,7 @@ struct Profile: Codable {
     var allowSMBWithHighTemptarget: Bool = false
     var maxSMBBasalMinutes: Double = 0
     var maxUAMSMBBasalMinutes: Double = 0
-    var smbInterval: Int = 0
+    var smbInterval: Decimal = 0
     var bolusIncrement: Double = 0
     var maxDeltaBGThreshold: Double = 0
     var curve: InsulinCurve
