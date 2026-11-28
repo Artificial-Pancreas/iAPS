@@ -245,3 +245,103 @@ final class LoopEventSpanTests: XCTestCase {
         XCTAssertTrue(result.singles.isEmpty)
     }
 }
+
+/// The oref `profile` result copies `half_basal_exercise_target` and `SMBInterval` from `Preferences`, where both are
+/// `Decimal`: a half-basal target entered in mmol/L is stored in mg/dL unrounded (8.5 mmol/L = 153.1531531531531).
+final class ProfileDecodingTests: XCTestCase {
+    private static let halfBasalKey = "half_basal_exercise_target"
+    private static let smbIntervalKey = "SMBInterval"
+
+    /// A complete profile JSON (every key `Profile` requires), with the two values written as the given number literals.
+    private func profileJSON(halfBasalExerciseTarget: String, smbInterval: String) throws -> Data {
+        let dynamicVariables = DynamicVariables(
+            average_total_data: 0,
+            weightedAverage: 0,
+            weigthPercentage: 0,
+            past2hoursAverage: 0,
+            date: Date(timeIntervalSince1970: 1_800_000_000),
+            isEnabled: false,
+            presetActive: false,
+            overridePercentage: 100,
+            useOverride: false,
+            duration: 0,
+            unlimited: false,
+            hbt: 160,
+            overrideTarget: 0,
+            smbIsOff: false,
+            advancedSettings: false,
+            isfAndCr: false,
+            isf: false,
+            cr: false,
+            basal: false,
+            smbIsAlwaysOff: false,
+            start: 0,
+            end: 0,
+            smbMinutes: 0,
+            uamMinutes: 0,
+            maxIOB: 0,
+            overrideMaxIOB: false,
+            preset: "",
+            autoISFoverrides: AutoISFsettings(),
+            aisfOverridden: false
+        )
+        let template = Profile(
+            halfBasalExerciseTarget: 987_654_321,
+            smbInterval: 123_456_789,
+            curve: .rapidActing,
+            carbRatios: .initial,
+            isfProfile: .initial,
+            bgTargets: .initial,
+            iaps: FreeAPSSettings(),
+            dynamicVariables: dynamicVariables
+        )
+        var json = try XCTUnwrap(String(data: JSONCoding.encoder.encode(template), encoding: .utf8))
+        for (key, placeholder, value) in [
+            (Self.halfBasalKey, "987654321", halfBasalExerciseTarget),
+            (Self.smbIntervalKey, "123456789", smbInterval)
+        ] {
+            let range = try XCTUnwrap(json.range(of: "\"\(key)\" : \(placeholder)"), "\(key) is not in the template")
+            json.replaceSubrange(range, with: "\"\(key)\" : \(value)")
+        }
+        return Data(json.utf8)
+    }
+
+    /// The number literal a profile is encoded with for `key`, as the JS side receives it.
+    private func encodedLiteral(_ key: String, of profile: Profile) throws -> String {
+        let json = try XCTUnwrap(String(data: JSONCoding.encoder.encode(profile), encoding: .utf8))
+        let line = try XCTUnwrap(
+            json.components(separatedBy: "\n").first { $0.contains("\"\(key)\" : ") },
+            "\(key) is not encoded"
+        )
+        return line.components(separatedBy: " : ")[1].trimmingCharacters(in: CharacterSet(charactersIn: ", "))
+    }
+
+    func testFractionalHalfBasalExerciseTargetDecodes() throws {
+        let data = try profileJSON(halfBasalExerciseTarget: "153.1531531531531", smbInterval: "3")
+        let profile = try JSONCoding.decoder.decode(Profile.self, from: data)
+
+        XCTAssertEqual(profile.halfBasalExerciseTarget, Decimal(string: "153.1531531531531"))
+        XCTAssertEqual(profile.smbInterval, 3)
+        XCTAssertEqual(try Double(encodedLiteral(Self.halfBasalKey, of: profile)), 153.1531531531531)
+    }
+
+    func testFractionalSMBIntervalDecodes() throws {
+        let data = try profileJSON(halfBasalExerciseTarget: "160", smbInterval: "3.5")
+        let profile = try JSONCoding.decoder.decode(Profile.self, from: data)
+
+        XCTAssertEqual(profile.smbInterval, Decimal(string: "3.5"))
+        XCTAssertEqual(profile.halfBasalExerciseTarget, 160)
+        XCTAssertEqual(try Double(encodedLiteral(Self.smbIntervalKey, of: profile)), 3.5)
+    }
+
+    func testWholeNumbersDecodeAndEncodeUnchanged() throws {
+        let data = try profileJSON(halfBasalExerciseTarget: "160", smbInterval: "3")
+        let profile = try JSONCoding.decoder.decode(Profile.self, from: data)
+
+        XCTAssertEqual(profile.halfBasalExerciseTarget, 160)
+        XCTAssertEqual(profile.smbInterval, 3)
+        // encoded as before the fields became Decimal: `160` and `3`, not `160.0`
+        XCTAssertEqual(try encodedLiteral(Self.halfBasalKey, of: profile), "160")
+        XCTAssertEqual(try encodedLiteral(Self.smbIntervalKey, of: profile), "3")
+    }
+}
