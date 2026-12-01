@@ -28,6 +28,7 @@ extension AddCarbs {
         @Published var edit = false
         @Published var ai = false
         @Published var mealViewMicronutrients = false
+        @Published var mealViewNote = false
 
         @Published var micronutrient: [MicronutrientValue] = []
 
@@ -46,6 +47,7 @@ extension AddCarbs {
             useFPUconversion = settingsManager.settings.useFPUconversion
             ai = settingsManager.settings.ai
             mealViewMicronutrients = settingsManager.settings.mealViewMicronutrients
+            mealViewNote = settingsManager.settings.mealViewNote
         }
 
         func add(_ continue_: Bool, fetch: Bool) {
