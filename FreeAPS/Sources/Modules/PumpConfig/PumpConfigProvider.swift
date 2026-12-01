@@ -22,7 +22,7 @@ extension PumpConfig {
         }
 
         func initialAlertNotAck() -> Bool {
-            deviceManager.alertHistoryStorage.recentNotAck().isNotEmpty
+            deviceManager.alertHistoryStorage.hasUnacknowledgedAlerts()
         }
     }
 }
