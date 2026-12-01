@@ -22,6 +22,13 @@ final class ServiceAssembly: Assembly {
         container.register(CalendarManager.self) { r in BaseCalendarManager(resolver: r) }
         container.register(HKHealthStore.self) { _ in HKHealthStore() }
         container.register(HealthKitManager.self) { r in BaseHealthKitManager(resolver: r) }
+        container.register(DeviceAlertManager.self) { r in
+            BaseDeviceAlertManager(
+                alertHistoryStorage: r.resolve(AlertHistoryStorage.self)!,
+                appCoordinator: r.resolve(AppCoordinator.self)!
+            )
+        }
+        container.register(UserNotificationCenterDelegate.self) { _ in UserNotificationCenterDelegate() }
         container.register(UserNotificationsManager.self) { r in BaseUserNotificationsManager(resolver: r) }
         container.register(WatchManager.self) { r in BaseWatchManager(resolver: r) }
         container.register(GarminManager.self) { r in BaseGarminManager(resolver: r) }
