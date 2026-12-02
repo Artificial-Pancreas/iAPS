@@ -23,6 +23,9 @@ struct FreeAPSSettings: JSON, Equatable {
     var carbsRequiredThreshold: Decimal = 10
     var animatedBackground: Bool = false
     var useFPUconversion: Bool = true
+    /// Convert a meal's fat and protein into future carb equivalents (Warsaw method). Off, the
+    /// macros are still saved with the meal but no carb-equivalent entries are created from them.
+    var fatProteinConversion: Bool = true
     var individualAdjustmentFactor: Decimal = 0.5
     var timeCap: Int = 8
     var minuteInterval: Int = 30
@@ -35,6 +38,9 @@ struct FreeAPSSettings: JSON, Equatable {
     var low: Decimal = 70
     var uploadStats: Bool = false
     var uploadLogs: Bool = false
+    /// Opt-in crash reports to open-iaps.app (Sharing screen). Independent of the other
+    /// sharing toggles: a crash report needs nothing else to be useful.
+    var uploadCrashReports: Bool = false
     var hours: Int = 6
     var xGridLines: Bool = true
     var yGridLines: Bool = true
@@ -93,6 +99,12 @@ struct FreeAPSSettings: JSON, Equatable {
     var skipGlucoseChart: Bool = false
     var birthDate = Date.distantPast
     var sexSetting: Int = 3
+    // Demographics — weight stored canonically in kg, height in cm (0 = unset).
+    // Display unit is a separate preference; default metric.
+    var weight: Decimal = 0
+    var height: Decimal = 0
+    var weightInLb: Bool = false
+    var heightInFtIn: Bool = false
     var displayDelta: Bool = false
     var profileID: String = "Hypo Treatment"
     var allowDilution: Bool = false
@@ -265,6 +277,10 @@ extension FreeAPSSettings: Decodable {
 
         if let useFPUconversion = try? container.decode(Bool.self, forKey: .useFPUconversion) {
             settings.useFPUconversion = useFPUconversion
+        }
+
+        if let fatProteinConversion = try? container.decode(Bool.self, forKey: .fatProteinConversion) {
+            settings.fatProteinConversion = fatProteinConversion
         }
 
         if let individualAdjustmentFactor = try? container.decode(Decimal.self, forKey: .individualAdjustmentFactor) {
@@ -578,6 +594,22 @@ extension FreeAPSSettings: Decodable {
             settings.sexSetting = sexSetting
         }
 
+        if let weight = try? container.decode(Decimal.self, forKey: .weight) {
+            settings.weight = weight
+        }
+
+        if let height = try? container.decode(Decimal.self, forKey: .height) {
+            settings.height = height
+        }
+
+        if let weightInLb = try? container.decode(Bool.self, forKey: .weightInLb) {
+            settings.weightInLb = weightInLb
+        }
+
+        if let heightInFtIn = try? container.decode(Bool.self, forKey: .heightInFtIn) {
+            settings.heightInFtIn = heightInFtIn
+        }
+
         if let displayDelta = try? container.decode(Bool.self, forKey: .displayDelta) {
             settings.displayDelta = displayDelta
         }
@@ -686,10 +718,6 @@ extension FreeAPSSettings: Decodable {
             settings.b30_duration = b30_duration
         }
 
-        if let b30_duration = try? container.decode(Decimal.self, forKey: .b30_duration) {
-            settings.b30_duration = b30_duration
-        }
-
         if let iobThresholdPercent = try? container.decode(Decimal.self, forKey: .iobThresholdPercent) {
             settings.iobThresholdPercent = iobThresholdPercent
         }
@@ -733,6 +761,10 @@ extension FreeAPSSettings: Decodable {
             settings.variableKetoProtect = variableKetoProtect
         }
 
+        if let ketoProtectBasalPercent = try? container.decode(Decimal.self, forKey: .ketoProtectBasalPercent) {
+            settings.ketoProtectBasalPercent = ketoProtectBasalPercent
+        }
+
         if let ketoProtectAbsolut = try? container.decode(Bool.self, forKey: .ketoProtectAbsolut) {
             settings.ketoProtectAbsolut = ketoProtectAbsolut
         }
@@ -755,6 +787,10 @@ extension FreeAPSSettings: Decodable {
 
         if let uploadLogs = try? container.decode(Bool.self, forKey: .uploadLogs) {
             settings.uploadLogs = uploadLogs
+        }
+
+        if let uploadCrashReports = try? container.decode(Bool.self, forKey: .uploadCrashReports) {
+            settings.uploadCrashReports = uploadCrashReports
         }
 
         if let nightTime = try? container.decode(NightTimeConfiguration.self, forKey: .nightTime) {

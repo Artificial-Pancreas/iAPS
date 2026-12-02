@@ -40,6 +40,11 @@ extension Home {
         @Published var errorMessage: String? = nil
         @Published var errorDate: Date? = nil
         @Published var bolusProgress: Decimal?
+        /// A published release newer than this build (from the daily version check), if any.
+        @Published var newerVersion: String?
+        @Published var showVersionBanner = false
+        @Published var showVersionAlert = false
+        let versionNumber = Bundle.main.releaseVersionNumber ?? ""
         @Published var bolusAmount: Decimal?
         @Published var eventualBG: Int?
         @Published var carbsRequired: Decimal?
@@ -73,7 +78,6 @@ extension Home {
         @Published var tddActualAverage: Decimal = 0
         @Published var skipGlucoseChart: Bool = false
         @Published var displayDelta: Bool = false
-        @Published var openAPSSettings: Preferences?
         @Published var maxIOB: Decimal = 0
         @Published var maxCOB: Decimal = 0
         @Published var autoisf = false
@@ -113,6 +117,7 @@ extension Home {
             displayYgridLines: true,
             thresholdLines: true,
             latestOverride: nil,
+            consecutiveOverride: nil,
             overrideHistory: [],
             minimumSMB: 0,
             insulinDIA: 7,
@@ -146,6 +151,53 @@ extension Home {
 
         func stopTimer() {
             timer.suspend()
+        }
+
+        /// Compare the stored version check against this build; a stale check is refreshed
+        /// right away rather than waiting for the loop's daily slot.
+        /// Recomputes the banner/alert from the stored version check. Called when Home comes
+        /// up, when the app returns to the foreground and whenever a new check is stored (the
+        /// view observes the VNr table), so it does not depend on a loop being enacted.
+        ///
+        /// A stored check older than 23 h is refreshed right away rather than waiting for the
+        /// loop's slot; fetchVersion itself allows one attempt an hour, success or not.
+        func refreshVersionNotice() {
+            let defaults = UserDefaults.standard
+            let stored = CoreDataStorage().fetchVNr()
+            if (stored?.date ?? .distantPast) < Date.now.addingTimeInterval(-23.hours.timeInterval) {
+                nightscoutManager.fetchVersion()
+            }
+            guard let main = stored?.nr, !main.isEmpty else {
+                newerVersion = nil
+                showVersionBanner = false
+                showVersionAlert = false
+                return
+            }
+            let offered = Version(main: main, dev: stored?.dev ?? "")
+                .offered(for: versionNumber, branch: Version.runningBranchName)
+            newerVersion = offered
+            showVersionBanner = offered != nil && defaults.string(forKey: IAPSconfig.versionBannerDismissed) != offered
+            if let offered {
+                if defaults.string(forKey: IAPSconfig.versionAlertShown) != offered {
+                    showVersionAlert = true
+                }
+            } else {
+                showVersionAlert = false
+            }
+        }
+
+        func acknowledgeVersionAlert() {
+            if let offered = newerVersion {
+                UserDefaults.standard.set(offered, forKey: IAPSconfig.versionAlertShown)
+            }
+            showVersionAlert = false
+        }
+
+        func dismissVersionBanner() {
+            if let offered = newerVersion {
+                UserDefaults.standard.set(offered, forKey: IAPSconfig.versionBannerDismissed)
+            }
+            showVersionBanner = false
         }
 
         override func subscribe() {
@@ -182,6 +234,8 @@ extension Home {
             manualTempBasal = apsManager.isManualTempBasal
             setStatusTitle()
             setupCurrentTempTarget()
+            // refreshVersionNotice() runs from the view's onAppear, after the build-expiration check,
+            // so on a cold launch the version alert is never flagged ahead of the expiration alert.
             data.smooth = settingsManager.settings.smoothGlucose
             maxValue = settingsManager.preferences.autosensMax
             data.lowGlucose = settingsManager.settings.low
@@ -378,18 +432,18 @@ extension Home {
                 let presetName = os.isPresetName()
                 // Is the Override a Preset?
                 if let preset = presetName {
-                    if let duration = os.cancelProfile() {
+                    if let duration = os.cancelProfile().duration {
                         // Update in Nightscout
                         nightscoutManager.editOverride(preset, duration, activeOveride.date ?? Date.now)
                     }
                 } else if activeOveride.isPreset { // Because hard coded Hypo treatment isn't actually a preset
-                    if let duration = os.cancelProfile() {
+                    if let duration = os.cancelProfile().duration {
                         nightscoutManager.editOverride("📉", duration, activeOveride.date ?? Date.now)
                     }
                 } else {
                     let nsString = activeOveride.percentage.formatted() != "100" ? activeOveride.percentage
                         .formatted() + " %" : "Custom"
-                    if let duration = os.cancelProfile() {
+                    if let duration = os.cancelProfile().duration {
                         nightscoutManager.editOverride(nsString, duration, activeOveride.date ?? Date.now)
                     }
                 }
@@ -410,23 +464,6 @@ extension Home {
                 setHBT.date = Date()
                 try? self.coredataContext.save()
             }
-        }
-
-        func fetchPreferences() {
-            let token = Token().getIdentifier()
-            let database = Database(token: token)
-            database.fetchPreferences("default")
-                .receive(on: DispatchQueue.main)
-                .sink { completion in
-                    switch completion {
-                    case .finished:
-                        debug(.service, "Preferences fetched from database. Profile: default")
-                    case let .failure(error):
-                        debug(.service, "Preferences fetched from database failed. Error: " + error.localizedDescription)
-                    }
-                }
-            receiveValue: { self.openAPSSettings = $0 }
-                .store(in: &lifetime)
         }
 
         private func setupGlucose() {
@@ -549,6 +586,11 @@ extension Home {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.data.latestOverride = self.provider.latestOverride()
+
+                if let or = self.data.latestOverride, or.enabled, let id = or.succeeding {
+                    self.data.consecutiveOverride = self.provider.consecutiveOverride(id)
+                } else { self.data.consecutiveOverride = nil }
+
                 self.data.overrideHistory = self.provider.overrideHistory()
             }
         }

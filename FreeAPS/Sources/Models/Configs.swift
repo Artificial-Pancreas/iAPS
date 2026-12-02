@@ -119,7 +119,26 @@ public enum IAPSconfig {
     static let id = "iAPS.identifier"
     static let version = "iAPS.version"
     static let newVersion = "iAPS.newVersion"
+    /// Drives the post-upgrade "review your settings" notice (UpgradeNoticeView). Distinct
+    /// from `newVersion`, which is a functional flag (forces a run, auto-cleared by stats upload).
+    static let showUpgradeNotice = "iAPS.showUpgradeNotice"
+    /// Set once the first-launch WelcomeView has been answered (New vs Existing user).
+    static let hasSeenWelcome = "iAPS.hasSeenWelcome"
+    /// Set once the one-time Sharing setup step (welcome step 2 / first-upgrade prompt) is done.
+    /// Defaults false so every existing user is walked through sharing once after upgrading.
+    static let hasSeenSharingSetup = "iAPS.hasSeenSharingSetup"
+    /// Set the first time the Sharing screen is shown on a build that offers crash
+    /// reporting. Upgrading users who never saw the option get the Sharing step once more.
+    static let hasSeenCrashReportOption = "iAPS.hasSeenCrashReportOption"
     static let inBolusView = "iAPS.inBolusView"
+    /// The newest published version the launch alert has already been shown for.
+    static let versionAlertShown = "iAPS.versionAlertShown"
+    /// The newest published version whose Home banner the user has dismissed.
+    static let versionBannerDismissed = "iAPS.versionBannerDismissed"
+    /// When the app last asked open-iaps.app for the published versions (success or not);
+    /// NightscoutManager.fetchVersion allows one attempt an hour, so an unreachable server does
+    /// not turn every Home appear or loop into another request.
+    static let versionCheckAttempted = "iAPS.versionCheckAttempted"
     static let statURL = URL(string: "https://submit.open-iaps.app")!
     /// Colors
     static let headerBackgroundLight = Color.gray.opacity(IAPSconfig.backgroundOpacity)

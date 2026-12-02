@@ -8,7 +8,9 @@ struct Statistics: JSON, Equatable {
     var Build_Number: String
     var Branch: String
     var CopyRightNotice: String
-    var Build_Date: Date
+    /// nil when the build date is unknown (no BUILD_DATE in branch.txt and an implausible bundle
+    /// mtime). The synthesized encoder then omits the key; open-iaps.app does not read it.
+    var Build_Date: Date?
     var Algorithm: String
     var AdjustmentFactor: Decimal
     var Pump: String
@@ -21,6 +23,7 @@ struct Statistics: JSON, Equatable {
     var id: String
     var dob: Date
     var sex: Int
+    var Memory: MemoryStats?
 
     init(
         created_at: Date,
@@ -30,7 +33,7 @@ struct Statistics: JSON, Equatable {
         Build_Number: String,
         Branch: String,
         CopyRightNotice: String,
-        Build_Date: Date,
+        Build_Date: Date?,
         Algorithm: String,
         AdjustmentFactor: Decimal,
         Pump: String,
@@ -42,7 +45,8 @@ struct Statistics: JSON, Equatable {
         Statistics: Stats,
         id: String,
         dob: Date,
-        sex: Int
+        sex: Int,
+        Memory: MemoryStats? = nil
     ) {
         self.created_at = created_at
         self.iPhone = iPhone
@@ -64,6 +68,7 @@ struct Statistics: JSON, Equatable {
         self.id = id
         self.dob = dob
         self.sex = sex
+        self.Memory = Memory
     }
 
     static func == (lhs: Statistics, rhs: Statistics) -> Bool {
@@ -97,6 +102,7 @@ extension Statistics {
         case id
         case dob
         case sex
+        case Memory
     }
 }
 

@@ -97,6 +97,7 @@ extension Bolus {
                             "0",
                             value: $state.amount,
                             formatter: formatter,
+                            autofocus: true,
                             liveEditing: true
                         )
                         Text(!(state.amount > state.maxBolus) ? "U" : "😵").foregroundColor(.secondary)
@@ -127,10 +128,12 @@ extension Bolus {
                     }
                 }
             }
-            .onDisappear {
+            .onAppear {
                 if !state.useCalc {
-                    state.notActive()
+                    state.viewActive()
                 }
+            }
+            .onDisappear {
                 if !state.useCalc {
                     state.notActive()
                 }

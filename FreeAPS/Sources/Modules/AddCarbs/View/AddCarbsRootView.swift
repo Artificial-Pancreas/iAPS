@@ -224,17 +224,19 @@ extension AddCarbs {
                         autofocus: true
                     )
 
-                    macroRow(
-                        title: "Fat",
-                        value: $state.fat,
-                        color: .blue
-                    )
+                    if state.useFPUconversion {
+                        macroRow(
+                            title: "Fat",
+                            value: $state.fat,
+                            color: .blue
+                        )
 
-                    macroRow(
-                        title: "Protein",
-                        value: $state.protein,
-                        color: .green
-                    )
+                        macroRow(
+                            title: "Protein",
+                            value: $state.protein,
+                            color: .green
+                        )
+                    }
 
                     if state.mealViewMicronutrients {
                         otherNutritionButton
@@ -757,14 +759,14 @@ extension AddCarbs {
 
             switch mode {
             case .image:
-                if state.ai {
-                    showFoodSearch(.camera)
-                }
+                showFoodSearch(.camera)
             case .barcode:
                 showFoodSearch(.barcodeScanner)
             case .presets:
                 foodSearchState.showingFoodSearch = true
                 foodSearchState.showSavedFoods = true
+            case .voice:
+                showFoodSearch(.voiceInput)
             default:
                 break
             }

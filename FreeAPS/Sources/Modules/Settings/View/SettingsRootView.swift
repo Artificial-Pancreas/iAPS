@@ -10,6 +10,7 @@ extension Settings {
         @State private var showShareSheet = false
         @State private var entity: String = "Readings"
         @State private var deletionAlert = false
+        @State private var simulateCrashAlert = false
 
         @FetchRequest(
             entity: VNr.entity(),
@@ -37,10 +38,12 @@ extension Settings {
                 }
                 header: {
                     VStack(alignment: .leading) {
-                        if let expirationDate = Bundle.main.profileExpiration {
+                        // Same date the expiry alert counts down to: the profile's for Xcode installs,
+                        // build date + 90 days for TestFlight (whose profile outlives the build by months).
+                        if Bundle.main.profileExpirationDate != nil {
                             Text(
                                 "iAPS v\(state.versionNumber) (\(state.buildNumber))\nBranch: \(state.branch) \(state.copyrightNotice)" +
-                                    "\nBuild Expires: " + expirationDate
+                                    "\nBuild Expires: " + BuildExpirationManager.shared.expirationDateText
                             ).textCase(nil)
                         } else {
                             Text(
@@ -48,8 +51,11 @@ extension Settings {
                             )
                         }
 
-                        if let latest = fetchedVersionNumber.first, let nr = latest.nr, nr > state.versionNumber {
-                            Text("Newer release availabe at GitHub: " + nr)
+                        if let latest = fetchedVersionNumber.first,
+                           let nr = Version(main: latest.nr ?? "", dev: latest.dev ?? "")
+                           .offered(for: state.versionNumber, branch: Version.runningBranchName)
+                        {
+                            Text(NSLocalizedString("Newer release available at GitHub: ", comment: "") + nr)
                                 .foregroundStyle(.orange).bold()
                                 .multilineTextAlignment(.leading)
                         }
@@ -137,6 +143,22 @@ extension Settings {
                                 HStack {
                                     Toggle("Max Override 400%", isOn: $state.extended_overrides)
                                 }
+
+                                HStack {
+                                    Text("Simulate a crash")
+                                    Button("Crash") { simulateCrashAlert = true }
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(.red)
+                                }
+                                .alert("Simulate a crash?", isPresented: $simulateCrashAlert) {
+                                    Button("Crash", role: .destructive) { CrashReportService.simulateCrash() }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: {
+                                    Text(
+                                        "iAPS will stop immediately and must be reopened. If \"Send crash reports\" is on in Sharing, the report is sent at the next start."
+                                    )
+                                }
                             }
                             Group {
                                 Text("Preferences")
@@ -214,6 +236,37 @@ extension Settings {
 
                             Group {
                                 NavigationLink("Delete CoreData database records", destination: clearView)
+                            }
+
+                            Group {
+                                // Re-arm the first-launch onboarding so it replays on the next app
+                                // start (the version check compares the version STRING, so re-signing
+                                // the same build won't re-trigger it on its own).
+                                HStack {
+                                    Text("Replay onboarding (new install)")
+                                    Button("Reset") {
+                                        let d = UserDefaults.standard
+                                        d.removeObject(forKey: IAPSconfig.version)
+                                        d.set(false, forKey: IAPSconfig.hasSeenWelcome)
+                                        d.set(false, forKey: IAPSconfig.hasSeenSharingSetup)
+                                        d.set(false, forKey: IAPSconfig.showUpgradeNotice)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .buttonStyle(.borderedProminent)
+                                }
+                                HStack {
+                                    Text("Replay onboarding (as upgrade)")
+                                    Button("Reset") {
+                                        // Stale version → isNewVersion() fires the upgrade branch on
+                                        // next launch (UpgradeNotice; New/Existing skipped). Then the
+                                        // Sharing step replays.
+                                        let d = UserDefaults.standard
+                                        d.set("reset", forKey: IAPSconfig.version)
+                                        d.set(false, forKey: IAPSconfig.hasSeenSharingSetup)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .buttonStyle(.borderedProminent)
+                                }
                             }
                         }
                     } header: { Text("Developer") }
