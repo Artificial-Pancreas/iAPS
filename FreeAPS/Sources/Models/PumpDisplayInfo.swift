@@ -27,7 +27,8 @@ struct PumpDisplayStatus: Equatable, Sendable {
     let battery: Battery?
     let deliveryIsUncertain: Bool
     let isSuspended: Bool
-    /// the temp basal the pump reports as running, nil when it reports none
+    /// the temp basal the pump reports as running, nil when it reports none.
+    /// Its rate is in DEVICE units, not adjusted for the insulin concentration: see `adjustedForConcentration`
     let tempBasal: TempBasalDisplay?
     let isBolusing: Bool
     let supportedBasalRates: [Double]
@@ -51,6 +52,16 @@ extension TempBasalDisplay {
         // the pump's rates are multiples of 0.001 U/hr at the finest: this drops the Double's binary noise
         let rate = Decimal((dose.unitsPerHour * 1000).rounded()) / 1000
         self.init(rate: rate, startDate: dose.startDate, endDate: dose.endDate)
+    }
+
+    /// The same temp basal with a device-units rate converted to insulin units (U200 = concentration 2.0).
+    /// Only for a rate that is in device units: one read from the pump history is already converted.
+    func adjustedForConcentration(_ concentration: Double) -> TempBasalDisplay {
+        TempBasalDisplay(
+            rate: DoseEntry.fromDeviceUnits(Double(rate), concentration: concentration),
+            startDate: startDate,
+            endDate: endDate
+        )
     }
 }
 
