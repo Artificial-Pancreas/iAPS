@@ -345,3 +345,38 @@ final class ProfileDecodingTests: XCTestCase {
         XCTAssertEqual(try encodedLiteral(Self.smbIntervalKey, of: profile), "3")
     }
 }
+
+final class TempBasalDisplayConcentrationTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func tempBasal(_ rate: String) -> TempBasalDisplay {
+        TempBasalDisplay(rate: Decimal(string: rate)!, startDate: start, endDate: start.addingTimeInterval(.minutes(30)))
+    }
+
+    func testStandardConcentrationLeavesTheRate() {
+        XCTAssertEqual(tempBasal("1.35").adjustedForConcentration(1).rate, Decimal(string: "1.35"))
+        XCTAssertEqual(tempBasal("0").adjustedForConcentration(1).rate, 0)
+    }
+
+    func testU200DoublesTheRate() {
+        XCTAssertEqual(tempBasal("1.5").adjustedForConcentration(2).rate, 3)
+        XCTAssertEqual(tempBasal("0").adjustedForConcentration(2).rate, 0)
+    }
+
+    func testFractionalRateAtU200() {
+        XCTAssertEqual(tempBasal("0.35").adjustedForConcentration(2).rate, Decimal(string: "0.7"))
+        XCTAssertEqual(tempBasal("0.025").adjustedForConcentration(2).rate, Decimal(string: "0.05"))
+    }
+
+    func testDilutedInsulinHalvesTheRate() {
+        XCTAssertEqual(tempBasal("1.3").adjustedForConcentration(0.5).rate, Decimal(string: "0.65"))
+    }
+
+    func testDatesAreUntouched() {
+        let original = tempBasal("0.35")
+        let adjusted = original.adjustedForConcentration(2)
+        XCTAssertEqual(adjusted.startDate, original.startDate)
+        XCTAssertEqual(adjusted.endDate, original.endDate)
+        XCTAssertEqual(original.adjustedForConcentration(1), original)
+    }
+}

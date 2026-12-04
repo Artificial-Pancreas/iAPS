@@ -42,6 +42,8 @@ extension Home {
         @Published var tempRateEndDate: Date?
         /// the pump manager's latest status; nil until it reports one, and without a pump
         private var pumpStatus: PumpDisplayStatus?
+        /// the insulin concentration setting (1 = U100): the pump status reports its temp basal in device units
+        private var insulinConcentration: Double = 1
         /// what the pump history says is running: shown only while there is no pump status
         private var historyTempBasal: TempBasalDisplay?
         private var historyPumpSuspended = false
@@ -165,6 +167,7 @@ extension Home {
 
             pumpHistory = appCoordinator.pumpHistory.value.reversed()
             pumpStatus = appCoordinator.pumpStatus.value
+            insulinConcentration = await coreDataStorage.insulinConcentration().concentration
 
             cgmSensorDays = appCoordinator.cgmStatus.value?.sensorDays
 
@@ -341,7 +344,10 @@ extension Home {
             if pumpStatus == nil {
                 setupPump = false
             }
+            // assigned before the await below, so that two updates in a row cannot land out of order
             self.pumpStatus = pumpStatus
+            // no bus signal for a concentration change: re-read with every pump status
+            insulinConcentration = await coreDataStorage.insulinConcentration().concentration
             updateBasalDisplay()
         }
 
@@ -487,8 +493,10 @@ extension Home {
         /// the pump history arrives later and goes stale. The history's values stand in until the first status.
         private func updateBasalDisplay() {
             if let pumpStatus {
-                tempRate = pumpStatus.tempBasal?.rate
-                tempRateEndDate = pumpStatus.tempBasal?.endDate
+                // device units -> insulin units; the history's rate below is already converted
+                let tempBasal = pumpStatus.tempBasal?.adjustedForConcentration(insulinConcentration)
+                tempRate = tempBasal?.rate
+                tempRateEndDate = tempBasal?.endDate
                 pumpSuspended = pumpStatus.isSuspended
             } else {
                 tempRate = historyTempBasal?.rate
