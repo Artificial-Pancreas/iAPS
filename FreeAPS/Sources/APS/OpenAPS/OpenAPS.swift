@@ -10,7 +10,7 @@ actor OpenAPS: Sendable {
     private let settingsManager: SettingsManager
     private let appCoordinator: AppCoordinator
 
-    private let orefEngine: OrefAlgorithm = WebKitOrefEngine()
+    private let orefEngine: OrefAlgorithm = OrefAlgorithmRouter()
 
     init(
         storage: FileStorage,

@@ -1,0 +1,664 @@
+@testable import FreeAPS
+import OrefEngine
+import os
+import XCTest
+
+final class OrefAlgorithmRouterTests: XCTestCase {
+    // MARK: - Fakes
+
+    private struct FakeError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private final class Calls: Sendable {
+        private let names = OSAllocatedUnfairLock(initialState: [String]())
+
+        func add(_ name: String) { names.withLock { $0.append(name) } }
+        var all: [String] { names.withLock { $0 } }
+    }
+
+    private struct FakeJavaScript: OrefAlgorithm {
+        let calls = Calls()
+        var profile: Result<Profile, FakeError>
+        /// what every other function that returns a profile gives
+        var otherProfile: Profile
+
+        func makeProfile(
+            preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
+            basalProfile _: [BasalProfileEntry], isf _: InsulinSensitivities, carbRatio _: CarbRatios,
+            tempTargets _: [TempTarget], model _: String, autotune _: Profile?, freeaps _: FreeAPSSettings,
+            dynamicVariables _: DynamicVariables, settings _: OrefSettings, clock _: Date
+        ) async throws -> Profile {
+            calls.add("profile")
+            return try profile.get()
+        }
+
+        func iob(
+            profile _: Profile, pumpHistory _: [PumpHistoryEvent], autosens _: Autosens?, clock _: Date
+        ) async throws -> [IOBEntry] {
+            calls.add("iob")
+            return []
+        }
+
+        func meal(
+            profile _: Profile, pumpHistory _: [PumpHistoryEvent], basalProfile _: [BasalProfileEntry],
+            carbs _: [CarbsEntry], glucose _: [OrefGlucoseRecord], temporaryCarbs _: CarbsEntry?, clock _: Date
+        ) async throws -> RecentCarbs {
+            calls.add("meal")
+            return OrefAlgorithmRouterTests.recentCarbs
+        }
+
+        func autotune(
+            profile _: Profile, pumpProfile _: Profile, pumpHistory _: [PumpHistoryEvent],
+            glucose _: [OrefGlucoseRecord], carbs _: [CarbsEntry], categorizeUamAsBasal _: Bool,
+            tuneInsulinCurve _: Bool, previousAutotuneResult _: Profile
+        ) async throws -> Profile {
+            calls.add("autotune")
+            return otherProfile
+        }
+
+        func determineBasal(
+            profile _: Profile, glucose _: [OrefGlucoseRecord], pumpHistory _: [PumpHistoryEvent],
+            currentTemp _: TempBasal, iob _: [IOBEntry], autosens _: Autosens?, meal _: RecentCarbs,
+            microBolusAllowed _: Bool, reservoir _: Decimal, clock _: Date
+        ) async throws -> Suggestion {
+            calls.add("determineBasal")
+            return Suggestion(
+                reason: "fake", insulinReq: nil, eventualBG: nil, sensitivityRatio: nil, iob: nil, cob: nil,
+                carbsReq: nil, bg: nil, reservoir: nil
+            )
+        }
+
+        func autosens(
+            profile _: Profile, glucose _: [OrefGlucoseRecord], pumpHistory _: [PumpHistoryEvent],
+            basalProfile _: [BasalProfileEntry], carbs _: [CarbsEntry], tempTargets _: [TempTarget]
+        ) async throws -> Autosens {
+            calls.add("autosens")
+            return Autosens(ratio: 1, newisf: nil)
+        }
+
+        func autosISF(
+            profile _: Profile, glucose _: [OrefGlucoseRecord], glucoseFast _: [OrefGlucoseRecord]?,
+            iob _: [IOBEntry], autosens _: Autosens?, pumpHistory _: [PumpHistoryEvent], clock _: Date
+        ) async throws -> Profile {
+            calls.add("autosISF")
+            return otherProfile
+        }
+
+        func middleware(
+            middlewareFunction _: String, glucose _: [OrefGlucoseRecord], currentTemp _: TempBasal,
+            iob _: [IOBEntry], profile _: Profile, autosens _: Autosens?, meal _: RecentCarbs,
+            microBolusAllowed _: Bool, reservoir _: Decimal, clock _: Date
+        ) async throws -> Profile {
+            calls.add("middleware")
+            return otherProfile
+        }
+    }
+
+    private struct FakeSwift: SwiftOrefFunctions {
+        let calls = Calls()
+        var profile: @Sendable(_ clock: Date) throws -> Profile
+
+        func makeProfile(
+            preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
+            basalProfile _: [BasalProfileEntry], isf _: InsulinSensitivities, carbRatio _: CarbRatios,
+            tempTargets _: [TempTarget], model _: String, autotune _: Profile?, freeaps _: FreeAPSSettings,
+            dynamicVariables _: DynamicVariables, settings _: OrefSettings, clock: Date
+        ) throws -> Profile {
+            calls.add("profile")
+            return try profile(clock)
+        }
+    }
+
+    private final class Reports: Sendable {
+        private let received = OSAllocatedUnfairLock(initialState: [OrefShadowReport]())
+        private let stream: AsyncStream<OrefShadowReport>
+        private let continuation: AsyncStream<OrefShadowReport>.Continuation
+
+        init() {
+            (stream, continuation) = AsyncStream.makeStream(of: OrefShadowReport.self)
+        }
+
+        var reporter: OrefAlgorithmRouter.Reporter {
+            { [received, continuation] report in
+                received.withLock { $0.append(report) }
+                continuation.yield(report)
+            }
+        }
+
+        var count: Int { received.withLock { $0.count } }
+
+        /// The first report, nil if none comes in time.
+        func first(timeout: Duration = .seconds(20)) async -> OrefShadowReport? {
+            await withTaskGroup(of: OrefShadowReport?.self) { group in
+                group.addTask { [stream] in
+                    for await report in stream { return report }
+                    return nil
+                }
+                group.addTask {
+                    try? await Task.sleep(for: timeout)
+                    return nil
+                }
+                let report = await group.next() ?? nil
+                group.cancelAll()
+                return report
+            }
+        }
+    }
+
+    // MARK: - Synthetic data
+
+    private static let clock = Date(timeIntervalSince1970: 1_781_092_800) // 2026-06-10 12:00 UTC
+
+    private static let recentCarbs = RecentCarbs(
+        carbs: 0, nsCarbs: 0, bwCarbs: 0, journalCarbs: 0, mealCOB: 0, maxDeviation: 0, minDeviation: 0,
+        slopeFromMaxDeviation: 0, slopeFromMinDeviation: 0, allDeviations: [], bwFound: false
+    )
+
+    private static let dynamicVariables = DynamicVariables(
+        average_total_data: 0, weightedAverage: 0, weigthPercentage: 1, past2hoursAverage: 0,
+        date: Date(timeIntervalSince1970: 1_770_000_000), isEnabled: false, presetActive: false,
+        overridePercentage: 100, useOverride: false, duration: 0, unlimited: false, hbt: 160,
+        overrideTarget: 0, smbIsOff: false, advancedSettings: false, isfAndCr: true, isf: true, cr: true,
+        basal: true, smbIsAlwaysOff: false, start: 0, end: 0, smbMinutes: 30, uamMinutes: 30, maxIOB: 0,
+        overrideMaxIOB: false, preset: "", autoISFoverrides: AutoISFsettings(id: "fixed"), aisfOverridden: false
+    )
+
+    private struct Inputs {
+        var basalRate: Decimal = 1
+        var carbUnits: CarbUnit = .grams
+        var autotune: Profile?
+
+        func profile(from algorithm: any OrefAlgorithm) async throws -> Profile {
+            try await algorithm.makeProfile(
+                preferences: Preferences(), pumpSettings: pumpSettings, bgTargets: bgTargets,
+                basalProfile: basalProfile, isf: isf, carbRatio: carbRatios, tempTargets: [], model: "Dash",
+                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefAlgorithmRouterTests.dynamicVariables,
+                settings: OrefSettings(), clock: OrefAlgorithmRouterTests.clock
+            )
+        }
+
+        func profile(from algorithm: any SwiftOrefFunctions) throws -> Profile {
+            try algorithm.makeProfile(
+                preferences: Preferences(), pumpSettings: pumpSettings, bgTargets: bgTargets,
+                basalProfile: basalProfile, isf: isf, carbRatio: carbRatios, tempTargets: [], model: "Dash",
+                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefAlgorithmRouterTests.dynamicVariables,
+                settings: OrefSettings(), clock: OrefAlgorithmRouterTests.clock
+            )
+        }
+
+        private var pumpSettings: PumpSettings { PumpSettings(insulinActionCurve: 6, maxBolus: 10, maxBasal: 2) }
+        private var bgTargets: BGTargets {
+            BGTargets(
+                units: .mgdL, userPreferredUnits: .mgdL,
+                targets: [BGTargetEntry(low: 100, high: 110, start: "00:00:00", offset: 0)]
+            )
+        }
+
+        private var basalProfile: [BasalProfileEntry] {
+            [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: basalRate)]
+        }
+
+        private var isf: InsulinSensitivities {
+            InsulinSensitivities(
+                units: .mgdL, userPreferredUnits: .mgdL,
+                sensitivities: [InsulinSensitivityEntry(sensitivity: 50, offset: 0, start: "00:00:00")]
+            )
+        }
+
+        private var carbRatios: CarbRatios {
+            CarbRatios(units: carbUnits, schedule: [CarbRatioEntry(start: "00:00:00", offset: 0, ratio: 10)])
+        }
+    }
+
+    /// basal 1 U/h
+    private var profileA: Profile!
+    /// basal 1.5 U/h
+    private var profileB: Profile!
+
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var reports: Reports!
+
+    override func setUpWithError() throws {
+        profileA = try Inputs().profile(from: SwiftOrefAlgorithm())
+        profileB = try Inputs(basalRate: 1.5).profile(from: SwiftOrefAlgorithm())
+        suiteName = "OrefAlgorithmRouterTests-\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        reports = Reports()
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    private func setMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.profile")
+    }
+
+    private func javascript(_ profile: Result<Profile, FakeError>) -> FakeJavaScript {
+        FakeJavaScript(profile: profile, otherProfile: profileB)
+    }
+
+    private func router(_ javascript: FakeJavaScript, _ swift: FakeSwift) -> OrefAlgorithmRouter {
+        OrefAlgorithmRouter(javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter)
+    }
+
+    private func assertNoShadow(file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(reports.count, 0, file: file, line: line)
+    }
+
+    /// The report of the one shadow run.
+    private func shadowReport(file: StaticString = #filePath, line: UInt = #line) async throws -> OrefShadowReport {
+        let first = await reports.first()
+        let report = try XCTUnwrap(first, "no shadow report", file: file, line: line)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(reports.count, 1, file: file, line: line)
+        return report
+    }
+
+    // MARK: - Mode
+
+    func testKeyAndValues() {
+        XCTAssertEqual(OrefFunction.profile.defaultsKey, "oref.implementation.profile")
+        XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
+    }
+
+    func testDefaultModeCallsOnlyJavaScript() async throws {
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileB] _ in profileB! }
+
+        let result = try await Inputs().profile(from: router(javascript, swift))
+
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        XCTAssertEqual(javascript.calls.all, ["profile"])
+        XCTAssertEqual(swift.calls.all, [])
+        try await assertNoShadow()
+    }
+
+    func testUnknownValueMeansJavaScript() async throws {
+        for value in ["Swift", "BOTH", "", "native"] {
+            setMode(value)
+            let javascript = javascript(.success(profileA))
+            let swift = FakeSwift { [profileB] _ in profileB! }
+
+            let router = router(javascript, swift)
+            XCTAssertEqual(router.implementation(for: .profile), .javascript, value)
+            let result = try await Inputs().profile(from: router)
+
+            XCTAssertEqual(result.basalProfile, profileA.basalProfile, value)
+            XCTAssertEqual(swift.calls.all, [], value)
+        }
+        defaults.set(2, forKey: "oref.implementation.profile")
+        XCTAssertEqual(
+            router(javascript(.success(profileA)), FakeSwift { _ in throw FakeError(description: "") })
+                .implementation(for: .profile),
+            .javascript
+        )
+        try await assertNoShadow()
+    }
+
+    func testModeIsReadOnEachCall() async throws {
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileB] _ in profileB! }
+        let router = router(javascript, swift)
+
+        _ = try await Inputs().profile(from: router)
+        setMode("swift")
+        let second = try await Inputs().profile(from: router)
+        setMode(nil)
+        _ = try await Inputs().profile(from: router)
+
+        XCTAssertEqual(second.basalProfile, profileB.basalProfile)
+        XCTAssertEqual(javascript.calls.all, ["profile", "profile"])
+        XCTAssertEqual(swift.calls.all, ["profile"])
+    }
+
+    func testSwiftModeCallsOnlySwift() async throws {
+        setMode("swift")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileB] clock in
+            XCTAssertEqual(clock, OrefAlgorithmRouterTests.clock)
+            return profileB!
+        }
+
+        let result = try await Inputs().profile(from: router(javascript, swift))
+
+        XCTAssertEqual(result.basalProfile, profileB.basalProfile)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["profile"])
+        try await assertNoShadow()
+    }
+
+    func testSwiftModePropagatesTheErrorWithoutFallback() async throws {
+        setMode("swift")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { _ in throw ProfileError.emptyBasalSchedule }
+
+        do {
+            _ = try await Inputs().profile(from: router(javascript, swift))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .emptyBasalSchedule)
+        }
+        XCTAssertEqual(javascript.calls.all, [])
+        try await assertNoShadow()
+    }
+
+    // MARK: - Both
+
+    func testBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setMode("both")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileA] _ in profileA! }
+
+        let result = try await Inputs().profile(from: router(javascript, swift))
+
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .profile)
+        XCTAssertEqual(report.outcome, .match)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertEqual(report.detail, "pump")
+        XCTAssertTrue(report.message.hasPrefix("oref shadow profile [pump]: match (javascript "), report.message)
+        XCTAssertEqual(javascript.calls.all, ["profile"])
+        XCTAssertEqual(swift.calls.all, ["profile"])
+    }
+
+    func testProfileReportsAreLabelledPumpOrAutotune() async throws {
+        setMode("both")
+        for (autotune, label) in [(nil, "pump"), (profileB, "autotune")] as [(Profile?, String)] {
+            reports = Reports()
+            let javascript = javascript(.success(profileA))
+            let swift = FakeSwift { [profileA] _ in profileA! }
+
+            _ = try await Inputs(autotune: autotune).profile(from: router(javascript, swift))
+
+            let report = try await shadowReport()
+            XCTAssertEqual(report.detail, label)
+            XCTAssertTrue(report.message.hasPrefix("oref shadow profile [\(label)]: match ("), report.message)
+        }
+    }
+
+    func testBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setMode("both")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileB] _ in profileB! }
+
+        let result = try await Inputs().profile(from: router(javascript, swift))
+
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(
+            report.differences.map(\.path),
+            ["basalprofile[0].rate", "current_basal", "max_daily_basal"]
+        )
+        XCTAssertEqual(report.differences.first, JSONDifference(path: "basalprofile[0].rate", lhs: "1", rhs: "1.5"))
+        XCTAssertTrue(report.message.contains("basalprofile[0].rate: 1 ≠ 1.5"), report.message)
+        // once with the caller's clock, once with the time afterwards
+        XCTAssertEqual(swift.calls.all, ["profile", "profile"])
+    }
+
+    func testBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setMode("both")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { _ in throw ProfileError.carbRatiosInExchanges }
+
+        let result = try await Inputs().profile(from: router(javascript, swift))
+
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, ProfileError.carbRatiosInExchanges.description)
+        XCTAssertNil(report.javascriptError)
+    }
+
+    func testBothRethrowsTheJavaScriptErrorWhenSwiftSucceeds() async throws {
+        setMode("both")
+        let javascript = javascript(.failure(FakeError(description: "script failed")))
+        let swift = FakeSwift { [profileA] _ in profileA! }
+
+        do {
+            _ = try await Inputs().profile(from: router(javascript, swift))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? FakeError)?.description, "script failed")
+        }
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .javascriptFailed)
+        XCTAssertEqual(report.javascriptError, "script failed")
+        XCTAssertNil(report.swiftError)
+    }
+
+    func testBothFailedIsAgreement() async throws {
+        setMode("both")
+        let javascript = javascript(.failure(FakeError(description: "script failed")))
+        let swift = FakeSwift { _ in throw ProfileError.emptyISFSchedule }
+
+        do {
+            _ = try await Inputs().profile(from: router(javascript, swift))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? FakeError)?.description, "script failed")
+        }
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .bothFailed)
+        XCTAssertEqual(report.javascriptError, "script failed")
+        XCTAssertEqual(report.swiftError, ProfileError.emptyISFSchedule.description)
+        XCTAssertTrue(report.message.contains("javascript failed: script failed"), report.message)
+        XCTAssertTrue(report.message.contains("swift failed: \(ProfileError.emptyISFSchedule.description)"), report.message)
+        XCTAssertEqual(swift.calls.all, ["profile"])
+    }
+
+    func testClockBoundaryWhenTheSecondRunMatches() async throws {
+        setMode("both")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileA, profileB] clock in
+            clock == OrefAlgorithmRouterTests.clock ? profileB! : profileA!
+        }
+
+        let result = try await Inputs().profile(from: router(javascript, swift))
+
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .clockBoundary)
+        XCTAssertEqual(report.differences.count, 3)
+        XCTAssertEqual(swift.calls.all, ["profile", "profile"])
+    }
+
+    func testClockBoundaryWhenSwiftFailsOnlyAtTheCallersClock() async throws {
+        setMode("both")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileA] clock in
+            if clock == OrefAlgorithmRouterTests.clock { throw ProfileError.emptyBGTargets }
+            return profileA!
+        }
+
+        _ = try await Inputs().profile(from: router(javascript, swift))
+
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .clockBoundary)
+        XCTAssertEqual(report.swiftError, ProfileError.emptyBGTargets.description)
+    }
+
+    func testClockBoundaryWhenBothFailAtTheLaterClock() async throws {
+        setMode("both")
+        let javascript = javascript(.failure(FakeError(description: "script failed")))
+        let swift = FakeSwift { [profileA] clock in
+            if clock != OrefAlgorithmRouterTests.clock { throw ProfileError.emptyBGTargets }
+            return profileA!
+        }
+
+        _ = try? await Inputs().profile(from: router(javascript, swift))
+
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .clockBoundary)
+        XCTAssertEqual(report.javascriptError, "script failed")
+    }
+
+    func testMismatchStaysWhenTheSecondRunFails() async throws {
+        setMode("both")
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileB] clock in
+            if clock != OrefAlgorithmRouterTests.clock { throw ProfileError.emptyBGTargets }
+            return profileB!
+        }
+
+        _ = try await Inputs().profile(from: router(javascript, swift))
+
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertNil(report.swiftError)
+    }
+
+    func testBothDoesNotWaitForTheShadow() async throws {
+        setMode("both")
+        let gate = DispatchSemaphore(value: 0)
+        let javascript = javascript(.success(profileA))
+        let swift = FakeSwift { [profileA] _ in
+            _ = gate.wait(timeout: .now() + 10)
+            return profileA!
+        }
+
+        let start = ContinuousClock.now
+        let result = try await Inputs().profile(from: router(javascript, swift))
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        XCTAssertLessThan(elapsed, .seconds(5))
+        XCTAssertEqual(reports.count, 0)
+        gate.signal()
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match)
+    }
+
+    func testBasalRatesMayDifferByOneStep() async throws {
+        setMode("both")
+        var oneStep = try XCTUnwrap(profileA)
+        oneStep.basalProfile = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1.001)]
+        oneStep.maxDailyBasal = 1.001
+        let javascript = javascript(.success(profileA))
+        let swiftResult = oneStep
+        let swift = FakeSwift { _ in swiftResult }
+
+        _ = try await Inputs().profile(from: router(javascript, swift))
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match)
+
+        var twoSteps = oneStep
+        twoSteps.basalProfile = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1.002)]
+        twoSteps.maxDailyBasal = 1.002
+        let differences = try OrefAlgorithmRouter.profileComparison.differences(
+            profileA, twoSteps, encoder: JSONCoding.encoder
+        )
+        XCTAssertEqual(differences.map(\.path), ["basalprofile[0].rate", "max_daily_basal"])
+    }
+
+    func testMessageShowsAtMostTwentyDifferences() {
+        let differences = (0 ..< 25).map { JSONDifference(path: "p\($0)", lhs: "1", rhs: "2") }
+        let report = OrefShadowReport(
+            function: .profile, outcome: .mismatch, differences: differences,
+            javascriptDuration: .milliseconds(12), swiftDuration: .microseconds(1500)
+        )
+        XCTAssertTrue(report.message.hasPrefix("oref shadow profile: mismatch (javascript 12.0 ms, swift 1.5 ms)"))
+        XCTAssertTrue(report.message.contains("25 difference(s)"))
+        XCTAssertTrue(report.message.contains("p19: 1 ≠ 2"))
+        XCTAssertFalse(report.message.contains("p20:"))
+    }
+
+    // MARK: - Functions without a Swift implementation
+
+    func testOtherFunctionsAlwaysGoToJavaScript() async throws {
+        let temp = TempBasal(duration: 0, rate: 0, temp: .absolute, timestamp: Self.clock)
+        for mode in [nil, "javascript", "swift", "both"] {
+            setMode(mode)
+            let javascript = javascript(.success(profileA))
+            let swift = FakeSwift { [profileA] _ in profileA! }
+            let router = router(javascript, swift)
+
+            _ = try await router.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
+            _ = try await router.meal(
+                profile: profileA, pumpHistory: [], basalProfile: [], carbs: [], glucose: [], temporaryCarbs: nil,
+                clock: Self.clock
+            )
+            _ = try await router.autotune(
+                profile: profileA, pumpProfile: profileA, pumpHistory: [], glucose: [], carbs: [],
+                categorizeUamAsBasal: false, tuneInsulinCurve: false, previousAutotuneResult: profileA
+            )
+            _ = try await router.determineBasal(
+                profile: profileA, glucose: [], pumpHistory: [], currentTemp: temp, iob: [], autosens: nil,
+                meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
+            )
+            _ = try await router.autosens(
+                profile: profileA, glucose: [], pumpHistory: [], basalProfile: [], carbs: [], tempTargets: []
+            )
+            _ = try await router.autosISF(
+                profile: profileA, glucose: [], glucoseFast: nil, iob: [], autosens: nil, pumpHistory: [],
+                clock: Self.clock
+            )
+            _ = try await router.middleware(
+                middlewareFunction: "", glucose: [], currentTemp: temp, iob: [], profile: profileA, autosens: nil,
+                meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
+            )
+
+            XCTAssertEqual(
+                javascript.calls.all,
+                ["iob", "meal", "autotune", "determineBasal", "autosens", "autosISF", "middleware"],
+                mode ?? "nil"
+            )
+            XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
+        }
+        try await assertNoShadow()
+    }
+
+    // MARK: - The real Swift implementation
+
+    func testRealSwiftImplementationMakesAProfile() async throws {
+        let profile = try Inputs(basalRate: 0.85).profile(from: SwiftOrefAlgorithm())
+
+        XCTAssertEqual(profile.currentBasal, 0.85)
+        XCTAssertEqual(profile.maxDailyBasal, 0.85)
+        XCTAssertEqual(profile.sens, 50)
+        XCTAssertEqual(profile.carbRatio, 10)
+        XCTAssertEqual(profile.dia, 6)
+        XCTAssertEqual(profile.model, "Dash")
+        XCTAssertEqual(
+            try OrefAlgorithmRouter.profileComparison.differences(profile, profile, encoder: JSONCoding.encoder),
+            []
+        )
+
+        // and through the router, against a JavaScript that agrees
+        setMode("both")
+        let router = OrefAlgorithmRouter(
+            javascript: javascript(.success(profile)),
+            swift: SwiftOrefAlgorithm(),
+            defaults: defaults,
+            reporter: reports.reporter
+        )
+        _ = try await Inputs(basalRate: 0.85).profile(from: router)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
+    }
+
+    func testRealSwiftImplementationThrowsForExchanges() async throws {
+        setMode("swift")
+        let router = OrefAlgorithmRouter(
+            javascript: javascript(.success(profileA)),
+            swift: SwiftOrefAlgorithm(),
+            defaults: defaults,
+            reporter: reports.reporter
+        )
+        do {
+            _ = try await Inputs(carbUnits: .exchanges).profile(from: router)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .carbRatiosInExchanges)
+        }
+    }
+}
+
+private extension OrefImplementation {
+    static var allRawValues: [String] { [javascript, swift, both].map(\.rawValue) }
+}
