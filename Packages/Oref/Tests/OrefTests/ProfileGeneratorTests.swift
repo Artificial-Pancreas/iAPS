@@ -249,6 +249,27 @@ import Testing
         #expect(try input.profile().temptargetSet == nil)
     }
 
+    /// JavaScript reads `created_at` from the JSON text: 12:00:00.004 is held as …00.00399999 and written as .003.
+    @Test func tempTargetStartsAtTheMillisecondItsTextHolds() throws {
+        var input = ProfileCase()
+        let createdAt = try OracleJSON.decoder.decode([Date].self, from: Data(#"["2026-06-10T12:00:00.004Z"]"#.utf8))[0]
+        #expect(createdAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) == "2026-06-10T12:00:00.003Z")
+        input.clock = ProfileCase.instant("2026-06-10T12:00:00Z").addingTimeInterval(0.0033)
+        input.tempTargets = [TempTarget(
+            name: nil, createdAt: createdAt, targetTop: 140, targetBottom: 140,
+            duration: 60, enteredBy: nil, reason: nil
+        )]
+        #if canImport(JavaScriptCore)
+            let expected = try #require(try input.javaScriptProfile())
+            #expect(expected.temptargetSet == true)
+            #expect(expected.minBG == 140)
+        #endif
+        let profile = try input.profile()
+        #expect(profile.temptargetSet == true)
+        #expect(profile.minBG == 140)
+        #expect(profile.maxBG == 140)
+    }
+
     // MARK: Basal
 
     /// Rates exactly on a half (a 5 in the 4th decimal) are in `ProfileRoundingEdgeTests`.

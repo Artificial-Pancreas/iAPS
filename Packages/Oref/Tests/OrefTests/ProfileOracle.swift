@@ -59,8 +59,10 @@
             var description: String { message }
         }
 
+        /// Pins the clock to `date` as JavaScript reads it from the app's JSON text.
         func setNow(_ date: Date) {
-            context.setObject((date.timeIntervalSince1970 * 1000).rounded(.down), forKeyedSubscript: "__now" as NSString)
+            context.setObject(date.formatted(OracleJSON.fractional), forKeyedSubscript: "__nowText" as NSString)
+            context.evaluateScript("__now = Date.parse(__nowText)")
         }
 
         /// The JSON text `iaps.invoke('profile', input)` returns.

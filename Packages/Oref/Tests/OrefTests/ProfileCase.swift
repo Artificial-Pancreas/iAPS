@@ -6,7 +6,7 @@ import Testing
 // MARK: - The app's JSON coding (`JSONCoding`)
 
 enum OracleJSON {
-    private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     static var encoder: JSONEncoder {
         let encoder = JSONEncoder()

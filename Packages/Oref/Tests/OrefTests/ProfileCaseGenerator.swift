@@ -100,6 +100,9 @@ struct ProfileCaseGenerator {
         boundaries += (input.autotune?.basalProfile ?? []).map(\.minutes)
         boundaries += (input.autotune?.isfProfile.sensitivities ?? []).map(\.offset)
         input.clock = clock(&rng, boundaries: boundaries)
+        if rng.chance(0.5) {
+            input.clock = Self.awkward(&rng, input.clock)
+        }
 
         input.tempTargets = Self.tempTargets(&rng, clock: input.clock)
         return input
@@ -144,6 +147,43 @@ struct ProfileCaseGenerator {
             matchingPolicy: .nextTime, repeatedTimePolicy: rng.chance(0.5) ? .first : .last, direction: .backward
         ) ?? calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: noon) ?? noon
         return wallClock.addingTimeInterval(seconds - Double(minute * 60))
+    }
+
+    // MARK: Awkward instants
+
+    private static let millisecondText = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    /// The date the app reads back after storing `date` as JSON.
+    static func roundTripped(_ date: Date) -> Date {
+        try! Date(date.formatted(millisecondText), strategy: millisecondText)
+    }
+
+    /// Up to a second later: a fraction no millisecond text holds, a date read back from millisecond text, or
+    /// a few steps of the double around a whole millisecond.
+    static func awkward(_ rng: inout SeededGenerator, _ date: Date) -> Date {
+        switch Int.random(in: 0 ..< 5, using: &rng) {
+        case 0: return date.addingTimeInterval(rng.pick([0.0033, 0.004, 0.0009999, 0.1234567, 1.0 / 3, 0.9996, 0.9999999]))
+        case 1: return date.addingTimeInterval(Double.random(in: 0 ..< 1, using: &rng))
+        case 2: return roundTripped(date.addingTimeInterval(Double.random(in: 0 ..< 1, using: &rng)))
+        case 3: return roundTripped(date.addingTimeInterval(Double(Int.random(in: 0 ..< 1000, using: &rng)) / 1000))
+        default:
+            var seconds = date.timeIntervalSinceReferenceDate.rounded(.down)
+                + Double(Int.random(in: 0 ..< 1000, using: &rng)) / 1000
+            for _ in 0 ..< Int.random(in: 0 ..< 3, using: &rng) {
+                seconds = seconds.nextUp
+            }
+            for _ in 0 ..< Int.random(in: 0 ..< 3, using: &rng) {
+                seconds = seconds.nextDown
+            }
+            return Date(timeIntervalSinceReferenceDate: seconds)
+        }
+    }
+
+    /// Within ±2 ms: anywhere, or next to a whole number of milliseconds.
+    static func millisecondJitter(_ rng: inout SeededGenerator) -> TimeInterval {
+        rng.chance(0.5)
+            ? Double.random(in: -0.002 ... 0.002, using: &rng)
+            : rng.pick([-0.002, -0.001, 0, 0.001, 0.002]) + rng.pick([0, 0, -0.0000003, 0.0000003, -0.0003, 0.0003])
     }
 
     // MARK: Schedules
@@ -249,7 +289,10 @@ struct ProfileCaseGenerator {
         for index in 0 ..< count {
             let duration: Decimal = rng.pick("0 0 5 10 30 60 60 120 0.5 59.99 0.0001 0.00001 1440")
             let age: TimeInterval // seconds before the clock (negative: in the future)
-            switch Int.random(in: 0 ..< 10, using: &rng) {
+            switch Int.random(in: 0 ..< 13, using: &rng) {
+            case 10: age = millisecondJitter(&rng) // starts within 2 ms of the clock
+            case 11,
+                 12: age = JSDouble(duration) * 60 + millisecondJitter(&rng) // expires within 2 ms of the clock
             case 0: age = 0
             case 1: age = (JSDouble(duration) * 60).rounded() // expires exactly now
             case 2: age = (JSDouble(duration) * 60).rounded() - rng.pick([1, 0.5]) // expires in a moment
@@ -259,10 +302,14 @@ struct ProfileCaseGenerator {
             default: age = rng.pick([1, 60, 600, 1800, 3599.5, 3600, 7200, 86400])
             }
             let values = "100 120 80 79 150 199.6 200.5 250 5.5 19.9 20 6.7 110.5 0"
+            var createdAt = clock.addingTimeInterval(-age)
+            if rng.chance(0.5) {
+                createdAt = roundTripped(createdAt)
+            }
             result.append(TempTarget(
                 id: "temp-\(index)",
                 name: rng.chance(0.5) ? "name" : nil,
-                createdAt: clock.addingTimeInterval(-age),
+                createdAt: createdAt,
                 targetTop: rng.chance(0.08) ? nil : rng.pick(values),
                 targetBottom: rng.chance(0.08) ? nil : rng.pick(values),
                 duration: duration,

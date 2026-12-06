@@ -106,7 +106,7 @@ public enum ProfileLookup {
 
         let now = clock.milliseconds
         let newestFirst = tempTargets.enumerated()
-            .map { (order: $0.offset, start: LocalClock.milliseconds($0.element.createdAt), target: $0.element) }
+            .map { (order: $0.offset, start: $0.element.createdAt.millisecondsAsEncoded, target: $0.element) }
             .sorted { ($1.start, $0.order) < ($0.start, $1.order) }
         for (_, start, target) in newestFirst {
             let duration = target.duration.double

@@ -31,10 +31,6 @@ public struct LocalClock: Sendable, Equatable {
 
     /// Whole milliseconds since 1970, as a JavaScript `Date` holds them.
     var milliseconds: Double {
-        Self.milliseconds(now)
-    }
-
-    static func milliseconds(_ date: Date) -> Double {
-        (date.timeIntervalSince1970 * 1000).rounded(.down)
+        now.millisecondsAsEncoded
     }
 }
