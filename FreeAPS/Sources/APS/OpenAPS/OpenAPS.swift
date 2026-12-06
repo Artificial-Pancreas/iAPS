@@ -10,7 +10,7 @@ actor OpenAPS: Sendable {
     private let settingsManager: SettingsManager
     private let appCoordinator: AppCoordinator
 
-    private let scriptExecutor = WebViewScriptExecutor()
+    private let orefEngine: OrefEngine = WebKitOrefEngine()
 
     init(
         storage: FileStorage,
@@ -57,19 +57,19 @@ actor OpenAPS: Sendable {
 
         now = Date.now
         let meal = try await self.meal(
-            pumphistory: pumpHistory,
             profile: profile,
+            pumpHistory: pumpHistory,
             basalProfile: basalProfile,
-            clock: clock,
             carbs: carbs,
             glucose: glucose,
-            temporaryCarbs: temporaryCarbs
+            temporaryCarbs: temporaryCarbs,
+            clock: clock,
         )
         let iob = try await self.iob(
-            pumpHistory: pumpHistory,
             profile: profile,
+            pumpHistory: pumpHistory,
+            autosens: autosens,
             clock: clock,
-            autosens: autosens
         )
 
         await storage.save(meal, as: Monitor.meal)
@@ -89,7 +89,8 @@ actor OpenAPS: Sendable {
             autosens: autosens,
             meal: meal,
             microBolusAllowed: true,
-            reservoir: reservoir
+            reservoir: reservoir,
+            clock: clock
         )
 
         // Auto ISF Layer
@@ -106,10 +107,10 @@ actor OpenAPS: Sendable {
         if aisfActive {
             now = Date.now
             profile = try await autosisf(
+                profile: alteredProfile,
                 glucose: glucose,
                 glucoseFast: glucoseFast,
                 iob: iob,
-                profile: alteredProfile,
                 autosens: autosens,
                 pumpHistory: pumpHistory,
                 clock: clock
@@ -122,15 +123,15 @@ actor OpenAPS: Sendable {
         now = Date.now
         // The OpenAPS layer
         var suggestion = try await determineBasal(
+            profile: profile,
             glucose: glucose,
+            pumpHistory: pumpHistory, // TODO: not used
             currentTemp: currentTemp,
             iob: iob,
-            profile: profile,
             autosens: autosens,
             meal: meal,
             microBolusAllowed: true,
             reservoir: reservoir,
-            pumpHistory: pumpHistory, // TODO: not used
             clock: clock
         )
         print(
@@ -198,12 +199,12 @@ actor OpenAPS: Sendable {
         let tempTargets = appCoordinator.tempTargets.value
 
         let autosensResult = try await autosens(
+            profile: profile,
             glucose: glucose,
             pumpHistory: pumpHistory,
-            basalprofile: basalProfile,
-            profile: profile,
+            basalProfile: basalProfile,
             carbs: carbs,
-            temptargets: tempTargets
+            tempTargets: tempTargets
         )
 
         debug(.openAPS, "AUTOSENS: \(autosensResult)")
@@ -225,10 +226,10 @@ actor OpenAPS: Sendable {
         let glucose = readGlucoseHistory()
 
         var autotuneResult = try await self.autotuneFull(
-            pumphistory: pumpHistory,
             profile: profile,
+            pumpProfile: pumpProfile,
+            pumpHistory: pumpHistory,
             glucose: glucose,
-            pumpprofile: pumpProfile,
             carbs: carbs,
             categorizeUamAsBasal: categorizeUamAsBasal,
             tuneInsulinCurve: tuneInsulinCurve,
@@ -257,6 +258,8 @@ actor OpenAPS: Sendable {
         let model = appCoordinator.pumpStatus.value?.model ?? "722"
         let autotune = getAutotune(useAutotune: useAutotune)
 
+        let clock = Date.now
+
         let start = Date.now
         let pumpProfile = try await makeProfile(
             preferences: preferences,
@@ -270,7 +273,8 @@ actor OpenAPS: Sendable {
             autotune: nil,
             freeaps: settings,
             dynamicVariables: dynamicVariables,
-            settings: settings
+            settings: settings,
+            clock: clock
         )
 
         let profile: Profile
@@ -289,7 +293,8 @@ actor OpenAPS: Sendable {
                 autotune: autotune,
                 freeaps: settings,
                 dynamicVariables: dynamicVariables,
-                settings: settings
+                settings: settings,
+                clock: clock
             )
         }
 
@@ -649,141 +654,103 @@ actor OpenAPS: Sendable {
             }
     }
 
-    private func iob(
+    func iob(
+        profile: Profile,
         pumpHistory: [PumpHistoryEvent],
-        profile: Profile,
-        clock: Date,
-        autosens: Autosens?
-    ) async throws -> [IOBEntry] {
-        try await scriptExecutor.invoke(
-            function: "iob",
-            with: IobInput(
-                pump_history: pumpHistory, // TODO: ensure it's newest -> oldest
-                profile: profile,
-                clock: clock,
-                autosens: autosens,
-            ),
-            as: [IOBEntry].self
-        )
-    }
-
-    func iobSync(
-        profile: Profile,
         autosens: Autosens?,
-        pumpHistory: [PumpHistoryEvent],
         clock: Date,
     ) async throws -> [IOBEntry] {
-        try await scriptExecutor.invoke(
-            function: "iob",
-            with: IobInput(
-                pump_history: pumpHistory, // TODO: ensure it's newest -> oldest
-                profile: profile,
-                clock: clock,
-                autosens: autosens
-            ),
-            as: [IOBEntry].self
+        try await orefEngine.iob(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            autosens: autosens,
+            clock: clock
         )
     }
 
     private func meal(
-        pumphistory: [PumpHistoryEvent],
         profile: Profile,
+        pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
-        clock: Date,
         carbs: [CarbsEntry],
         glucose: [GlucoseEntry0],
-        temporaryCarbs: CarbsEntry? // TODO: is this CarbsEntry ?
+        temporaryCarbs: CarbsEntry?,
+        clock: Date
     ) async throws -> RecentCarbs {
-        try await scriptExecutor.invoke(
-            function: "meal",
-            with: MealInput(
-                pump_history: pumphistory,
-                profile: profile,
-                basal_profile: basalProfile,
-                clock: clock,
-                carbs: carbs,
-                glucose: glucose,
-                temporaryCarbs: temporaryCarbs
-            ),
-            as: RecentCarbs.self
+        try await orefEngine.meal(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            glucose: glucose,
+            temporaryCarbs: temporaryCarbs,
+            clock: clock,
         )
     }
 
     private func autotuneFull(
-        pumphistory: [PumpHistoryEvent],
         profile: Profile,
+        pumpProfile: Profile,
+        pumpHistory: [PumpHistoryEvent],
         glucose: [GlucoseEntry0],
-        pumpprofile: Profile,
         carbs: [CarbsEntry],
         categorizeUamAsBasal: Bool,
         tuneInsulinCurve: Bool,
         previousAutotuneResult: Profile
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "autotune",
-            with: AutotuneInput(
-                pump_history: pumphistory,
-                profile: profile,
-                glucose: glucose,
-                pump_profile: pumpprofile,
-                carbs: carbs,
-                categorize_uam_as_basal: categorizeUamAsBasal,
-                tune_insulin_curve: tuneInsulinCurve,
-                previous_autotune_result: previousAutotuneResult
-            ),
-            as: Profile.self
+        try await orefEngine.autotune(
+            profile: profile,
+            pumpProfile: pumpProfile,
+            pumpHistory: pumpHistory,
+            glucose: glucose,
+            carbs: carbs,
+            categorizeUamAsBasal: categorizeUamAsBasal,
+            tuneInsulinCurve: tuneInsulinCurve,
+            previousAutotuneResult: previousAutotuneResult
         )
     }
 
     private func determineBasal(
+        profile: Profile,
         glucose: [GlucoseEntry0],
+        pumpHistory: [PumpHistoryEvent], // TODO: pumpHistory not used in prepare
         currentTemp: TempBasal,
         iob: [IOBEntry],
-        profile: Profile,
         autosens: Autosens?,
         meal: RecentCarbs,
         microBolusAllowed: Bool,
         reservoir: Decimal,
-        pumpHistory: [PumpHistoryEvent], // TODO: pumpHistory not used in prepare
         clock: Date
     ) async throws -> Suggestion {
-        try await scriptExecutor.invoke(
-            function: "determine_basal",
-            with: DetermineBasalInput(
-                glucose: glucose,
-                current_temp: currentTemp,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                meal: meal,
-                microbolus_allowed: microBolusAllowed,
-                reservoir: reservoir,
-                pump_history: pumpHistory,
-                clock: clock
-            ),
-            as: Suggestion.self
+        try await orefEngine.determineBasal(
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            currentTemp: currentTemp,
+            iob: iob,
+            autosens: autosens,
+            meal: meal,
+            microBolusAllowed: microBolusAllowed,
+            reservoir: reservoir,
+            clock: clock
         )
     }
 
     private func autosens(
+        profile: Profile,
         glucose: [GlucoseEntry0],
         pumpHistory: [PumpHistoryEvent],
-        basalprofile: [BasalProfileEntry],
-        profile: Profile,
+        basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        temptargets: [TempTarget]
+        tempTargets: [TempTarget]
     ) async throws -> Autosens {
-        try await scriptExecutor.invoke(
-            function: "autosens",
-            with: AutosensInput(
-                glucose: glucose,
-                pump_history: pumpHistory,
-                basal_profile: basalprofile,
-                profile: profile,
-                carbs: carbs,
-                temp_targets: temptargets
-            ),
-            as: Autosens.self
+        try await orefEngine.autosens(
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            tempTargets: tempTargets
         )
     }
 
@@ -799,26 +766,23 @@ actor OpenAPS: Sendable {
         autotune: Profile?,
         freeaps: FreeAPSSettings,
         dynamicVariables: DynamicVariables,
-        settings: FreeAPSSettings // TODO: two FreeAPSSettings
+        settings: FreeAPSSettings, // TODO: two FreeAPSSettings
+        clock: Date
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "profile",
-            with: PrepareProfileInput(
-                preferences: preferences,
-                pump_settings: pumpSettings,
-                bg_targets: bgTargets,
-                basal_profile: basalProfile,
-                isf: isf,
-                carb_ratio: carbRatio,
-                temp_targets: tempTargets,
-                model: model,
-                autotune: autotune,
-                freeaps: freeaps,
-                dynamic_variables: dynamicVariables,
-                settings: settings,
-                clock: Date.now
-            ),
-            as: Profile.self
+        try await orefEngine.makeProfile(
+            preferences: preferences,
+            pumpSettings: pumpSettings,
+            bgTargets: bgTargets,
+            basalProfile: basalProfile,
+            isf: isf,
+            carbRatio: carbRatio,
+            tempTargets: tempTargets,
+            model: model,
+            autotune: autotune,
+            freeaps: freeaps,
+            dynamicVariables: dynamicVariables,
+            settings: settings,
+            clock: clock
         )
     }
 
@@ -830,51 +794,44 @@ actor OpenAPS: Sendable {
         autosens: Autosens?,
         meal: RecentCarbs,
         microBolusAllowed: Bool, // not passed to the middleware function
-        reservoir: Decimal
+        reservoir: Decimal,
+        clock: Date
     ) async throws -> Profile {
         guard let script = try await middlewareScript(name: OpenAPS.Middleware.determineBasal)?.body else {
             return profile
         }
 
-        return try await scriptExecutor.invoke(
-            function: "middleware",
-            with: MiddlewareInput(
-                middleware_fn: script,
-                glucose: glucose,
-                current_temp: currentTemp,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                meal: meal,
-                microbolus_allowed: microBolusAllowed,
-                reservoir: reservoir,
-                clock: Date.now
-            ),
-            as: Profile.self
+        return try await orefEngine.middleware(
+            middlewareFunction: script,
+            glucose: glucose,
+            currentTemp: currentTemp,
+            iob: iob,
+            profile: profile,
+            autosens: autosens,
+            meal: meal,
+            microBolusAllowed: microBolusAllowed,
+            reservoir: reservoir,
+            clock: clock
         )
     }
 
     private func autosisf(
+        profile: Profile,
         glucose: [GlucoseEntry0],
         glucoseFast: [GlucoseEntry0]?,
         iob: [IOBEntry],
-        profile: Profile,
         autosens: Autosens?,
         pumpHistory: [PumpHistoryEvent],
         clock: Date
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "autoisf",
-            with: AutoIsfInput(
-                glucose: glucose,
-                glucose_fast: glucoseFast,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                pump_history: pumpHistory,
-                clock: clock,
-            ),
-            as: Profile.self
+        try await orefEngine.autosISF(
+            profile: profile,
+            glucose: glucose,
+            glucoseFast: glucoseFast,
+            iob: iob,
+            autosens: autosens,
+            pumpHistory: pumpHistory,
+            clock: clock
         )
     }
 

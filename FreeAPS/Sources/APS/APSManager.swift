@@ -433,10 +433,10 @@ actor BaseAPSManager: APSManager, LifetimeOwner, AppService {
         await updateIobTaskSerializer.run {
             guard let profile = appCoordinator.profile.value else { return }
             let autosens = appCoordinator.autosens.value
-            let iobEntries = try? await openAPS.iobSync(
+            let iobEntries = try? await openAPS.iob(
                 profile: profile,
-                autosens: autosens,
                 pumpHistory: pumpHistory,
+                autosens: autosens,
                 clock: Date.now
             )
             guard let iobEntries else { return }
