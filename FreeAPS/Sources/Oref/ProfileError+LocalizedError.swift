@@ -22,21 +22,15 @@ extension ProfileError: @retroactive LocalizedError {
                 "The last rate in the basal profile is 0 U/h, which is not supported. Check Settings › Basal Profile.",
                 comment: "Profile error"
             )
-        case let .unsupportedCurrentBasal(rate):
-            return String(
-                format: NSLocalizedString(
-                    "Current basal rate of %@ U/h is not supported. Check Settings › Basal Profile.",
-                    comment: "Profile error. %@: the basal rate in effect now, in U/h"
-                ),
-                Self.format(rate, fractionDigits: 3)
+        case .unsupportedCurrentBasal:
+            return NSLocalizedString(
+                "The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile.",
+                comment: "Profile error"
             )
-        case let .unsupportedMaxDailyBasal(rate):
-            return String(
-                format: NSLocalizedString(
-                    "The highest rate in the basal profile, %@ U/h, is not supported. Check Settings › Basal Profile.",
-                    comment: "Profile error. %@: the highest basal rate of the day, in U/h"
-                ),
-                Self.format(rate, fractionDigits: 3)
+        case .unsupportedMaxDailyBasal:
+            return NSLocalizedString(
+                "The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile.",
+                comment: "Profile error"
             )
         case let .unsupportedMaxBasal(rate):
             return String(
@@ -83,7 +77,7 @@ extension ProfileError: @retroactive LocalizedError {
             )
         case .carbRatiosInExchanges:
             return NSLocalizedString(
-                "Carb ratios in exchanges are not supported: carb ratios must be in grams. Check Settings › Carb Ratios.",
+                "Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced.",
                 comment: "Profile error"
             )
         case let .inputOutOfRange(field):

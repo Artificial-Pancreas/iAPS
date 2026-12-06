@@ -5879,10 +5879,8 @@ Enact a temp Basal or a temp target */
 "DIA of %@ h is not supported: it must be more than 1 h. Check Settings › Pump Settings." = "DIA of %@ h is not supported: it must be more than 1 h. Check Settings › Pump Settings.";
 "Basal profile is empty. Add a basal rate in Settings › Basal Profile." = "Basal profile is empty. Add a basal rate in Settings › Basal Profile.";
 "The last rate in the basal profile is 0 U/h, which is not supported. Check Settings › Basal Profile." = "The last rate in the basal profile is 0 U/h, which is not supported. Check Settings › Basal Profile.";
-/* Profile error. %@: the basal rate in effect now, in U/h */
-"Current basal rate of %@ U/h is not supported. Check Settings › Basal Profile." = "Current basal rate of %@ U/h is not supported. Check Settings › Basal Profile.";
-/* Profile error. %@: the highest basal rate of the day, in U/h */
-"The highest rate in the basal profile, %@ U/h, is not supported. Check Settings › Basal Profile." = "The highest rate in the basal profile, %@ U/h, is not supported. Check Settings › Basal Profile.";
+"The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile." = "The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile.";
+"The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile." = "The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile.";
 /* Profile error. 1: the Max Basal setting, 2: the minimum, both in U/h */
 "Max Basal of %1$@ U/h is not supported: it must be at least %2$@ U/h. Check Settings › Pump Settings." = "Max Basal of %1$@ U/h is not supported: it must be at least %2$@ U/h. Check Settings › Pump Settings.";
 "Target glucose schedule is empty. Add a target in Settings › Target Glucose." = "Target glucose schedule is empty. Add a target in Settings › Target Glucose.";
@@ -5892,6 +5890,6 @@ Enact a temp Basal or a temp target */
 "Insulin sensitivity of %1$@ mg/dL per U is not supported: it must be at least %2$@ mg/dL per U. Check Settings › Insulin Sensitivities." = "Insulin sensitivity of %1$@ mg/dL per U is not supported: it must be at least %2$@ mg/dL per U. Check Settings › Insulin Sensitivities.";
 "Carb ratio schedule is empty. Add a carb ratio in Settings › Carb Ratios." = "Carb ratio schedule is empty. Add a carb ratio in Settings › Carb Ratios.";
 "The first carb ratio needs a start time and a ratio above 0. Check Settings › Carb Ratios." = "The first carb ratio needs a start time and a ratio above 0. Check Settings › Carb Ratios.";
-"Carb ratios in exchanges are not supported: carb ratios must be in grams. Check Settings › Carb Ratios." = "Carb ratios in exchanges are not supported: carb ratios must be in grams. Check Settings › Carb Ratios.";
+"Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced." = "Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced.";
 /* Profile error. %@: a technical name of the setting, e.g. basalProfile.rate */
 "A value in %@ is not a number or is out of range." = "A value in %@ is not a number or is out of range.";
