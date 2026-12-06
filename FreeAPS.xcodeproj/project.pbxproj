@@ -543,6 +543,7 @@
 		F23395153091F46500D6581E /* NightscoutUploadsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23395123091F46500D6581E /* NightscoutUploadsTests.swift */; };
 		F23395163091F46500D6581E /* LiveActivityUpdateGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23395113091F46500D6581E /* LiveActivityUpdateGateTests.swift */; };
 		F233A9E03092241400D6581E /* TempTargetHBTTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */; };
+		032AD0E4FBC5103CEBD882F8 /* CarbRatiosExchangesMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 198B530383C0BB757D316EC8 /* CarbRatiosExchangesMigrationTests.swift */; };
 		DE83250F073BD3AEB752287D /* OrefSettingsConversionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E154446E402394F9B5FEF4 /* OrefSettingsConversionTests.swift */; };
 		F233D3173094FE2F00D6581E /* GlucoseStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233D3143094FE2F00D6581E /* GlucoseStats.swift */; };
 		F233D3183094FE2F00D6581E /* GlucoseStatsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233D3153094FE2F00D6581E /* GlucoseStatsEngine.swift */; };
@@ -650,6 +651,7 @@
 		F2A4B7CF2E6F92B0000E0E85 /* AppCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A4B7CE2E6F92B0000E0E85 /* AppCoordinator.swift */; };
 		F2A6523D30BCD3FB00A2A761 /* OrefAlgorithm.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A6523A30BCD3FB00A2A761 /* OrefAlgorithm.swift */; };
 		F2A6523E30BCD3FB00A2A761 /* WebKitOrefEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A6523B30BCD3FB00A2A761 /* WebKitOrefEngine.swift */; };
+		EAEA998F4CD59EFF17DD0900 /* ProfileError+LocalizedError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B256686F7C42C00A646CF98 /* ProfileError+LocalizedError.swift */; };
 		F2A6581A30C597D100A2A761 /* OrefEngine in Frameworks */ = {isa = PBXBuildFile; productRef = F2A6581930C597D100A2A761 /* OrefEngine */; };
 		F2A6581C30C597D200A2A761 /* OrefModels in Frameworks */ = {isa = PBXBuildFile; productRef = F2A6581B30C597D200A2A761 /* OrefModels */; };
 		F2ABE33F3033B37E001FE592 /* MemoryMetricsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ABE33E3033B37E001FE592 /* MemoryMetricsService.swift */; };
@@ -1442,6 +1444,7 @@
 		F23395123091F46500D6581E /* NightscoutUploadsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightscoutUploadsTests.swift; sourceTree = "<group>"; };
 		F23395133091F46500D6581E /* PersistedPropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistedPropertyTests.swift; sourceTree = "<group>"; };
 		F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TempTargetHBTTests.swift; sourceTree = "<group>"; };
+		198B530383C0BB757D316EC8 /* CarbRatiosExchangesMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarbRatiosExchangesMigrationTests.swift; sourceTree = "<group>"; };
 		B1E154446E402394F9B5FEF4 /* OrefSettingsConversionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrefSettingsConversionTests.swift; sourceTree = "<group>"; };
 		F233D3143094FE2F00D6581E /* GlucoseStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseStats.swift; sourceTree = "<group>"; };
 		F233D3153094FE2F00D6581E /* GlucoseStatsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseStatsEngine.swift; sourceTree = "<group>"; };
@@ -1549,6 +1552,7 @@
 		F2A4B7CE2E6F92B0000E0E85 /* AppCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCoordinator.swift; sourceTree = "<group>"; };
 		F2A6523A30BCD3FB00A2A761 /* OrefAlgorithm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrefAlgorithm.swift; sourceTree = "<group>"; };
 		F2A6523B30BCD3FB00A2A761 /* WebKitOrefEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebKitOrefEngine.swift; sourceTree = "<group>"; };
+		1B256686F7C42C00A646CF98 /* ProfileError+LocalizedError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProfileError+LocalizedError.swift"; sourceTree = "<group>"; };
 		F2ABE33E3033B37E001FE592 /* MemoryMetricsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryMetricsService.swift; sourceTree = "<group>"; };
 		F2ACC0322EF87CC800C86FBC /* FoodItemDetailed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodItemDetailed.swift; sourceTree = "<group>"; };
 		F2ACC0342EF87CD200C86FBC /* FoodItemGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodItemGroup.swift; sourceTree = "<group>"; };
@@ -2908,6 +2912,7 @@
 				5B94E5BFFD78B0434348CE0D /* NightscoutCGMTests.swift */,
 				F23395133091F46500D6581E /* PersistedPropertyTests.swift */,
 				F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */,
+				198B530383C0BB757D316EC8 /* CarbRatiosExchangesMigrationTests.swift */,
 				B1E154446E402394F9B5FEF4 /* OrefSettingsConversionTests.swift */,
 				A71B2203FE03AD609F53C841 /* DemographicsTests.swift */,
 				F2A1C00130950A0100D6581E /* AIFoodAnalysisTests.swift */,
@@ -3644,6 +3649,7 @@
 			children = (
 				F2A6523A30BCD3FB00A2A761 /* OrefAlgorithm.swift */,
 				F2A6523B30BCD3FB00A2A761 /* WebKitOrefEngine.swift */,
+				1B256686F7C42C00A646CF98 /* ProfileError+LocalizedError.swift */,
 				193CA2D92E1E72A500DF9998 /* WebViewScriptExecutor.swift */,
 			);
 			path = Oref;
@@ -4377,6 +4383,7 @@
 				FEFA5C11299F814A00765C17 /* CoreDataStack.swift in Sources */,
 				F2A6523D30BCD3FB00A2A761 /* OrefAlgorithm.swift in Sources */,
 				F2A6523E30BCD3FB00A2A761 /* WebKitOrefEngine.swift in Sources */,
+				EAEA998F4CD59EFF17DD0900 /* ProfileError+LocalizedError.swift in Sources */,
 				F2D4B1CD300AEA2F000105A7 /* BgTargetsScheduleStorage.swift in Sources */,
 				3811DEAB25C9D88300A708ED /* HTTPResponseStatus.swift in Sources */,
 				FEB27EA62E07D9310047CB66 /* NSUserDefaults.swift in Sources */,
@@ -4774,6 +4781,7 @@
 				F23395163091F46500D6581E /* LiveActivityUpdateGateTests.swift in Sources */,
 				056EB47F2B4C8B3D00CDE36E /* SystemSoundsManager.swift in Sources */,
 				F233A9E03092241400D6581E /* TempTargetHBTTests.swift in Sources */,
+				032AD0E4FBC5103CEBD882F8 /* CarbRatiosExchangesMigrationTests.swift in Sources */,
 				DE83250F073BD3AEB752287D /* OrefSettingsConversionTests.swift in Sources */,
 				005146B103DF4F9D1918FA3C /* DemographicsTests.swift in Sources */,
 				F233D90A3095173200D6581E /* GlucoseStatsEngineTests.swift in Sources */,
