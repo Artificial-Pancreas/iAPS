@@ -1,5 +1,6 @@
 import Foundation
 import NightscoutKit
+import OrefModels
 
 struct BloodGlucose: JSON, Identifiable, Hashable, Codable, Sendable {
     enum Direction: String, JSON {
@@ -145,12 +146,9 @@ struct BloodGlucose: JSON, Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-enum GlucoseUnits: String, JSON, Equatable {
-    case mgdL = "mg/dL"
-    case mmolL = "mmol/L"
+typealias GlucoseUnits = OrefModels.GlucoseUnits
 
-    static let exchangeRate: Decimal = 0.0555
-}
+extension GlucoseUnits: JSON {}
 
 extension Int {
     var asMmolL: Decimal {

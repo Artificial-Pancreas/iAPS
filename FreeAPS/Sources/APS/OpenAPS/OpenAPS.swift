@@ -10,7 +10,7 @@ actor OpenAPS: Sendable {
     private let settingsManager: SettingsManager
     private let appCoordinator: AppCoordinator
 
-    private let orefEngine: OrefEngine = WebKitOrefEngine()
+    private let orefEngine: OrefAlgorithm = WebKitOrefEngine()
 
     init(
         storage: FileStorage,
@@ -273,7 +273,7 @@ actor OpenAPS: Sendable {
             autotune: nil,
             freeaps: settings,
             dynamicVariables: dynamicVariables,
-            settings: settings,
+            settings: OrefSettings(settings),
             clock: clock
         )
 
@@ -293,7 +293,7 @@ actor OpenAPS: Sendable {
                 autotune: autotune,
                 freeaps: settings,
                 dynamicVariables: dynamicVariables,
-                settings: settings,
+                settings: OrefSettings(settings),
                 clock: clock
             )
         }
@@ -766,7 +766,7 @@ actor OpenAPS: Sendable {
         autotune: Profile?,
         freeaps: FreeAPSSettings,
         dynamicVariables: DynamicVariables,
-        settings: FreeAPSSettings, // TODO: two FreeAPSSettings
+        settings: OrefSettings,
         clock: Date
     ) async throws -> Profile {
         try await orefEngine.makeProfile(

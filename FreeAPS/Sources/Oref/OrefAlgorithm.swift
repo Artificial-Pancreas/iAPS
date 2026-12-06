@@ -1,6 +1,6 @@
 import Foundation
 
-protocol OrefEngine: Sendable {
+protocol OrefAlgorithm: Sendable {
     func makeProfile(
         preferences: Preferences,
         pumpSettings: PumpSettings,
@@ -13,7 +13,7 @@ protocol OrefEngine: Sendable {
         autotune: Profile?,
         freeaps: FreeAPSSettings,
         dynamicVariables: DynamicVariables,
-        settings: FreeAPSSettings, // TODO: two FreeAPSSettings
+        settings: OrefSettings, // becomes `profile.iaps`
         clock: Date
     ) async throws -> Profile
 

@@ -1,6 +1,6 @@
 import Foundation
 
-final class WebKitOrefEngine: OrefEngine, Sendable {
+final class WebKitOrefEngine: OrefAlgorithm, Sendable {
     private let scriptExecutor = WebViewScriptExecutor()
 
     func makeProfile(
@@ -15,7 +15,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         autotune: Profile?,
         freeaps: FreeAPSSettings,
         dynamicVariables: DynamicVariables,
-        settings: FreeAPSSettings, // TODO: two FreeAPSSettings
+        settings: OrefSettings,
         clock: Date
     ) async throws -> Profile {
         try await scriptExecutor.invoke(
