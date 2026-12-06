@@ -1,0 +1,173 @@
+import Foundation
+import OrefModels
+
+/// oref0's schedule lookups (`lib/profile/{basal,isf,targets,carbs}.js`).
+/// No unit conversion: schedules are expected in mg/dL.
+public enum ProfileLookup {
+    // MARK: Basal
+
+    /// Scheduled basal rate (U/h) at the wall-clock time, rounded to 3 decimals.
+    /// oref0: the schedule is not sorted, and only the LAST entry's rate is checked for 0.
+    public static func basalRate(in schedule: [BasalProfileEntry], at clock: LocalClock) throws -> Double {
+        guard let last = schedule.last else { throw ProfileError.emptyBasalSchedule }
+        var rate = last.rate.double
+        if rate == 0 { throw ProfileError.lastBasalRateIsZero }
+        let now = clock.minutesOfDay
+        for index in 0 ..< schedule.count - 1 where now >= schedule[index].minutes && now < schedule[index + 1].minutes {
+            rate = schedule[index].rate.double
+            break
+        }
+        return rate.roundToScale(3)
+    }
+
+    /// The highest rate. oref0: computed as `rate * 1000 / 1000` in doubles.
+    public static func maxDailyBasal(in schedule: [BasalProfileEntry]) throws -> Double {
+        try maxDailyBasal(rates: schedule.map(\.rate.double))
+    }
+
+    static func maxDailyBasal(rates: [Double]) throws -> Double {
+        guard var max = rates.first else { throw ProfileError.emptyBasalSchedule }
+        for rate in rates.dropFirst() where rate > max {
+            max = rate
+        }
+        return max * 1000 / 1000
+    }
+
+    // MARK: ISF
+
+    public struct Sensitivity: Equatable, Sendable {
+        /// In the schedule's units.
+        public var sensitivity: Double
+        /// Index in the schedule as given.
+        public var index: Int
+        /// Minute of the day the entry stops applying; 1440 for the last.
+        public var endOffset: Int
+    }
+
+    /// ISF at the wall-clock time.
+    /// oref0: entries are sorted by offset first (the other schedules are not); the earliest must start at 0.
+    public static func sensitivity(in isf: InsulinSensitivities, at clock: LocalClock) throws -> Sensitivity {
+        let sorted = isf.sensitivities.enumerated().sorted {
+            ($0.element.offset, $0.offset) < ($1.element.offset, $1.offset)
+        }
+        guard let first = sorted.first, var chosen = sorted.last else { throw ProfileError.emptyISFSchedule }
+        guard first.element.offset == 0 else { throw ProfileError.isfScheduleDoesNotStartAtMidnight }
+        let now = clock.minutesOfDay
+        var endOffset = 1440
+        for index in 0 ..< sorted.count - 1
+            where now >= sorted[index].element.offset && now < sorted[index + 1].element.offset
+        {
+            endOffset = sorted[index + 1].element.offset
+            chosen = sorted[index]
+            break
+        }
+        return Sensitivity(
+            sensitivity: chosen.element.sensitivity.double,
+            index: chosen.offset,
+            endOffset: endOffset
+        )
+    }
+
+    // MARK: BG targets
+
+    public struct TargetRange: Equatable, Sendable {
+        /// Index in the schedule as given.
+        public var index: Int
+        /// The entry's `low`, or the temp target's bottom; ×18 if below 20.
+        public var low: Double
+        /// Equal to `low` unless a temp target is active (then its top); ×18 if below 20.
+        public var high: Double
+        /// `low` clamped to 80…200, not rounded.
+        public var minBG: Double
+        /// `high` clamped to 80…200, not rounded.
+        public var maxBG: Double
+        public var temptargetSet: Bool
+    }
+
+    /// The target range in effect. Preserved oref0 behaviour:
+    /// - the schedule is not sorted and is matched against the time since local midnight, not the wall clock;
+    /// - the entry's `high` is ignored: `high = low`;
+    /// - temp targets are tried newest first and the first to match a rule decides: started with duration 0 →
+    ///   cancelled; missing or zero top/bottom → stop, no temp target (even if expired or not started);
+    ///   started and not expired → used;
+    /// - values below 20 are taken as mmol/L (×18), then both are clamped to 80…200.
+    public static func targetRange(
+        in targets: BGTargets,
+        tempTargets: [TempTarget],
+        at clock: LocalClock
+    ) throws -> TargetRange {
+        let entries = targets.targets
+        guard !entries.isEmpty else { throw ProfileError.emptyBGTargets }
+        let index = scheduleIndex(offsets: entries.map(\.offset), at: clock)
+
+        var low = entries[index].low.double
+        var high = low
+        var temptargetSet = false
+
+        let now = clock.milliseconds
+        let newestFirst = tempTargets.enumerated()
+            .map { (order: $0.offset, start: LocalClock.milliseconds($0.element.createdAt), target: $0.element) }
+            .sorted { ($1.start, $0.order) < ($0.start, $1.order) }
+        for (_, start, target) in newestFirst {
+            let duration = target.duration.double
+            // oref0: a JavaScript `Date` drops the fraction of a millisecond
+            let expires = (start + 60 * duration * 1000).rounded(.towardZero)
+            let bottom = target.targetBottom?.double ?? 0
+            let top = target.targetTop?.double ?? 0
+            if now >= start, duration == 0 {
+                break
+            } else if bottom == 0 || top == 0 {
+                break
+            } else if now >= start, now < expires {
+                high = top
+                low = bottom
+                temptargetSet = true
+                break
+            }
+        }
+
+        if high < 20 { high *= 18 }
+        if low < 20 { low *= 18 }
+        return TargetRange(
+            index: index,
+            low: low,
+            high: high,
+            minBG: min(200, max(80, low)),
+            maxBG: min(200, max(80, high)),
+            temptargetSet: temptargetSet
+        )
+    }
+
+    // MARK: Carb ratio
+
+    public struct CarbRatio: Equatable, Sendable {
+        /// g/U.
+        public var ratio: Double
+        /// Index in the schedule as given.
+        public var index: Int
+    }
+
+    /// The carb ratio in effect (grams only), matched like `targetRange`: unsorted, against the time since
+    /// local midnight. oref0: its 3…150 bounds check never fires, so there is none here.
+    public static func carbRatio(in carbRatios: CarbRatios, at clock: LocalClock) throws -> CarbRatio {
+        guard carbRatios.units == .grams else { throw ProfileError.carbRatiosInExchanges }
+        let schedule = carbRatios.schedule
+        guard !schedule.isEmpty else { throw ProfileError.emptyCarbRatioSchedule }
+        let index = scheduleIndex(offsets: schedule.map(\.offset), at: clock)
+        return CarbRatio(ratio: schedule[index].ratio.double, index: index)
+    }
+
+    // MARK: -
+
+    /// oref0 `medtronic-clock` scan: the last entry unless `offset[k] <= elapsed < offset[k + 1]` (minutes),
+    /// in the order given.
+    static func scheduleIndex(offsets: [Int], at clock: LocalClock) -> Int {
+        let elapsed = clock.secondsSinceStartOfDay
+        for index in 0 ..< offsets.count - 1
+            where elapsed >= Double(offsets[index]) * 60 && elapsed < Double(offsets[index + 1]) * 60
+        {
+            return index
+        }
+        return offsets.count - 1
+    }
+}
