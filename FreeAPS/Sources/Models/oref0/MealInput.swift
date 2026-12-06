@@ -6,7 +6,7 @@ struct MealInput: Codable {
     let basal_profile: [BasalProfileEntry]
     let clock: Date
     let carbs: [CarbsEntry]
-    let glucose: [GlucoseEntry0]
+    let glucose: [OrefGlucoseRecord]
     let temporaryCarbs: CarbsEntry?
 }
 

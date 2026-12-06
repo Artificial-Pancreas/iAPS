@@ -319,7 +319,7 @@ actor OpenAPS: Sendable {
         return settings.ketoProtectSettings
     }
 
-    private func readGlucoseHistory() -> [GlucoseEntry0] {
+    private func readGlucoseHistory() -> [OrefGlucoseRecord] {
         // frequency-filtered is derived from the smoothed glucose
         // with smoothing enabled it contains smoothed values,
         // otherwise it contains raw (unsmoothed) values
@@ -336,7 +336,7 @@ actor OpenAPS: Sendable {
     /// Both come from one read of the smoothed readings. They are separate subjects, sent one after
     /// the other from the glucose storage, so reading each could pair two different updates - a
     /// `glucose_fast` newer than `glucose`, or the same reading smoothed differently.
-    private func readGlucoseHistoryWithFast(settings: FreeAPSSettings) -> ([GlucoseEntry0], [GlucoseEntry0]?) {
+    private func readGlucoseHistoryWithFast(settings: FreeAPSSettings) -> ([OrefGlucoseRecord], [OrefGlucoseRecord]?) {
         guard settings.autoisfOneMinuteReadings, appCoordinator.cgmStatus.value?.oneMinuteReadings == true else {
             return (readGlucoseHistory(), nil)
         }
@@ -358,9 +358,9 @@ actor OpenAPS: Sendable {
     }
 
     /// - Parameter glucose: newest -> oldest
-    private func glucoseEntries(from glucose: [BloodGlucose]) -> [GlucoseEntry0] {
+    private func glucoseEntries(from glucose: [BloodGlucose]) -> [OrefGlucoseRecord] {
         glucose.map { g in
-            GlucoseEntry0(
+            OrefGlucoseRecord(
                 date: Int(g.dateString.timeIntervalSince1970 * 1000),
                 displayTime: nil,
                 dateString: g.dateString.ISO8601Format(),
@@ -673,7 +673,7 @@ actor OpenAPS: Sendable {
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         temporaryCarbs: CarbsEntry?,
         clock: Date
     ) async throws -> RecentCarbs {
@@ -692,7 +692,7 @@ actor OpenAPS: Sendable {
         profile: Profile,
         pumpProfile: Profile,
         pumpHistory: [PumpHistoryEvent],
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         carbs: [CarbsEntry],
         categorizeUamAsBasal: Bool,
         tuneInsulinCurve: Bool,
@@ -712,7 +712,7 @@ actor OpenAPS: Sendable {
 
     private func determineBasal(
         profile: Profile,
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         pumpHistory: [PumpHistoryEvent], // TODO: pumpHistory not used in prepare
         currentTemp: TempBasal,
         iob: [IOBEntry],
@@ -738,7 +738,7 @@ actor OpenAPS: Sendable {
 
     private func autosens(
         profile: Profile,
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
@@ -787,7 +787,7 @@ actor OpenAPS: Sendable {
     }
 
     private func middleware(
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         currentTemp: TempBasal,
         iob: [IOBEntry],
         profile: Profile,
@@ -817,8 +817,8 @@ actor OpenAPS: Sendable {
 
     private func autosisf(
         profile: Profile,
-        glucose: [GlucoseEntry0],
-        glucoseFast: [GlucoseEntry0]?,
+        glucose: [OrefGlucoseRecord],
+        glucoseFast: [OrefGlucoseRecord]?,
         iob: [IOBEntry],
         autosens: Autosens?,
         pumpHistory: [PumpHistoryEvent],

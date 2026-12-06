@@ -1,7 +1,7 @@
 import Foundation
 
 struct AutosensInput: Codable {
-    let glucose: [GlucoseEntry0]
+    let glucose: [OrefGlucoseRecord]
     let pump_history: [PumpHistoryEvent]
     let basal_profile: [BasalProfileEntry]
     let profile: Profile

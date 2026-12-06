@@ -62,7 +62,7 @@ final class WebKitOrefEngine: OrefAlgorithm, Sendable {
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         temporaryCarbs: CarbsEntry?,
         clock: Date
     ) async throws -> RecentCarbs {
@@ -85,7 +85,7 @@ final class WebKitOrefEngine: OrefAlgorithm, Sendable {
         profile: Profile,
         pumpProfile: Profile,
         pumpHistory: [PumpHistoryEvent],
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         carbs: [CarbsEntry],
         categorizeUamAsBasal: Bool,
         tuneInsulinCurve: Bool,
@@ -109,7 +109,7 @@ final class WebKitOrefEngine: OrefAlgorithm, Sendable {
 
     func determineBasal(
         profile: Profile,
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         pumpHistory: [PumpHistoryEvent], // TODO: pumpHistory not used in prepare
         currentTemp: TempBasal,
         iob: [IOBEntry],
@@ -139,7 +139,7 @@ final class WebKitOrefEngine: OrefAlgorithm, Sendable {
 
     func autosens(
         profile: Profile,
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
@@ -161,8 +161,8 @@ final class WebKitOrefEngine: OrefAlgorithm, Sendable {
 
     func autosISF(
         profile: Profile,
-        glucose: [GlucoseEntry0],
-        glucoseFast: [GlucoseEntry0]?,
+        glucose: [OrefGlucoseRecord],
+        glucoseFast: [OrefGlucoseRecord]?,
         iob: [IOBEntry],
         autosens: Autosens?,
         pumpHistory: [PumpHistoryEvent],
@@ -185,7 +185,7 @@ final class WebKitOrefEngine: OrefAlgorithm, Sendable {
 
     func middleware(
         middlewareFunction: String,
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         currentTemp: TempBasal,
         iob: [IOBEntry],
         profile: Profile,

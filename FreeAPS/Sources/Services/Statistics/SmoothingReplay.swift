@@ -62,7 +62,7 @@ enum SmoothingCandidate: Hashable, Sendable, Identifiable {
 
 /// A reading as oref's `glucose` input carries it (`OpenAPS.glucoseEntries`): the fields `glucose-get-last` reads.
 struct OrefGlucoseEntry: Sendable, Equatable {
-    /// ms since 1970 (`GlucoseEntry0.date`: the seconds × 1000, truncated)
+    /// ms since 1970 (`OrefGlucoseRecord.date`: the seconds × 1000, truncated)
     let date: Int
     let glucose: Int
     /// "sgv", "cal", ...

@@ -8,7 +8,7 @@ private extension Date.ISO8601FormatStyle {
     static let withFractionalSeconds = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 }
 
-private enum AppJSON {
+enum AppJSON {
     static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
