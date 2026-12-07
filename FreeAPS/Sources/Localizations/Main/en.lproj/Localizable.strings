@@ -5884,7 +5884,8 @@ Enact a temp Basal or a temp target */
 /* Profile error. %@: the DIA in hours */
 "DIA of %@ h is not supported: it must be more than 1 h. Check Settings › Pump Settings." = "DIA of %@ h is not supported: it must be more than 1 h. Check Settings › Pump Settings.";
 "Basal profile is empty. Add a basal rate in Settings › Basal Profile." = "Basal profile is empty. Add a basal rate in Settings › Basal Profile.";
-"The last rate in the basal profile is 0 U/h, which is not supported. Check Settings › Basal Profile." = "The last rate in the basal profile is 0 U/h, which is not supported. Check Settings › Basal Profile.";
+/* Profile error. %@: the minimum basal rate in U/h */
+"The basal profile has a rate below %@ U/h, which is not supported. Check Settings › Basal Profile." = "The basal profile has a rate below %@ U/h, which is not supported. Check Settings › Basal Profile.";
 "The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile." = "The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile.";
 "The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile." = "The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile.";
 /* Profile error. 1: the Max Basal setting, 2: the minimum, both in U/h */

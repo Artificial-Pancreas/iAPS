@@ -31,10 +31,9 @@ import Testing
         ("0.3335", 0.334, 0.334),
         ("1.2345", 1.235, 1.235),
         ("0.1235", 0.124, 0.124),
-        ("0.0005", 0.001, 0.001),
-        ("0.0015", 0.002, 0.002),
-        ("0.0025", 0.003, 0.003),
-        ("-0.5005", -0.5, -0.5) // halves go towards +∞ on both sides
+        ("0.0105", 0.011, 0.011), // the smallest accepted
+        ("0.0115", 0.012, 0.012),
+        ("0.0125", 0.013, 0.013)
     ]) func rateOnAHalfOfTheThirdDecimal(rate: String, swift: Double, javaScript: Double) throws {
         #expect(ProfileCaseGenerator.roundsDifferently(dec(rate)))
         var input = ProfileCase()
@@ -57,43 +56,31 @@ import Testing
         #endif
     }
 
-    // MARK: Rates too small for the JavaScript's text rounding
+    // MARK: Rates under the minimum
 
-    /// JavaScript prints a non-zero rate below 1e-6 as "1e-7" and its text rounding makes NaN of that: no
-    /// profile, wherever the entry is. Swift rounds it to 0, like 0.0004 on both sides: a profile with a 0 in
-    /// that place, unless the entry is in effect.
-    @Test func rateBelowAMillionthIsRoundedToZero() throws {
+    /// No profile on either side, wherever the entry is, whatever the rate would round to: a half that rounds
+    /// up to the minimum, and a non-zero rate below 1e-6 (which the JavaScript prints as "1e-7").
+    @Test(arguments: [
+        "0.0095",
+        "0.0005",
+        "0.0000001",
+        "0.00000099",
+        "-0.5005",
+        "-0.0000001"
+    ])  func rateUnderTheMinimumIsRejectedBeforeRounding(rate: String) throws {
         var input = ProfileCase() // 08:00: the first entry is in effect
-        for tiny in ["0.0000001", "0.00000099", "-0.0000001"] {
-            #expect(ProfileCaseGenerator.roundsDifferently(dec(tiny)))
-
-            // not in effect, in the middle or last: Swift builds a profile, JavaScript does not
-            for schedule in [
-                [entry(0, rate: "1"), entry(600, rate: tiny), entry(1200, rate: "0.8")],
-                [entry(0, rate: "1"), entry(600, rate: "0.8"), entry(1200, rate: tiny)]
-            ] {
-                input.basalProfile = schedule
-                let profile = try input.swiftProfile(timeZone: newYork)
-                #expect(profile.currentBasal == 1)
-                #expect(profile.maxDailyBasal == 1)
-                #expect(profile.basalProfile.map(\.rate).sorted() == [0, dec("0.8"), 1])
-                #if canImport(JavaScriptCore)
-                    #expect(try input.javaScriptProfile() == nil)
-                #endif
-            }
-
-            // in effect: no profile on either side
-            input.basalProfile = [entry(0, rate: tiny), entry(600, rate: "1")]
-            #expect(input.failure() == .unsupportedCurrentBasal(0))
-            input.basalProfile = [entry(0, rate: tiny)]
-            #expect(input.failure() == .unsupportedCurrentBasal(0))
+        for schedule in [
+            [entry(0, rate: rate)],
+            [entry(0, rate: rate), entry(600, rate: "1")],
+            [entry(0, rate: "1"), entry(600, rate: rate), entry(1200, rate: "0.8")],
+            [entry(0, rate: "1"), entry(600, rate: "0.8"), entry(1200, rate: rate)]
+        ] {
+            input.basalProfile = schedule
+            #expect(input.failure() == .basalRateBelowMinimum)
+            #if canImport(JavaScriptCore)
+                #expect(try input.javaScriptProfile() == nil)
+            #endif
         }
-
-        // the JavaScript's own behaviour for a rate that rounds to 0 and prints without an exponent
-        input.basalProfile = [entry(0, rate: "1"), entry(600, rate: "0.8"), entry(1200, rate: "0.0004")]
-        #expect(try input.profile().basalProfile.map(\.rate) == [1, dec("0.8"), 0])
-        input.basalProfile = [entry(0, rate: "0.000001"), entry(600, rate: "1")] // prints as 0.000001
-        #expect(input.failure() == .unsupportedCurrentBasal(0))
     }
 
     // MARK: Targets
@@ -129,7 +116,7 @@ import Testing
     // MARK: The generator's filter
 
     @Test func theSweepAvoidsExactlyTheseRates() {
-        for rate in ["0.5005", "1.0005", "0.0005", "0.0015", "-0.0005", "0.0000001", "0.00000099", "12.3455"] {
+        for rate in ["0.5005", "1.0005", "0.0105", "0.0005", "0.0015", "-0.0005", "12.3455"] {
             #expect(ProfileCaseGenerator.roundsDifferently(dec(rate)), "\(rate)")
         }
         for rate in [
@@ -140,6 +127,10 @@ import Testing
             "0.025",
             "0.0004",
             "0.000001",
+            "0.0000001",
+            "0.00000099",
+            "0.0099",
+            "0.01",
             "0.50049",
             "0.50051",
             "1.005",

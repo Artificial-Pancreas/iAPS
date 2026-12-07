@@ -98,21 +98,48 @@ private func tempTarget(
     @Test func theRateIsRoundedToThreeDecimals() throws {
         #expect(try ProfileLookup.basalRate(in: basal((0, "0.12349")), at: at("08:00:00")) == 0.123)
         #expect(try ProfileLookup.basalRate(in: basal((0, "0.1236")), at: at("08:00:00")) == 0.124)
-        #expect(try ProfileLookup.basalRate(in: basal((0, "0.0004")), at: at("08:00:00")) == 0)
+        #expect(try ProfileLookup.basalRate(in: basal((0, "0.0104")), at: at("08:00:00")) == 0.01)
     }
 
-    /// As the shipped bundle does. (Upstream oref0 rejects any rate below 0.01 anywhere in the schedule.)
-    @Test func onlyAZeroRateInTheLastEntryIsABadSchedule() throws {
-        #expect(throws: ProfileLookupError.lastBasalRateIsZero) {
-            try ProfileLookup.basalRate(in: basal((0, "1"), (360, "0")), at: at("01:00:00"))
+    /// Wherever the entry is, in effect or not; the rate is compared before rounding (0.0099 would round to 0.01).
+    @Test(arguments: [
+        "0",
+        "0.004",
+        "0.0099",
+        "0.00999999999",
+        "0.0000001",
+        "-0.5",
+        "NaN"
+    ])  func aRateUnderTheMinimumAnywhereIsABadSchedule(rate: String) {
+        let low = rate == "NaN" ? Decimal.nan : dec(rate)
+        func entry(_ minutes: Int, _ rate: Decimal) -> BasalProfileEntry {
+            BasalProfileEntry(start: ProfileCaseGenerator.start(minutes), minutes: minutes, rate: rate)
         }
-        // zero elsewhere: returned when it is in effect
-        let zeroFirst = basal((0, "0"), (360, "1"))
-        #expect(try ProfileLookup.basalRate(in: zeroFirst, at: at("01:00:00")) == 0)
-        #expect(try ProfileLookup.basalRate(in: zeroFirst, at: at("07:00:00")) == 1)
-        // tiny and negative rates pass
-        #expect(try ProfileLookup.basalRate(in: basal((0, "0.004")), at: at("01:00:00")) == 0.004)
-        #expect(try ProfileLookup.basalRate(in: basal((0, "-0.5")), at: at("01:00:00")) == -0.5)
+        for schedule in [
+            [entry(0, low)],
+            [entry(0, low), entry(360, 1), entry(720, 2)],
+            [entry(0, 1), entry(360, low), entry(720, 2)],
+            [entry(0, 1), entry(360, 2), entry(720, low)]
+        ] {
+            for time in ["01:00:00", "07:00:00", "13:00:00"] {
+                #expect(throws: ProfileLookupError.basalRateBelowMinimum) {
+                    try ProfileLookup.basalRate(in: schedule, at: at(time))
+                }
+            }
+        }
+    }
+
+    @Test func aRateAtTheMinimumIsAccepted() throws {
+        #expect(ProfileLookup.minimumBasalRate == 0.01)
+        #expect(try ProfileLookup.basalRate(in: basal((0, "0.01")), at: at("01:00:00")) == 0.01)
+        #expect(try ProfileLookup.basalRate(in: basal((0, "0.0100000001")), at: at("01:00:00")) == 0.01)
+        // the digits of the double 0.01, as a rate decoded from JSON carries them
+        let decoded = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: Decimal(floatLiteral: 0.01))]
+        #expect(try ProfileLookup.basalRate(in: decoded, at: at("01:00:00")) == 0.01)
+        let schedule = basal((0, "0.01"), (360, "1"), (720, "0.01"))
+        #expect(try ProfileLookup.basalRate(in: schedule, at: at("01:00:00")) == 0.01)
+        #expect(try ProfileLookup.basalRate(in: schedule, at: at("07:00:00")) == 1)
+        #expect(try ProfileLookup.basalRate(in: schedule, at: at("13:00:00")) == 0.01)
     }
 
     @Test func anEmptyScheduleThrows() {
@@ -126,6 +153,7 @@ private func tempTarget(
         #expect(try ProfileLookup.basalRate(in: schedule, at: at("03:00:00", day: "2026-03-08")) == 1.2)
     }
 
+    /// Without the minimum-rate check.
     @Test func maxDailyBasalIsTheHighestRate() throws {
         #expect(try ProfileLookup.maxDailyBasal(in: schedule) == 1.2)
         #expect(try ProfileLookup.maxDailyBasal(in: basal((0, "-1"), (60, "-0.5"))) == -0.5)

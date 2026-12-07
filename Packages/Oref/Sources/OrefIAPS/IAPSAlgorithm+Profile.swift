@@ -8,7 +8,7 @@ public extension IAPSAlgorithm {
     ///
     /// Differs from the JavaScript: inputs are validated first (`validateInputs`), carb ratios must be in grams,
     /// and basal rates are rounded in `Double` rather than through their decimal text — a rate with a 5 in the
-    /// 4th decimal (0.5005) can land 0.001 away, and a non-zero rate below 1e-6 rounds to 0 instead of failing.
+    /// 4th decimal (0.5005) can land 0.001 away.
     /// By decision the validation covers numbers this run does not use: an expired temp target with an
     /// out-of-range value throws `ProfileError.inputOutOfRange`.
     static func makeProfile(
@@ -82,7 +82,7 @@ public extension IAPSAlgorithm {
         let dia = pumpSettings.insulinActionCurve.double
         guard dia > 1 else { throw ProfileError.unsupportedDIA(dia) }
 
-        // the lookup's zero-rate check sees the rates before rounding
+        // the lookup's minimum-rate check sees the rates before rounding
         let currentBasal = try lookup { try ProfileLookup.basalRate(in: basals, at: clock) }
 
         let rates = basals.map { $0.rate.double.roundToScale(3) }

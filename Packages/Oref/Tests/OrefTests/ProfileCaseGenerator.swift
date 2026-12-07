@@ -215,7 +215,10 @@ struct ProfileCaseGenerator {
             switch Int.random(in: 0 ..< 100, using: &rng) {
             case 0 ..< 3: rate = 0
             // next to the rounding edges, never on one (see `roundsDifferently`)
-            case 3 ..< 5: rate = rng.pick("0.0004 0.00051 0.00049999 0.000001 0.0000011 0.00149 -0.5 -0.00049 -0.00051")
+            case 3 ..< 5: rate = rng.pick(
+                    "0.0004 0.00051 0.00049999 0.000001 0.0000011 0.0000001 0.00149 -0.5 -0.00049 -0.00051 " +
+                        "0.0099 0.00951 0.01 0.0100001 0.01049"
+                )
             case 5 ..< 20: rate = rng.pick(
                     "1.00051 0.50049 2.00351 0.51149 1.005 2.675 0.33351 1.23449 0.1236 8.345 0.00151 0.00249 " +
                         "1.0049999999999999 1.000501 0.500499 35"
@@ -230,11 +233,9 @@ struct ProfileCaseGenerator {
     }
 
     /// Basal rates Swift and JavaScript round differently by design (see `ProfileRoundingEdgeTests`), kept out of
-    /// the sweep: a rate on (or within 1e-6 of) a half of the 3rd decimal, and a non-zero rate below 1e-6.
+    /// the sweep: a rate on (or within 1e-6 of) a half of the 3rd decimal.
     static func roundsDifferently(_ rate: Decimal) -> Bool {
-        let magnitude = abs(rate)
-        if rate != 0, magnitude < dec("0.000001") { return true }
-        var scaled = magnitude * 1000
+        var scaled = abs(rate) * 1000
         var whole = Decimal()
         NSDecimalRound(&whole, &scaled, 0, .down)
         return abs(scaled - whole - dec("0.5")) < dec("0.000001")

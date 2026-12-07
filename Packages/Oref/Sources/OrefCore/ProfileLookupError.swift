@@ -3,7 +3,8 @@ import Foundation
 /// Why a schedule lookup failed.
 public enum ProfileLookupError: Error, Equatable, Sendable {
     case emptyBasalSchedule
-    case lastBasalRateIsZero
+    /// A rate of the schedule is below `ProfileLookup.minimumBasalRate`, or not a number.
+    case basalRateBelowMinimum
     case emptyBGTargets
     case emptyISFSchedule
     case isfScheduleDoesNotStartAtMidnight

@@ -6,7 +6,8 @@ public enum ProfileError: Error, Equatable, Sendable, CustomStringConvertible {
     /// DIA must be greater than 1 h.
     case unsupportedDIA(Double)
     case emptyBasalSchedule
-    case lastBasalRateIsZero
+    /// A rate of the schedule is below `ProfileLookup.minimumBasalRate`, wherever it is.
+    case basalRateBelowMinimum
     /// The basal rate in effect now rounds to 0.
     case unsupportedCurrentBasal(Double)
     case unsupportedMaxDailyBasal(Double)
@@ -29,7 +30,8 @@ public enum ProfileError: Error, Equatable, Sendable, CustomStringConvertible {
         switch self {
         case let .unsupportedDIA(dia): "DIA of \(dia) is not supported (must be greater than 1)"
         case .emptyBasalSchedule: "basal schedule is empty"
-        case .lastBasalRateIsZero: "bad basal schedule: the last entry's rate is 0"
+        case .basalRateBelowMinimum:
+            "bad basal schedule: a rate is below the minimum of \(ProfileLookup.minimumBasalRate) U/h"
         case let .unsupportedCurrentBasal(rate): "current_basal of \(rate) is not supported"
         case let .unsupportedMaxDailyBasal(rate): "max_daily_basal of \(rate) is not supported"
         case let .unsupportedMaxBasal(rate): "max_basal of \(rate) is not supported (must be at least 0.1)"
@@ -49,7 +51,7 @@ extension ProfileError {
     init(_ error: ProfileLookupError) {
         self = switch error {
         case .emptyBasalSchedule: .emptyBasalSchedule
-        case .lastBasalRateIsZero: .lastBasalRateIsZero
+        case .basalRateBelowMinimum: .basalRateBelowMinimum
         case .emptyBGTargets: .emptyBGTargets
         case .emptyISFSchedule: .emptyISFSchedule
         case .isfScheduleDoesNotStartAtMidnight: .isfScheduleDoesNotStartAtMidnight

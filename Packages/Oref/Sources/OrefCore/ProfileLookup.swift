@@ -6,12 +6,18 @@ import OrefModels
 public enum ProfileLookup {
     // MARK: Basal
 
-    /// Scheduled basal rate (U/h) at the wall-clock time, rounded to 3 decimals.
-    /// oref0: the schedule is not sorted, and only the LAST entry's rate is checked for 0.
+    /// The smallest deliverable basal rate (U/h).
+    public static let minimumBasalRate = 0.01
+
+    /// Scheduled basal rate (U/h) at the wall-clock time, rounded to 3 decimals. Every rate of the schedule,
+    /// before rounding, must be at least `minimumBasalRate`.
+    /// oref0: the schedule is not sorted.
     public static func basalRate(in schedule: [BasalProfileEntry], at clock: LocalClock) throws -> Double {
         guard let last = schedule.last else { throw ProfileLookupError.emptyBasalSchedule }
+        guard schedule.allSatisfy({ $0.rate.double >= minimumBasalRate }) else {
+            throw ProfileLookupError.basalRateBelowMinimum
+        }
         var rate = last.rate.double
-        if rate == 0 { throw ProfileLookupError.lastBasalRateIsZero }
         let now = clock.minutesOfDay
         for index in 0 ..< schedule.count - 1 where now >= schedule[index].minutes && now < schedule[index + 1].minutes {
             rate = schedule[index].rate.double
@@ -20,7 +26,7 @@ public enum ProfileLookup {
         return rate.roundToScale(3)
     }
 
-    /// The highest rate. oref0: computed as `rate * 1000 / 1000` in doubles.
+    /// The highest rate; the minimum is not checked here. oref0: computed as `rate * 1000 / 1000` in doubles.
     public static func maxDailyBasal(in schedule: [BasalProfileEntry]) throws -> Double {
         let rates = schedule.map(\.rate.double)
         guard var max = rates.first else { throw ProfileLookupError.emptyBasalSchedule }

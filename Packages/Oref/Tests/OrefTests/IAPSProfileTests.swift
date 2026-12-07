@@ -288,26 +288,54 @@ import Testing
         var input = ProfileCase()
         input.basalProfile = []
         #expect(input.failure() == .emptyBasalSchedule)
-        // last entry exactly 0 (JavaScript: a profile without current_basal, which the app cannot decode)
-        input.basalProfile = [entry(0, rate: "1"), entry(600, rate: "0")]
-        #expect(input.failure() == .lastBasalRateIsZero)
-        // the rate in effect (08:00) is 0, or rounds to 0
-        input.basalProfile = [entry(0, rate: "0"), entry(600, rate: "1")]
-        #expect(input.failure() == .unsupportedCurrentBasal(0))
-        input.basalProfile = [entry(0, rate: "0.0004"), entry(600, rate: "1")]
-        #expect(input.failure() == .unsupportedCurrentBasal(0))
+        // a rate under the minimum, in effect (08:00) or not (JavaScript: a profile without current_basal,
+        // which the app cannot decode)
+        for low in ["0", "0.0004", "0.0099", "-0.5"] {
+            for schedule in [
+                [entry(0, rate: low)],
+                [entry(0, rate: low), entry(600, rate: "1"), entry(1200, rate: "0.5")],
+                [entry(0, rate: "1"), entry(600, rate: low), entry(1200, rate: "0.5")],
+                [entry(0, rate: "1"), entry(600, rate: "0.5"), entry(1200, rate: low)]
+            ] {
+                input.basalProfile = schedule
+                #expect(input.failure() == .basalRateBelowMinimum, "\(low)")
+            }
+        }
         // nothing above 0 in the schedule
         input.basalProfile = [entry(0, rate: "-0.5"), entry(600, rate: "0"), entry(1200, rate: "-1")]
-        #expect(input.failure() == .unsupportedMaxDailyBasal(0))
+        #expect(input.failure() == .basalRateBelowMinimum)
+        // an autotune schedule replaces the basal profile: its rates are the ones checked
+        input.basalProfile = [entry(0, rate: "1")]
+        input.autotune = autotune(
+            basal: [entry(0, rate: "1"), entry(600, rate: "0.009")], isf: isf(.mgdL, (0, "50")), carbRatio: 0
+        )
+        #expect(input.failure() == .basalRateBelowMinimum)
+        input.basalProfile = [entry(0, rate: "0")]
+        input.autotune = autotune(basal: [entry(0, rate: "0.75")], isf: isf(.mgdL, (0, "50")), carbRatio: 0)
+        #expect(input.failure() == nil)
     }
 
-    /// As in the JavaScript: a zero rate neither in effect nor last, and a negative rate in effect.
+    /// Rates at the minimum, in effect (08:00) or not, and just above it.
     @Test func basalSchedulesThatAreAccepted() throws {
         var input = ProfileCase()
-        input.basalProfile = [entry(0, rate: "1"), entry(600, rate: "0"), entry(1200, rate: "0.5")]
+        input.basalProfile = [entry(0, rate: "1"), entry(600, rate: "0.01"), entry(1200, rate: "0.5")]
         #expect(try input.profile().currentBasal == 1)
-        input.basalProfile = [entry(0, rate: "-0.5"), entry(600, rate: "1")]
-        #expect(try input.profile().currentBasal == -0.5)
+        input.basalProfile = [entry(0, rate: "0.01"), entry(600, rate: "1")]
+        var profile = try input.profile()
+        #expect(profile.currentBasal == 0.01)
+        #expect(profile.maxDailyBasal == 1)
+        input.basalProfile = [entry(0, rate: "0.01")]
+        profile = try input.profile()
+        #expect(profile.currentBasal == 0.01)
+        #expect(profile.maxDailyBasal == 0.01)
+        #expect(profile.basalProfile.map(\.rate) == [dec("0.01")])
+        input.basalProfile = [entry(0, rate: "0.0100001"), entry(600, rate: "0.0104")]
+        profile = try input.profile()
+        #expect(profile.currentBasal == 0.01)
+        #expect(profile.basalProfile.map(\.rate) == [dec("0.01"), dec("0.01")])
+        // the digits of the double 0.01, as a rate decoded from JSON carries them
+        input.basalProfile = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: Decimal(floatLiteral: 0.01))]
+        #expect(try input.profile().currentBasal == 0.01)
     }
 
     @Test func pumpLimits() throws {
@@ -629,7 +657,7 @@ import Testing
         input.carbRatios = carbs(.grams, (0, "10"))
         #expect(input.failure() == .unsupportedDIA(1))
         input.pumpSettings = PumpSettings(insulinActionCurve: 6, maxBolus: 10, maxBasal: 2)
-        #expect(input.failure() == .lastBasalRateIsZero)
+        #expect(input.failure() == .basalRateBelowMinimum)
         input.basalProfile = [entry(0, rate: "1")]
         #expect(input.failure() == .emptyISFSchedule)
     }
@@ -649,11 +677,11 @@ import Testing
     /// In-range numbers at the edges of what is computed: × 18, rounded, written back as clean decimals.
     @Test func largeAndSmallInRangeNumbers() throws {
         var input = ProfileCase() // 08:00 → the first entries
-        input.basalProfile = [entry(0, rate: "1"), entry(600, rate: "999999.9994"), entry(1200, rate: "0.00000001")]
+        input.basalProfile = [entry(0, rate: "1"), entry(600, rate: "999999.9994"), entry(1200, rate: "0.01000001")]
         input.bgTargets = targets(.mmolL, (0, "6", "6"), (720, "999999.99", "0.00000001"))
         input.isf = isf(.mmolL, (0, "3"), (720, "999999.99"), (900, "0.00000001"))
         let profile = try input.swiftProfile(timeZone: TimeZone(identifier: ProfileCase.newYork)!)
-        #expect(profile.basalProfile.map(\.rate) == [1, dec("999999.999"), 0])
+        #expect(profile.basalProfile.map(\.rate) == [1, dec("999999.999"), dec("0.01")])
         #expect(profile.maxDailyBasal == 999_999.999)
         #expect(profile.bgTargets.targets.map(\.low) == [108, 18_000_000])
         #expect(profile.bgTargets.targets.map(\.high) == [108, 0])

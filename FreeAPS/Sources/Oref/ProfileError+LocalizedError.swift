@@ -1,4 +1,5 @@
 import Foundation
+import OrefCore
 import OrefIAPS
 
 extension ProfileError: @retroactive LocalizedError {
@@ -17,10 +18,13 @@ extension ProfileError: @retroactive LocalizedError {
                 "Basal profile is empty. Add a basal rate in Settings › Basal Profile.",
                 comment: "Profile error"
             )
-        case .lastBasalRateIsZero:
-            return NSLocalizedString(
-                "The last rate in the basal profile is 0 U/h, which is not supported. Check Settings › Basal Profile.",
-                comment: "Profile error"
+        case .basalRateBelowMinimum:
+            return String(
+                format: NSLocalizedString(
+                    "The basal profile has a rate below %@ U/h, which is not supported. Check Settings › Basal Profile.",
+                    comment: "Profile error. %@: the minimum basal rate in U/h"
+                ),
+                Self.format(ProfileLookup.minimumBasalRate, fractionDigits: 2)
             )
         case .unsupportedCurrentBasal:
             return NSLocalizedString(
