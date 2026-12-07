@@ -1,7 +1,7 @@
 import Foundation
 import OrefModels
 
-extension ProfileGenerator {
+extension IAPSAlgorithm {
     /// Sanity bound on the magnitude of every input number; not a medical limit.
     static let inputMagnitudeLimit = 1_000_000
 

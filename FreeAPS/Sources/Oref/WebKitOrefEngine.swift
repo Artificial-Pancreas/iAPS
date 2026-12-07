@@ -143,8 +143,10 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        tempTargets: [TempTarget]
+        tempTargets: [TempTarget],
+        clock _: Date
     ) async throws -> Autosens {
+        // autosens.js reads the wall clock itself.
         try await scriptExecutor.invoke(
             function: "autosens",
             with: AutosensInput(

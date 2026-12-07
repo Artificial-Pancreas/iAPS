@@ -70,7 +70,7 @@ struct ProfileCase {
     )
 
     func swiftProfile(timeZone: TimeZone) throws -> Profile {
-        try ProfileGenerator.makeProfile(
+        try IAPSAlgorithm.makeProfile(
             preferences: preferences,
             pumpSettings: pumpSettings,
             bgTargets: bgTargets,

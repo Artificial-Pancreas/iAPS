@@ -71,7 +71,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
         func autosens(
             profile _: Profile, glucose _: [OrefGlucoseRecord], pumpHistory _: [PumpHistoryEvent],
-            basalProfile _: [BasalProfileEntry], carbs _: [CarbsEntry], tempTargets _: [TempTarget]
+            basalProfile _: [BasalProfileEntry], carbs _: [CarbsEntry], tempTargets _: [TempTarget], clock _: Date
         ) async throws -> Autosens {
             calls.add("autosens")
             return Autosens(ratio: 1, newisf: nil)
@@ -572,7 +572,8 @@ final class OrefEngineRouterTests: XCTestCase {
                 meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
             )
             _ = try await router.autosens(
-                profile: profileA, glucose: [], pumpHistory: [], basalProfile: [], carbs: [], tempTargets: []
+                profile: profileA, glucose: [], pumpHistory: [], basalProfile: [], carbs: [], tempTargets: [],
+                clock: Self.clock
             )
             _ = try await router.autosISF(
                 profile: profileA, glucose: [], glucoseFast: nil, iob: [], autosens: nil, pumpHistory: [],

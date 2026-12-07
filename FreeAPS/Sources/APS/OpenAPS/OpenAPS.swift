@@ -192,6 +192,7 @@ actor OpenAPS: Sendable {
         profile: Profile
     ) async throws -> Autosens {
         debug(.openAPS, "Start autosens")
+        let clock = Date.now
         let pumpHistory = appCoordinator.pumpHistory.value
         let carbs = appCoordinator.carbHistory.value
         let glucose = readGlucoseHistory()
@@ -204,7 +205,8 @@ actor OpenAPS: Sendable {
             pumpHistory: pumpHistory,
             basalProfile: basalProfile,
             carbs: carbs,
-            tempTargets: tempTargets
+            tempTargets: tempTargets,
+            clock: clock
         )
 
         debug(.openAPS, "AUTOSENS: \(autosensResult)")
@@ -742,7 +744,8 @@ actor OpenAPS: Sendable {
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        tempTargets: [TempTarget]
+        tempTargets: [TempTarget],
+        clock: Date
     ) async throws -> Autosens {
         try await orefEngine.autosens(
             profile: profile,
@@ -750,7 +753,8 @@ actor OpenAPS: Sendable {
             pumpHistory: pumpHistory,
             basalProfile: basalProfile,
             carbs: carbs,
-            tempTargets: tempTargets
+            tempTargets: tempTargets,
+            clock: clock
         )
     }
 

@@ -54,7 +54,7 @@ func dec(_ text: String) -> Decimal {
 }
 
 /// Synthetic inputs: ordinary ones, edge values and inputs that must fail. Only inputs both implementations
-/// treat alike: numbers within `ProfileGenerator.inputMagnitudeLimit`, carb ratios in grams.
+/// treat alike: numbers within `IAPSAlgorithm.inputMagnitudeLimit`, carb ratios in grams.
 struct ProfileCaseGenerator {
     let timeZone: TimeZone
     private let calendar: Calendar

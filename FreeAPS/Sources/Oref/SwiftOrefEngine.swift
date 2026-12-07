@@ -30,7 +30,7 @@ struct SwiftOrefEngine: OrefEngine {
         settings: OrefSettings,
         clock: Date
     ) throws -> Profile {
-        try ProfileGenerator.makeProfile(
+        try IAPSAlgorithm.makeProfile(
             preferences: preferences,
             pumpSettings: pumpSettings,
             bgTargets: bgTargets,
@@ -43,6 +43,28 @@ struct SwiftOrefEngine: OrefEngine {
             onlyAutotuneBasals: freeaps.onlyAutotuneBasals,
             dynamicVariables: dynamicVariables,
             settings: settings,
+            clock: clock,
+            timeZone: .current
+        )
+    }
+
+    /// Not routable yet: the detection itself is not ported and throws.
+    func autosens(
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        pumpHistory: [PumpHistoryEvent],
+        basalProfile: [BasalProfileEntry],
+        carbs: [CarbsEntry],
+        tempTargets: [TempTarget],
+        clock: Date
+    ) throws -> Autosens {
+        try IAPSAlgorithm.autosens(
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            tempTargets: tempTargets,
             clock: clock,
             timeZone: .current
         )
@@ -97,17 +119,6 @@ struct SwiftOrefEngine: OrefEngine {
         clock _: Date
     ) throws -> Suggestion {
         throw OrefEngineError.notImplemented(function: "determineBasal")
-    }
-
-    func autosens(
-        profile _: Profile,
-        glucose _: [OrefGlucoseRecord],
-        pumpHistory _: [PumpHistoryEvent],
-        basalProfile _: [BasalProfileEntry],
-        carbs _: [CarbsEntry],
-        tempTargets _: [TempTarget]
-    ) throws -> Autosens {
-        throw OrefEngineError.notImplemented(function: "autosens")
     }
 
     func autosISF(

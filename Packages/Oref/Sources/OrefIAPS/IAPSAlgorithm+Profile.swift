@@ -2,15 +2,14 @@ import Foundation
 import OrefCore
 import OrefModels
 
-/// Builds the oref `Profile` (iAPS `prepare/profile.js` and oref0 `lib/profile/index.js`).
-///
-/// Differs from the JavaScript: inputs are validated first (`validateInputs`), carb ratios must be in grams,
-/// and basal rates are rounded in `Double` rather than through their decimal text — a rate with a 5 in the
-/// 4th decimal (0.5005) can land 0.001 away, and a non-zero rate below 1e-6 rounds to 0 instead of failing.
-public enum ProfileGenerator {
-    /// The profile at `clock`, with schedules read in `timeZone`.
-    /// `dynamicVariables` and `settings` (as `Profile.iaps`) are passed through.
-    public static func makeProfile(
+public extension IAPSAlgorithm {
+    /// The oref `Profile` at `clock` (iAPS `prepare/profile.js` and oref0 `lib/profile/index.js`), with schedules
+    /// read in `timeZone`. `dynamicVariables` and `settings` (as `Profile.iaps`) are passed through.
+    ///
+    /// Differs from the JavaScript: inputs are validated first (`validateInputs`), carb ratios must be in grams,
+    /// and basal rates are rounded in `Double` rather than through their decimal text — a rate with a 5 in the
+    /// 4th decimal (0.5005) can land 0.001 away, and a non-zero rate below 1e-6 rounds to 0 instead of failing.
+    static func makeProfile(
         preferences: Preferences,
         pumpSettings: PumpSettings,
         bgTargets: BGTargets,

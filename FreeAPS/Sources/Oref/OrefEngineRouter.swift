@@ -407,7 +407,8 @@ final class OrefEngineRouter: OrefEngine {
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        tempTargets: [TempTarget]
+        tempTargets: [TempTarget],
+        clock: Date
     ) async throws -> Autosens {
         try await javascript.autosens(
             profile: profile,
@@ -415,7 +416,8 @@ final class OrefEngineRouter: OrefEngine {
             pumpHistory: pumpHistory,
             basalProfile: basalProfile,
             carbs: carbs,
-            tempTargets: tempTargets
+            tempTargets: tempTargets,
+            clock: clock
         )
     }
 

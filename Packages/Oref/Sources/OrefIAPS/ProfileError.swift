@@ -22,7 +22,7 @@ public enum ProfileError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidFirstCarbRatioEntry
     /// Only grams are supported; the app converts a file in exchanges when it starts.
     case carbRatiosInExchanges
-    /// Not finite, or magnitude not below `ProfileGenerator.inputMagnitudeLimit`.
+    /// Not finite, or magnitude not below `IAPSAlgorithm.inputMagnitudeLimit`.
     case inputOutOfRange(field: String)
 
     public var description: String {

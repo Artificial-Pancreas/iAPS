@@ -65,7 +65,8 @@ protocol OrefEngine: Sendable {
         pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        tempTargets: [TempTarget]
+        tempTargets: [TempTarget],
+        clock: Date
     ) async throws -> Autosens
 
     func autosISF(

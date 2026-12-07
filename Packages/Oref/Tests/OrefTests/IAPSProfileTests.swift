@@ -8,7 +8,7 @@ import Testing
 ///
 /// The default case: 08:00 on 2026-06-10 in New York, one entry per schedule (basal 1 U/h, target 100,
 /// ISF 50, carb ratio 10 g/U), DIA 6 h, max basal 2 U/h, default preferences.
-@Suite struct ProfileGeneratorTests {
+@Suite struct IAPSProfileTests {
     private func entry(_ minutes: Int, rate: String) -> BasalProfileEntry {
         BasalProfileEntry(start: ProfileCaseGenerator.start(minutes), minutes: minutes, rate: dec(rate))
     }
@@ -533,7 +533,7 @@ import Testing
     /// NaN, at the bound or beyond it → `inputOutOfRange` naming the input; just below → a profile.
     @Test(arguments: decimalInputs.indices) func decimalInputOutOfRange(index: Int) {
         let (field, set) = Self.decimalInputs[index]
-        #expect(ProfileGenerator.inputMagnitudeLimit == 1_000_000)
+        #expect(IAPSAlgorithm.inputMagnitudeLimit == 1_000_000)
         for value in [dec("1000000"), dec("-1000000"), dec("1000000.001"), dec("1e21"), dec("1e127"), Decimal.nan] {
             var input = ProfileCase()
             set(&input, value)
