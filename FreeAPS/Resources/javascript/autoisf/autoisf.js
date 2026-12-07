@@ -469,8 +469,8 @@ function b30(profile, pumpHistory, dynamicVariables, glucose_status, currentTime
     let rate = profile.current_basal;
     const now = currentTime;
     
-    //Find Last Manual bolus
-    let bolus = pumpHistory.find((element) => element._type === "Bolus" && !element.isSMB);
+    //Find Last Manual bolus at or before the clock
+    let bolus = pumpHistory.find((element) => element._type === "Bolus" && !element.isSMB && new Date(element.timestamp) <= now);
     
     // Update bolus amount and bolus minutes ago
     if (bolus) {

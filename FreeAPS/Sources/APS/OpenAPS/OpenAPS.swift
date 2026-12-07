@@ -1,6 +1,7 @@
 import CoreData
 import Foundation
 import JavaScriptCore
+import OrefIAPS
 import Swinject
 
 actor OpenAPS: Sendable {
@@ -98,7 +99,7 @@ actor OpenAPS: Sendable {
         var aisfDisabledByNightTime = false
         var aisfActive = ((settings.autoisf && aisfOverride ?? true) || (aisfOverride ?? false))
         if aisfActive {
-            if settings.isNighttime {
+            if settings.nightTime.isNight(at: clock, timeZone: .current) {
                 aisfDisabledByNightTime = true
                 aisfActive = false
             }
