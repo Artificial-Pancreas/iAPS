@@ -1,7 +1,7 @@
 import Foundation
 import OrefEngine
 
-enum OrefImplementation: String, Sendable {
+enum OrefImplementation: String, Sendable, CaseIterable {
     case javascript
     case swift
     /// JavaScript's result is used; Swift runs afterwards and the two are compared

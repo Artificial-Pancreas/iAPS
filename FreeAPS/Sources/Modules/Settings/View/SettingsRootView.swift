@@ -243,6 +243,7 @@ extension Settings {
 
                             Group {
                                 NavigationLink("Delete CoreData database records", destination: clearView)
+                                NavigationLink("Oref implementation", destination: OrefImplementationView())
                             }
 
                             Group {
