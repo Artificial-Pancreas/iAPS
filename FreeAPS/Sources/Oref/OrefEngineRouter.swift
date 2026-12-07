@@ -86,7 +86,7 @@ final class OrefEngineRouter: OrefEngine {
     typealias Reporter = @Sendable(OrefShadowReport) -> Void
 
     private let javascript: any OrefEngine
-    private let swift: any SwiftOrefFunctions
+    private let swift: any OrefEngine
     private let defaults: Defaults
     private let reporter: Reporter
 
@@ -97,7 +97,7 @@ final class OrefEngineRouter: OrefEngine {
 
     init(
         javascript: any OrefEngine = WebKitOrefEngine(),
-        swift: any SwiftOrefFunctions = SwiftOrefEngine(),
+        swift: any OrefEngine = SwiftOrefEngine(),
         defaults: UserDefaults = .standard,
         reporter: @escaping Reporter = { $0.log() }
     ) {
@@ -120,13 +120,13 @@ final class OrefEngineRouter: OrefEngine {
         clock: Date,
         comparison: JSONComparison = JSONComparison(),
         javascript: () async throws -> Output,
-        swift: @escaping @Sendable(_ clock: Date) throws -> Output
+        swift: @escaping @Sendable(_ clock: Date) async throws -> Output
     ) async throws -> Output {
         switch implementation(for: function) {
         case .javascript:
             return try await javascript()
         case .swift:
-            return try swift(clock)
+            return try await swift(clock)
         case .both:
             let start = ContinuousClock.now
             let result: Result<Output, any Error>
@@ -138,7 +138,7 @@ final class OrefEngineRouter: OrefEngine {
             let duration = ContinuousClock.now - start
             let reporter = reporter
             Task.detached(priority: .utility) {
-                var report = Self.shadow(
+                var report = await Self.shadow(
                     function,
                     clock: clock,
                     comparison: comparison,
@@ -159,10 +159,18 @@ final class OrefEngineRouter: OrefEngine {
         comparison: JSONComparison,
         javascript: Result<Output, any Error>,
         javascriptDuration: Duration,
-        swift: (_ clock: Date) throws -> Output
-    ) -> OrefShadowReport {
+        swift: (_ clock: Date) async throws -> Output
+    ) async -> OrefShadowReport {
+        func run(_ clock: Date) async -> Result<Output, any Error> {
+            do {
+                return try await .success(swift(clock))
+            } catch {
+                return .failure(error)
+            }
+        }
+
         let start = ContinuousClock.now
-        let first = Result { try swift(clock) }
+        let first = await run(clock)
         let swiftDuration = ContinuousClock.now - start
 
         var report = compare(
@@ -178,12 +186,12 @@ final class OrefEngineRouter: OrefEngine {
              .mismatch,
              .swiftFailed:
             // JavaScript reads the time when it runs, not `clock`
-            let second = compare(
+            let second = await compare(
                 function,
                 comparison: comparison,
                 javascript: javascript,
                 javascriptDuration: javascriptDuration,
-                swift: Result { try swift(Date.now) },
+                swift: run(Date.now),
                 swiftDuration: swiftDuration
             )
             if second.outcome == .match || second.outcome == .bothFailed {
@@ -295,7 +303,7 @@ final class OrefEngineRouter: OrefEngine {
                 )
             },
             swift: { [swift] clock in
-                try swift.makeProfile(
+                try await swift.makeProfile(
                     preferences: preferences,
                     pumpSettings: pumpSettings,
                     bgTargets: bgTargets,

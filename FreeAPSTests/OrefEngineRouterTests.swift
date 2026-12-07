@@ -17,9 +17,9 @@ final class OrefEngineRouterTests: XCTestCase {
         var all: [String] { names.withLock { $0 } }
     }
 
-    private struct FakeJavaScript: OrefEngine {
+    private struct FakeEngine: OrefEngine {
         let calls = Calls()
-        var profile: Result<Profile, FakeError>
+        var profile: @Sendable(_ clock: Date) throws -> Profile
         /// what every other function that returns a profile gives
         var otherProfile: Profile
 
@@ -27,10 +27,10 @@ final class OrefEngineRouterTests: XCTestCase {
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
             basalProfile _: [BasalProfileEntry], isf _: InsulinSensitivities, carbRatio _: CarbRatios,
             tempTargets _: [TempTarget], model _: String, autotune _: Profile?, freeaps _: FreeAPSSettings,
-            dynamicVariables _: DynamicVariables, settings _: OrefSettings, clock _: Date
+            dynamicVariables _: DynamicVariables, settings _: OrefSettings, clock: Date
         ) async throws -> Profile {
             calls.add("profile")
-            return try profile.get()
+            return try profile(clock)
         }
 
         func iob(
@@ -92,21 +92,6 @@ final class OrefEngineRouterTests: XCTestCase {
         ) async throws -> Profile {
             calls.add("middleware")
             return otherProfile
-        }
-    }
-
-    private struct FakeSwift: SwiftOrefFunctions {
-        let calls = Calls()
-        var profile: @Sendable(_ clock: Date) throws -> Profile
-
-        func makeProfile(
-            preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
-            basalProfile _: [BasalProfileEntry], isf _: InsulinSensitivities, carbRatio _: CarbRatios,
-            tempTargets _: [TempTarget], model _: String, autotune _: Profile?, freeaps _: FreeAPSSettings,
-            dynamicVariables _: DynamicVariables, settings _: OrefSettings, clock: Date
-        ) throws -> Profile {
-            calls.add("profile")
-            return try profile(clock)
         }
     }
 
@@ -178,15 +163,6 @@ final class OrefEngineRouterTests: XCTestCase {
             )
         }
 
-        func profile(from algorithm: any SwiftOrefFunctions) throws -> Profile {
-            try algorithm.makeProfile(
-                preferences: Preferences(), pumpSettings: pumpSettings, bgTargets: bgTargets,
-                basalProfile: basalProfile, isf: isf, carbRatio: carbRatios, tempTargets: [], model: "Dash",
-                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefEngineRouterTests.dynamicVariables,
-                settings: OrefSettings(), clock: OrefEngineRouterTests.clock
-            )
-        }
-
         private var pumpSettings: PumpSettings { PumpSettings(insulinActionCurve: 6, maxBolus: 10, maxBasal: 2) }
         private var bgTargets: BGTargets {
             BGTargets(
@@ -220,9 +196,9 @@ final class OrefEngineRouterTests: XCTestCase {
     private var defaults: UserDefaults!
     private var reports: Reports!
 
-    override func setUpWithError() throws {
-        profileA = try Inputs().profile(from: SwiftOrefEngine())
-        profileB = try Inputs(basalRate: 1.5).profile(from: SwiftOrefEngine())
+    override func setUp() async throws {
+        profileA = try await Inputs().profile(from: SwiftOrefEngine())
+        profileB = try await Inputs(basalRate: 1.5).profile(from: SwiftOrefEngine())
         suiteName = "OrefEngineRouterTests-\(UUID().uuidString)"
         defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         reports = Reports()
@@ -236,11 +212,15 @@ final class OrefEngineRouterTests: XCTestCase {
         defaults.set(value, forKey: "oref.implementation.profile")
     }
 
-    private func javascript(_ profile: Result<Profile, FakeError>) -> FakeJavaScript {
-        FakeJavaScript(profile: profile, otherProfile: profileB)
+    private func javascript(_ profile: Result<Profile, FakeError>) -> FakeEngine {
+        FakeEngine(profile: { _ in try profile.get() }, otherProfile: profileB)
     }
 
-    private func router(_ javascript: FakeJavaScript, _ swift: FakeSwift) -> OrefEngineRouter {
+    private func swiftEngine(_ profile: @escaping @Sendable(_ clock: Date) throws -> Profile) -> FakeEngine {
+        FakeEngine(profile: profile, otherProfile: profileB)
+    }
+
+    private func router(_ javascript: FakeEngine, _ swift: FakeEngine) -> OrefEngineRouter {
         OrefEngineRouter(javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter)
     }
 
@@ -267,7 +247,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
     func testDefaultModeCallsOnlyJavaScript() async throws {
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileB] _ in profileB! }
+        let swift = swiftEngine { [profileB] _ in profileB! }
 
         let result = try await Inputs().profile(from: router(javascript, swift))
 
@@ -281,7 +261,7 @@ final class OrefEngineRouterTests: XCTestCase {
         for value in ["Swift", "BOTH", "", "native"] {
             setMode(value)
             let javascript = javascript(.success(profileA))
-            let swift = FakeSwift { [profileB] _ in profileB! }
+            let swift = swiftEngine { [profileB] _ in profileB! }
 
             let router = router(javascript, swift)
             XCTAssertEqual(router.implementation(for: .profile), .javascript, value)
@@ -292,7 +272,7 @@ final class OrefEngineRouterTests: XCTestCase {
         }
         defaults.set(2, forKey: "oref.implementation.profile")
         XCTAssertEqual(
-            router(javascript(.success(profileA)), FakeSwift { _ in throw FakeError(description: "") })
+            router(javascript(.success(profileA)), swiftEngine { _ in throw FakeError(description: "") })
                 .implementation(for: .profile),
             .javascript
         )
@@ -301,7 +281,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
     func testModeIsReadOnEachCall() async throws {
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileB] _ in profileB! }
+        let swift = swiftEngine { [profileB] _ in profileB! }
         let router = router(javascript, swift)
 
         _ = try await Inputs().profile(from: router)
@@ -318,7 +298,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testSwiftModeCallsOnlySwift() async throws {
         setMode("swift")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileB] clock in
+        let swift = swiftEngine { [profileB] clock in
             XCTAssertEqual(clock, OrefEngineRouterTests.clock)
             return profileB!
         }
@@ -334,7 +314,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testSwiftModePropagatesTheErrorWithoutFallback() async throws {
         setMode("swift")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { _ in throw ProfileError.emptyBasalSchedule }
+        let swift = swiftEngine { _ in throw ProfileError.emptyBasalSchedule }
 
         do {
             _ = try await Inputs().profile(from: router(javascript, swift))
@@ -351,7 +331,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testBothReturnsJavaScriptWhenSwiftMatches() async throws {
         setMode("both")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileA] _ in profileA! }
+        let swift = swiftEngine { [profileA] _ in profileA! }
 
         let result = try await Inputs().profile(from: router(javascript, swift))
 
@@ -371,7 +351,7 @@ final class OrefEngineRouterTests: XCTestCase {
         for (autotune, label) in [(nil, "pump"), (profileB, "autotune")] as [(Profile?, String)] {
             reports = Reports()
             let javascript = javascript(.success(profileA))
-            let swift = FakeSwift { [profileA] _ in profileA! }
+            let swift = swiftEngine { [profileA] _ in profileA! }
 
             _ = try await Inputs(autotune: autotune).profile(from: router(javascript, swift))
 
@@ -384,7 +364,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testBothReturnsJavaScriptWhenSwiftDiffers() async throws {
         setMode("both")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileB] _ in profileB! }
+        let swift = swiftEngine { [profileB] _ in profileB! }
 
         let result = try await Inputs().profile(from: router(javascript, swift))
 
@@ -404,7 +384,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testBothReturnsJavaScriptWhenSwiftThrows() async throws {
         setMode("both")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { _ in throw ProfileError.carbRatiosInExchanges }
+        let swift = swiftEngine { _ in throw ProfileError.carbRatiosInExchanges }
 
         let result = try await Inputs().profile(from: router(javascript, swift))
 
@@ -418,7 +398,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testBothRethrowsTheJavaScriptErrorWhenSwiftSucceeds() async throws {
         setMode("both")
         let javascript = javascript(.failure(FakeError(description: "script failed")))
-        let swift = FakeSwift { [profileA] _ in profileA! }
+        let swift = swiftEngine { [profileA] _ in profileA! }
 
         do {
             _ = try await Inputs().profile(from: router(javascript, swift))
@@ -435,7 +415,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testBothFailedIsAgreement() async throws {
         setMode("both")
         let javascript = javascript(.failure(FakeError(description: "script failed")))
-        let swift = FakeSwift { _ in throw ProfileError.emptyISFSchedule }
+        let swift = swiftEngine { _ in throw ProfileError.emptyISFSchedule }
 
         do {
             _ = try await Inputs().profile(from: router(javascript, swift))
@@ -455,7 +435,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testClockBoundaryWhenTheSecondRunMatches() async throws {
         setMode("both")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileA, profileB] clock in
+        let swift = swiftEngine { [profileA, profileB] clock in
             clock == OrefEngineRouterTests.clock ? profileB! : profileA!
         }
 
@@ -471,7 +451,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testClockBoundaryWhenSwiftFailsOnlyAtTheCallersClock() async throws {
         setMode("both")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileA] clock in
+        let swift = swiftEngine { [profileA] clock in
             if clock == OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
             return profileA!
         }
@@ -486,7 +466,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testClockBoundaryWhenBothFailAtTheLaterClock() async throws {
         setMode("both")
         let javascript = javascript(.failure(FakeError(description: "script failed")))
-        let swift = FakeSwift { [profileA] clock in
+        let swift = swiftEngine { [profileA] clock in
             if clock != OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
             return profileA!
         }
@@ -501,7 +481,7 @@ final class OrefEngineRouterTests: XCTestCase {
     func testMismatchStaysWhenTheSecondRunFails() async throws {
         setMode("both")
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileB] clock in
+        let swift = swiftEngine { [profileB] clock in
             if clock != OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
             return profileB!
         }
@@ -517,7 +497,7 @@ final class OrefEngineRouterTests: XCTestCase {
         setMode("both")
         let gate = DispatchSemaphore(value: 0)
         let javascript = javascript(.success(profileA))
-        let swift = FakeSwift { [profileA] _ in
+        let swift = swiftEngine { [profileA] _ in
             _ = gate.wait(timeout: .now() + 10)
             return profileA!
         }
@@ -541,7 +521,7 @@ final class OrefEngineRouterTests: XCTestCase {
         oneStep.maxDailyBasal = 1.001
         let javascript = javascript(.success(profileA))
         let swiftResult = oneStep
-        let swift = FakeSwift { _ in swiftResult }
+        let swift = swiftEngine { _ in swiftResult }
 
         _ = try await Inputs().profile(from: router(javascript, swift))
         let report = try await shadowReport()
@@ -575,7 +555,7 @@ final class OrefEngineRouterTests: XCTestCase {
         for mode in [nil, "javascript", "swift", "both"] {
             setMode(mode)
             let javascript = javascript(.success(profileA))
-            let swift = FakeSwift { [profileA] _ in profileA! }
+            let swift = swiftEngine { [profileA] _ in profileA! }
             let router = router(javascript, swift)
 
             _ = try await router.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
@@ -616,7 +596,7 @@ final class OrefEngineRouterTests: XCTestCase {
     // MARK: - The real Swift implementation
 
     func testRealSwiftImplementationMakesAProfile() async throws {
-        let profile = try Inputs(basalRate: 0.85).profile(from: SwiftOrefEngine())
+        let profile = try await Inputs(basalRate: 0.85).profile(from: SwiftOrefEngine())
 
         XCTAssertEqual(profile.currentBasal, 0.85)
         XCTAssertEqual(profile.maxDailyBasal, 0.85)
@@ -655,6 +635,32 @@ final class OrefEngineRouterTests: XCTestCase {
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error as? ProfileError, .carbRatiosInExchanges)
+        }
+    }
+
+    /// Every routable function must have a Swift implementation; a new `OrefFunction` case needs a call here.
+    func testRealSwiftImplementationImplementsEveryRoutableFunction() async throws {
+        let engine: any OrefEngine = SwiftOrefEngine()
+        for function in OrefFunction.allCases {
+            do {
+                switch function {
+                case .profile:
+                    _ = try await Inputs().profile(from: engine)
+                }
+            } catch let error as OrefEngineError {
+                XCTFail("\(function.rawValue): \(error)")
+            }
+        }
+    }
+
+    func testRealSwiftImplementationThrowsForUnportedFunctions() async throws {
+        let engine: any OrefEngine = SwiftOrefEngine()
+        do {
+            _ = try await engine.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? OrefEngineError, .notImplemented(function: "iob"))
+            XCTAssertEqual(error.localizedDescription, "iob is not implemented in Swift")
         }
     }
 }
