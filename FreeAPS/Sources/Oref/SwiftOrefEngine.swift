@@ -1,7 +1,7 @@
 import Foundation
 import OrefIAPS
 
-/// The oref functions that have a Swift implementation; parameter lists as in `OrefAlgorithm`.
+/// The oref functions that have a Swift implementation; parameter lists as in `OrefEngine`.
 protocol SwiftOrefFunctions: Sendable {
     func makeProfile(
         preferences: Preferences,
@@ -20,7 +20,7 @@ protocol SwiftOrefFunctions: Sendable {
     ) throws -> Profile
 }
 
-struct SwiftOrefAlgorithm: SwiftOrefFunctions {
+struct SwiftOrefEngine: SwiftOrefFunctions {
     func makeProfile(
         preferences: Preferences,
         pumpSettings: PumpSettings,

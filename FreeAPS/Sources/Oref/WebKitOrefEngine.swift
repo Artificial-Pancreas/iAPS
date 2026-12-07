@@ -1,6 +1,6 @@
 import Foundation
 
-final class WebKitOrefEngine: OrefAlgorithm, Sendable {
+final class WebKitOrefEngine: OrefEngine, Sendable {
     private let scriptExecutor = WebViewScriptExecutor()
 
     func makeProfile(

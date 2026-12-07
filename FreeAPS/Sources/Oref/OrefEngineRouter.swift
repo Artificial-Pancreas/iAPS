@@ -82,10 +82,10 @@ struct OrefShadowReport: Sendable {
 /// Sends each oref function to the implementation chosen in `UserDefaults` (`OrefFunction.defaultsKey`, an
 /// `OrefImplementation` raw value, read on every call). Anything else there, and every function without a
 /// Swift implementation, goes to JavaScript.
-final class OrefAlgorithmRouter: OrefAlgorithm {
+final class OrefEngineRouter: OrefEngine {
     typealias Reporter = @Sendable(OrefShadowReport) -> Void
 
-    private let javascript: any OrefAlgorithm
+    private let javascript: any OrefEngine
     private let swift: any SwiftOrefFunctions
     private let defaults: Defaults
     private let reporter: Reporter
@@ -96,8 +96,8 @@ final class OrefAlgorithmRouter: OrefAlgorithm {
     }
 
     init(
-        javascript: any OrefAlgorithm = WebKitOrefEngine(),
-        swift: any SwiftOrefFunctions = SwiftOrefAlgorithm(),
+        javascript: any OrefEngine = WebKitOrefEngine(),
+        swift: any SwiftOrefFunctions = SwiftOrefEngine(),
         defaults: UserDefaults = .standard,
         reporter: @escaping Reporter = { $0.log() }
     ) {

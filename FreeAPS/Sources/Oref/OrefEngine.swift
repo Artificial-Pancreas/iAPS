@@ -1,6 +1,6 @@
 import Foundation
 
-protocol OrefAlgorithm: Sendable {
+protocol OrefEngine: Sendable {
     func makeProfile(
         preferences: Preferences,
         pumpSettings: PumpSettings,

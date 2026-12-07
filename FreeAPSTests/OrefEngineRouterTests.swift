@@ -3,7 +3,7 @@ import OrefIAPS
 import os
 import XCTest
 
-final class OrefAlgorithmRouterTests: XCTestCase {
+final class OrefEngineRouterTests: XCTestCase {
     // MARK: - Fakes
 
     private struct FakeError: Error, CustomStringConvertible {
@@ -17,7 +17,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         var all: [String] { names.withLock { $0 } }
     }
 
-    private struct FakeJavaScript: OrefAlgorithm {
+    private struct FakeJavaScript: OrefEngine {
         let calls = Calls()
         var profile: Result<Profile, FakeError>
         /// what every other function that returns a profile gives
@@ -45,7 +45,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
             carbs _: [CarbsEntry], glucose _: [OrefGlucoseRecord], temporaryCarbs _: CarbsEntry?, clock _: Date
         ) async throws -> RecentCarbs {
             calls.add("meal")
-            return OrefAlgorithmRouterTests.recentCarbs
+            return OrefEngineRouterTests.recentCarbs
         }
 
         func autotune(
@@ -119,7 +119,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
             (stream, continuation) = AsyncStream.makeStream(of: OrefShadowReport.self)
         }
 
-        var reporter: OrefAlgorithmRouter.Reporter {
+        var reporter: OrefEngineRouter.Reporter {
             { [received, continuation] report in
                 received.withLock { $0.append(report) }
                 continuation.yield(report)
@@ -169,12 +169,12 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         var carbUnits: CarbUnit = .grams
         var autotune: Profile?
 
-        func profile(from algorithm: any OrefAlgorithm) async throws -> Profile {
+        func profile(from algorithm: any OrefEngine) async throws -> Profile {
             try await algorithm.makeProfile(
                 preferences: Preferences(), pumpSettings: pumpSettings, bgTargets: bgTargets,
                 basalProfile: basalProfile, isf: isf, carbRatio: carbRatios, tempTargets: [], model: "Dash",
-                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefAlgorithmRouterTests.dynamicVariables,
-                settings: OrefSettings(), clock: OrefAlgorithmRouterTests.clock
+                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefEngineRouterTests.dynamicVariables,
+                settings: OrefSettings(), clock: OrefEngineRouterTests.clock
             )
         }
 
@@ -182,8 +182,8 @@ final class OrefAlgorithmRouterTests: XCTestCase {
             try algorithm.makeProfile(
                 preferences: Preferences(), pumpSettings: pumpSettings, bgTargets: bgTargets,
                 basalProfile: basalProfile, isf: isf, carbRatio: carbRatios, tempTargets: [], model: "Dash",
-                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefAlgorithmRouterTests.dynamicVariables,
-                settings: OrefSettings(), clock: OrefAlgorithmRouterTests.clock
+                autotune: autotune, freeaps: FreeAPSSettings(), dynamicVariables: OrefEngineRouterTests.dynamicVariables,
+                settings: OrefSettings(), clock: OrefEngineRouterTests.clock
             )
         }
 
@@ -221,9 +221,9 @@ final class OrefAlgorithmRouterTests: XCTestCase {
     private var reports: Reports!
 
     override func setUpWithError() throws {
-        profileA = try Inputs().profile(from: SwiftOrefAlgorithm())
-        profileB = try Inputs(basalRate: 1.5).profile(from: SwiftOrefAlgorithm())
-        suiteName = "OrefAlgorithmRouterTests-\(UUID().uuidString)"
+        profileA = try Inputs().profile(from: SwiftOrefEngine())
+        profileB = try Inputs(basalRate: 1.5).profile(from: SwiftOrefEngine())
+        suiteName = "OrefEngineRouterTests-\(UUID().uuidString)"
         defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         reports = Reports()
     }
@@ -240,8 +240,8 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         FakeJavaScript(profile: profile, otherProfile: profileB)
     }
 
-    private func router(_ javascript: FakeJavaScript, _ swift: FakeSwift) -> OrefAlgorithmRouter {
-        OrefAlgorithmRouter(javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter)
+    private func router(_ javascript: FakeJavaScript, _ swift: FakeSwift) -> OrefEngineRouter {
+        OrefEngineRouter(javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter)
     }
 
     private func assertNoShadow(file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -319,7 +319,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         setMode("swift")
         let javascript = javascript(.success(profileA))
         let swift = FakeSwift { [profileB] clock in
-            XCTAssertEqual(clock, OrefAlgorithmRouterTests.clock)
+            XCTAssertEqual(clock, OrefEngineRouterTests.clock)
             return profileB!
         }
 
@@ -456,7 +456,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         setMode("both")
         let javascript = javascript(.success(profileA))
         let swift = FakeSwift { [profileA, profileB] clock in
-            clock == OrefAlgorithmRouterTests.clock ? profileB! : profileA!
+            clock == OrefEngineRouterTests.clock ? profileB! : profileA!
         }
 
         let result = try await Inputs().profile(from: router(javascript, swift))
@@ -472,7 +472,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         setMode("both")
         let javascript = javascript(.success(profileA))
         let swift = FakeSwift { [profileA] clock in
-            if clock == OrefAlgorithmRouterTests.clock { throw ProfileError.emptyBGTargets }
+            if clock == OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
             return profileA!
         }
 
@@ -487,7 +487,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         setMode("both")
         let javascript = javascript(.failure(FakeError(description: "script failed")))
         let swift = FakeSwift { [profileA] clock in
-            if clock != OrefAlgorithmRouterTests.clock { throw ProfileError.emptyBGTargets }
+            if clock != OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
             return profileA!
         }
 
@@ -502,7 +502,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         setMode("both")
         let javascript = javascript(.success(profileA))
         let swift = FakeSwift { [profileB] clock in
-            if clock != OrefAlgorithmRouterTests.clock { throw ProfileError.emptyBGTargets }
+            if clock != OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
             return profileB!
         }
 
@@ -550,7 +550,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         var twoSteps = oneStep
         twoSteps.basalProfile = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1.002)]
         twoSteps.maxDailyBasal = 1.002
-        let differences = try OrefAlgorithmRouter.profileComparison.differences(
+        let differences = try OrefEngineRouter.profileComparison.differences(
             profileA, twoSteps, encoder: JSONCoding.encoder
         )
         XCTAssertEqual(differences.map(\.path), ["basalprofile[0].rate", "max_daily_basal"])
@@ -616,7 +616,7 @@ final class OrefAlgorithmRouterTests: XCTestCase {
     // MARK: - The real Swift implementation
 
     func testRealSwiftImplementationMakesAProfile() async throws {
-        let profile = try Inputs(basalRate: 0.85).profile(from: SwiftOrefAlgorithm())
+        let profile = try Inputs(basalRate: 0.85).profile(from: SwiftOrefEngine())
 
         XCTAssertEqual(profile.currentBasal, 0.85)
         XCTAssertEqual(profile.maxDailyBasal, 0.85)
@@ -625,15 +625,15 @@ final class OrefAlgorithmRouterTests: XCTestCase {
         XCTAssertEqual(profile.dia, 6)
         XCTAssertEqual(profile.model, "Dash")
         XCTAssertEqual(
-            try OrefAlgorithmRouter.profileComparison.differences(profile, profile, encoder: JSONCoding.encoder),
+            try OrefEngineRouter.profileComparison.differences(profile, profile, encoder: JSONCoding.encoder),
             []
         )
 
         // and through the router, against a JavaScript that agrees
         setMode("both")
-        let router = OrefAlgorithmRouter(
+        let router = OrefEngineRouter(
             javascript: javascript(.success(profile)),
-            swift: SwiftOrefAlgorithm(),
+            swift: SwiftOrefEngine(),
             defaults: defaults,
             reporter: reports.reporter
         )
@@ -644,9 +644,9 @@ final class OrefAlgorithmRouterTests: XCTestCase {
 
     func testRealSwiftImplementationThrowsForExchanges() async throws {
         setMode("swift")
-        let router = OrefAlgorithmRouter(
+        let router = OrefEngineRouter(
             javascript: javascript(.success(profileA)),
-            swift: SwiftOrefAlgorithm(),
+            swift: SwiftOrefEngine(),
             defaults: defaults,
             reporter: reports.reporter
         )
