@@ -22,7 +22,7 @@ public struct JSONDifference: Equatable, Sendable, CustomStringConvertible {
 ///
 /// Objects by key (a missing key equals an explicit `null`), arrays by index (a length difference is one
 /// difference, the common prefix is still compared), numbers within a tolerance, booleans apart from numbers,
-/// strings exactly.
+/// strings exactly, except that two ISO-8601 timestamps are equal within `dateTolerance`.
 ///
 /// A path pattern is a path, with `*` in place of an array index for every index: `basalprofile[*].rate`.
 public struct JSONComparison: Sendable {
@@ -56,15 +56,20 @@ public struct JSONComparison: Sendable {
     public var pathTolerances: [String: Tolerance]
     /// Path patterns left out, with everything below them.
     public var ignoredPaths: Set<String>
+    /// Seconds two `yyyy-MM-ddTHH:mm:ss[.SSS](Z|±HH:mm)` strings may differ by (a JSON round trip drifts
+    /// sub-second dates by 1–2 ms); 0 compares them as strings.
+    public var dateTolerance: TimeInterval
 
     public init(
         tolerance: Tolerance = .default,
         pathTolerances: [String: Tolerance] = [:],
-        ignoredPaths: Set<String> = []
+        ignoredPaths: Set<String> = [],
+        dateTolerance: TimeInterval = 0.002
     ) {
         self.tolerance = tolerance
         self.pathTolerances = pathTolerances
         self.ignoredPaths = ignoredPaths
+        self.dateTolerance = dateTolerance
     }
 
     public func differences(_ lhs: Data, _ rhs: Data) throws -> [JSONDifference] {
@@ -136,7 +141,7 @@ public struct JSONComparison: Sendable {
         case let (.bool(l), .bool(r)):
             if l != r { append(lhs, rhs, at: path, into: &result) }
         case let (.string(l), .string(r)):
-            if l != r { append(lhs, rhs, at: path, into: &result) }
+            if l != r, !datesEqual(l, r) { append(lhs, rhs, at: path, into: &result) }
         default:
             append(lhs, rhs, at: path, into: &result)
         }
@@ -144,6 +149,24 @@ public struct JSONComparison: Sendable {
 
     private func append(_ lhs: Any?, _ rhs: Any?, at path: Path, into result: inout [JSONDifference]) {
         result.append(JSONDifference(path: path.display, lhs: Self.text(lhs), rhs: Self.text(rhs)))
+    }
+
+    // MARK: - Dates
+
+    private func datesEqual(_ lhs: String, _ rhs: String) -> Bool {
+        guard dateTolerance > 0, let left = Self.date(lhs), let right = Self.date(rhs) else { return false }
+        // whole milliseconds, so 309 vs 311 ms is not pushed over 2 ms by the doubles' error
+        func milliseconds(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
+        return abs(milliseconds(left) - milliseconds(right)) <= (dateTolerance * 1000).rounded()
+    }
+
+    /// `yyyy-MM-ddTHH:mm:ss[.SSS](Z|±HH:mm)`, nil for any other string.
+    private static func date(_ string: String) -> Date? {
+        let utf8 = string.utf8
+        guard (20 ... 40).contains(utf8.count), utf8.dropFirst(10).first == UInt8(ascii: "T") else { return nil }
+        // wholeMatch: `parse` ignores trailing text; the second style for Foundation that wants the fraction
+        return string.wholeMatch(of: Date.ISO8601FormatStyle(includingFractionalSeconds: true))?.output
+            ?? string.wholeMatch(of: Date.ISO8601FormatStyle())?.output
     }
 
     // MARK: - Values

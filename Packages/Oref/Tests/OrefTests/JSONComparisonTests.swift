@@ -108,6 +108,55 @@ import Testing
         #expect(try paths(#"{"a":"1"}"#, #"{"a":1}"#) == ["a"])
     }
 
+    @Test func datesWithinTwoMillisecondsAreEqual() throws {
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T11:27:52.310Z"}"#).isEmpty)
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T11:27:52.311Z"}"#).isEmpty)
+        #expect(try diff(#"{"d":"2026-12-07T23:59:59.999Z"}"#, #"{"d":"2026-12-08T00:00:00.001Z"}"#).isEmpty)
+    }
+
+    @Test func datesThreeMillisecondsApartDiffer() throws {
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T11:27:52.312Z"}"#) == [
+            JSONDifference(path: "d", lhs: "\"2026-12-07T11:27:52.309Z\"", rhs: "\"2026-12-07T11:27:52.312Z\"")
+        ])
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52Z"}"#, #"{"d":"2026-12-07T11:27:53Z"}"#) == ["d"])
+    }
+
+    @Test func sameInstantInDifferentOffsetsIsEqual() throws {
+        let utc = #"{"d":"2026-12-07T11:27:52.309Z"}"#
+        #expect(try diff(utc, #"{"d":"2026-12-07T13:27:52.309+02:00"}"#).isEmpty)
+        #expect(try diff(utc, #"{"d":"2026-12-07T06:57:52.310-0430"}"#).isEmpty)
+        #expect(try diff(utc, #"{"d":"2026-12-07T11:27:52.309+00:00"}"#).isEmpty)
+        #expect(try paths(utc, #"{"d":"2026-12-07T11:27:52.309+01:00"}"#) == ["d"])
+    }
+
+    @Test func datesWithAndWithoutFractionalSeconds() throws {
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52Z"}"#, #"{"d":"2026-12-07T11:27:52.000Z"}"#).isEmpty)
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52Z"}"#, #"{"d":"2026-12-07T11:27:52.0015Z"}"#).isEmpty)
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52.3Z"}"#, #"{"d":"2026-12-07T11:27:52.301999999Z"}"#).isEmpty)
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52Z"}"#, #"{"d":"2026-12-07T11:27:52.5Z"}"#) == ["d"])
+    }
+
+    @Test func dateAgainstNonDateDiffers() throws {
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07 11:27:52.309Z"}"#) == ["d"])
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T11:27:52.309"}"#) == ["d"])
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07"}"#) == ["d"])
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"x"}"#) == ["d"])
+    }
+
+    @Test func nonDateStringsStayExact() throws {
+        #expect(try paths(#"{"a":"2026-12-07T11:27:52.309Zx"}"#, #"{"a":"2026-12-07T11:27:52.310Zx"}"#) == ["a"])
+        #expect(try paths(#"{"a":"2026-13-07T11:27:52.309Z"}"#, #"{"a":"2026-13-07T11:27:52.310Z"}"#) == ["a"])
+        #expect(try paths(#"{"a":"12:00"}"#, #"{"a":"12:01"}"#) == ["a"])
+        #expect(try diff(#"{"a":"normal"}"#, #"{"a":"normal"}"#).isEmpty)
+    }
+
+    @Test func zeroDateToleranceComparesStrings() throws {
+        let exact = JSONComparison(dateTolerance: 0)
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T11:27:52.310Z"}"#, exact) == ["d"])
+        #expect(try paths(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T13:27:52.309+02:00"}"#, exact) == ["d"])
+        #expect(try diff(#"{"d":"2026-12-07T11:27:52.309Z"}"#, #"{"d":"2026-12-07T11:27:52.309Z"}"#, exact).isEmpty)
+    }
+
     @Test func kindMismatchShowsBothValues() throws {
         #expect(try diff(#"{"a":{"b":1}}"#, #"{"a":[1]}"#) == [
             JSONDifference(path: "a", lhs: #"{"b":1}"#, rhs: "[1]")
