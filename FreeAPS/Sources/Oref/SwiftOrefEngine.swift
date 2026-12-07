@@ -59,16 +59,23 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
-    // MARK: - Not ported
-
+    /// Not routable yet: the calculation itself is not ported and throws.
     func iob(
-        profile _: Profile,
-        pumpHistory _: [PumpHistoryEvent],
-        autosens _: Autosens?,
-        clock _: Date
+        profile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        autosens: Autosens?,
+        clock: Date
     ) throws -> [IOBEntry] {
-        throw OrefCoreError.notImplemented(function: "iob")
+        try IAPSAlgorithm.iob(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            autosens: autosens,
+            clock: clock,
+            timeZone: .current
+        )
     }
+
+    // MARK: - Not ported
 
     func meal(
         profile _: Profile,
