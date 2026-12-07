@@ -1,8 +1,8 @@
 import Foundation
 
 public struct OrefGlucoseRecord: Codable, Sendable {
-    public let date: Int?
-    public let displayTime: String?
+    /// The reading's time, ms since 1970: the only time field oref reads.
+    public let date: Int
     public let dateString: String?
     public let sgv: Int?
     public let glucose: Int?
@@ -10,8 +10,7 @@ public struct OrefGlucoseRecord: Codable, Sendable {
     public let noise: Int?
 
     public init(
-        date: Int?,
-        displayTime: String?,
+        date: Int,
         dateString: String?,
         sgv: Int?,
         glucose: Int?,
@@ -19,7 +18,6 @@ public struct OrefGlucoseRecord: Codable, Sendable {
         noise: Int?
     ) {
         self.date = date
-        self.displayTime = displayTime
         self.dateString = dateString
         self.sgv = sgv
         self.glucose = glucose
@@ -31,7 +29,6 @@ public struct OrefGlucoseRecord: Codable, Sendable {
 extension OrefGlucoseRecord {
     enum CodingKeys: String, CodingKey {
         case date
-        case displayTime = "display_time"
         case dateString
         case sgv
         case glucose

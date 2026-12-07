@@ -365,7 +365,6 @@ actor OpenAPS: Sendable {
         glucose.map { g in
             OrefGlucoseRecord(
                 date: Int(g.dateString.timeIntervalSince1970 * 1000),
-                displayTime: nil,
                 dateString: g.dateString.ISO8601Format(),
                 sgv: g.glucose,
                 glucose: g.glucose,

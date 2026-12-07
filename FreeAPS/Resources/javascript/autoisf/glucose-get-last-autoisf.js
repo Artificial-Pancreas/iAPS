@@ -72,7 +72,7 @@ module.exports = (data, fastData) => {
             const then_date = getDateFromEntry(then);
             var avgDel = 0;
             var minutesAgo;
-            if (typeof then_date !== 'undefined' && typeof now_date !== 'undefined') {
+            if (Number.isFinite(then_date) && Number.isFinite(now_date)) {
                 // not rounded to whole minutes: at a 1-minute cadence rounding the divisor
                 // distorts avgDel by up to ~13% near the window bounds, and makes which side of
                 // 2.5 / 7.5 / 17.5 a reading falls on depend on timestamp jitter

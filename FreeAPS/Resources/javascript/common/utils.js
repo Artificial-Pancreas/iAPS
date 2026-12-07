@@ -10,8 +10,9 @@ module.exports.floor = (value, digits) => {
   return Math.floor(value * scale) / scale;
 }
 
+// a reading's time is its `date`: epoch milliseconds
 module.exports.getDateFromGlucoseEntry = (entry) => {
-  return Date.parse(entry.dateString) || entry.date || Date.parse(entry.display_time); // prioritize dateString
+  return entry.date;
 }
 
 // TODO: autoisf has its own copy of exercising but it is different

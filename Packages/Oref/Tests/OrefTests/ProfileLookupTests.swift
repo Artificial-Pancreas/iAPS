@@ -110,7 +110,7 @@ private func tempTarget(
         "0.0000001",
         "-0.5",
         "NaN"
-    ])  func aRateUnderTheMinimumAnywhereIsABadSchedule(rate: String) {
+    ]) func aRateUnderTheMinimumAnywhereIsABadSchedule(rate: String) {
         let low = rate == "NaN" ? Decimal.nan : dec(rate)
         func entry(_ minutes: Int, _ rate: Decimal) -> BasalProfileEntry {
             BasalProfileEntry(start: ProfileCaseGenerator.start(minutes), minutes: minutes, rate: rate)

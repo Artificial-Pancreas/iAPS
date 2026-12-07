@@ -67,7 +67,7 @@ import Testing
         "0.00000099",
         "-0.5005",
         "-0.0000001"
-    ])  func rateUnderTheMinimumIsRejectedBeforeRounding(rate: String) throws {
+    ]) func rateUnderTheMinimumIsRejectedBeforeRounding(rate: String) throws {
         var input = ProfileCase() // 08:00: the first entry is in effect
         for schedule in [
             [entry(0, rate: rate)],

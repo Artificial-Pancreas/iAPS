@@ -137,33 +137,40 @@ private let date = Date(timeIntervalSince1970: 1_773_480_413) // 2026-03-14T09:2
     @Test func roundTrip() throws {
         let json = """
         {
-          "date": 1773480413000, "display_time": "2026-03-14T10:26:53", "dateString": "2026-03-14T09:26:53.000Z",
+          "date": 1773480413000, "dateString": "2026-03-14T09:26:53.000Z",
           "sgv": 123, "glucose": 124, "type": "sgv", "noise": 1
         }
         """
         try AppJSON.expectRoundTrip(OrefGlucoseRecord.self, json)
         let entry = try decode(OrefGlucoseRecord.self, json)
         #expect(entry.date == 1_773_480_413_000)
-        #expect(entry.displayTime == "2026-03-14T10:26:53")
         #expect(entry.dateString == "2026-03-14T09:26:53.000Z")
         #expect(entry.sgv == 123)
         #expect(entry.glucose == 124)
         #expect(entry.type == "sgv")
         #expect(entry.noise == 1)
-        #expect(try AppJSON.keys(entry) == ["date", "display_time", "dateString", "sgv", "glucose", "type", "noise"])
+        #expect(try AppJSON.keys(entry) == ["date", "dateString", "sgv", "glucose", "type", "noise"])
     }
 
-    @Test func everyKeyIsOptional() throws {
-        let entry = try decode(OrefGlucoseRecord.self, "{}")
-        #expect(entry.date == nil && entry.sgv == nil && entry.glucose == nil && entry.noise == nil)
-        #expect(try AppJSON.text(entry) == "{}")
+    @Test func onlyDateIsRequired() throws {
+        let entry = try decode(OrefGlucoseRecord.self, #"{"date":1773480413000}"#)
+        #expect(entry.date == 1_773_480_413_000)
+        #expect(entry.dateString == nil && entry.sgv == nil && entry.glucose == nil && entry.noise == nil)
+        #expect(try AppJSON.text(entry) == #"{"date":1773480413000}"#)
         try AppJSON.expectRoundTrip(OrefGlucoseRecord.self, #"{"date":1773480413000,"glucose":98}"#)
+        #expect(throws: DecodingError.self) { try decode(OrefGlucoseRecord.self, "{}") }
+        #expect(throws: DecodingError.self) {
+            try decode(OrefGlucoseRecord.self, #"{"dateString":"2026-03-14T09:26:53.000Z","glucose":98}"#) }
+    }
+
+    @Test func displayTimeIsNotCarried() throws {
+        let entry = try decode(OrefGlucoseRecord.self, #"{"date":1,"display_time":"2026-03-14T10:26:53"}"#)
+        #expect(try AppJSON.text(entry) == #"{"date":1}"#)
     }
 
     @Test func memberwiseInit() throws {
         let entry = OrefGlucoseRecord(
             date: 1,
-            displayTime: nil,
             dateString: "d",
             sgv: 100,
             glucose: nil,

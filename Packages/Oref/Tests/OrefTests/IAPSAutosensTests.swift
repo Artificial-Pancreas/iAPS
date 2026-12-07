@@ -70,7 +70,6 @@ import Testing
                 let date = Self.clock.addingTimeInterval(-300 * Double(index))
                 return OrefGlucoseRecord(
                     date: Int(date.timeIntervalSince1970 * 1000),
-                    displayTime: nil,
                     dateString: date.ISO8601Format(),
                     sgv: 100 + index % 7,
                     glucose: 100 + index % 7,

@@ -93,8 +93,7 @@ struct OrefGlucoseStatus: Sendable, Equatable {
 ///   `long_avgdelta` of 17.5–42.5; the walk stops at the first one more than 42.5 min ago; all bounds exclusive;
 /// - every figure is `Math.round(100 × x) / 100`.
 ///
-/// Not ported: `noise` (`Math.round` of a field iAPS doesn't fill) and the `display_time` / `dateString` fallbacks of
-/// the date (iAPS always sends `date`). The JS throws on an empty list; this returns nil.
+/// Not ported: `noise` (`Math.round` of a field iAPS doesn't fill). The JS throws on an empty list; this returns nil.
 enum GlucoseGetLast {
     /// Values at or below this are not readings (`glucose > 39`).
     static let validAbove = 39
