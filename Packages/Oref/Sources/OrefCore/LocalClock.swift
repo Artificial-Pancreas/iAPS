@@ -10,10 +10,30 @@ public struct LocalClock: Sendable, Equatable {
         self.timeZone = timeZone
     }
 
+    /// The instant of a JavaScript time value: milliseconds since 1970, a fraction cut towards zero as
+    /// `new Date(milliseconds)` cuts it. `hour`, `minute` and `minutesOfDay` are then that date's
+    /// `getHours()`, `getMinutes()` and the two combined.
+    ///
+    /// For a time already counted in milliseconds; a `Date` the app writes as JSON text goes through
+    /// `init(now:timeZone:)`, and `milliseconds` is meant for that one (here it can come back 1 ms low).
+    public init(milliseconds: Double, timeZone: TimeZone) {
+        self.init(now: Date(timeIntervalSince1970: milliseconds.rounded(.towardZero) / 1000), timeZone: timeZone)
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         return calendar
+    }
+
+    /// Wall-clock hour, 0…23.
+    public var hour: Int {
+        calendar.component(.hour, from: now)
+    }
+
+    /// Wall-clock minute of the hour, 0…59.
+    public var minute: Int {
+        calendar.component(.minute, from: now)
     }
 
     /// Wall-clock minutes of the day. Basal and ISF lookups use this.

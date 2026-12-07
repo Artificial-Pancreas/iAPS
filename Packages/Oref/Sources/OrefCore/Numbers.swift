@@ -20,4 +20,14 @@ extension Double {
         let scale = pow(10, Double(digits))
         return (self * scale).roundHalfUp / scale
     }
+
+    /// The double's shortest digits (`0.07`, not `0.07000000000000001024`).
+    /// 0 for what a `Decimal` cannot hold: a non-finite value, a magnitude of 1e128 or more, a non-zero one
+    /// below 1e-112.
+    package var decimal: Decimal {
+        guard isFinite, let decimal = Decimal(string: description, locale: posix), !decimal.isNaN else { return 0 }
+        return decimal
+    }
 }
+
+private let posix = Locale(identifier: "en_US_POSIX")
