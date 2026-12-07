@@ -8,16 +8,18 @@ const oref0_autosens = require('oref0/determine-basal/autosens.js')
 *     basal_profile: [BasalProfileEntry],
 *     profile: Profile,
 *     carbs: [CarbsEntry],
-*     temp_targets: [TempTarget]
+*     temp_targets: [TempTarget],
+*     clock: Date
 *   }
 * */
-module.exports = ({ glucose, pump_history, basal_profile, profile, carbs, temp_targets }) => {
+module.exports = ({ glucose, pump_history, basal_profile, profile, carbs, temp_targets, clock }) => {
     if (glucose.length < 72) {
       return { "ratio": 1, "error": "not enough glucose data to calculate autosens" };
     }
     const iob_inputs = {
       history: pump_history,
-      profile
+      profile,
+      clock: new Date(Date.parse(clock)).toISOString()
     };
 
     const detection_inputs = {
@@ -28,10 +30,13 @@ module.exports = ({ glucose, pump_history, basal_profile, profile, carbs, temp_t
       temptargets: temp_targets
     }
 
-    detection_inputs.deviations = 96
-    const ratio8h = oref0_autosens(detection_inputs)
-    detection_inputs.deviations = 288
-    const ratio24h = oref0_autosens(detection_inputs)
+    // oref0 autosens mutates its inputs (clock, profile, glucose records, temp targets),
+    // so each run gets its own copy of the (plain JSON) inputs
+    const detect = (deviations) =>
+      oref0_autosens(JSON.parse(JSON.stringify({ ...detection_inputs, deviations })))
+
+    const ratio8h = detect(96)
+    const ratio24h = detect(288)
 
     return ratio8h.ratio < ratio24h.ratio ? ratio8h : ratio24h
 }

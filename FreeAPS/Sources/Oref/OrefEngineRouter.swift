@@ -24,8 +24,6 @@ struct OrefShadowReport: Sendable {
         case javascriptFailed
         case swiftFailed
         case mismatch
-        /// a disagreement that is gone when Swift runs again at the instant the JavaScript call returned
-        case clockBoundary
         /// the results could not be compared
         case notCompared
     }
@@ -36,10 +34,9 @@ struct OrefShadowReport: Sendable {
     /// which of the function's calls it was, e.g. `pump` / `autotune` for the profile
     var detail: String?
     let outcome: Outcome
-    /// javascript ≠ swift; of the first Swift run
+    /// javascript ≠ swift
     var differences: [JSONDifference] = []
     var javascriptError: String?
-    /// of the first Swift run
     var swiftError: String?
     var comparisonError: String?
     let javascriptDuration: Duration
@@ -62,7 +59,6 @@ struct OrefShadowReport: Sendable {
     func log() {
         switch outcome {
         case .bothFailed,
-             .clockBoundary,
              .match:
             debug(.openAPS, message)
         case .javascriptFailed,
@@ -119,22 +115,19 @@ final class OrefEngineRouter: OrefEngine {
 
     // MARK: - Routing
 
-    /// - Parameter swift: called with `clock`, and in a shadow run possibly once more with the instant the
-    ///   JavaScript call returned
     private func route<Output: Encodable & Sendable>(
         _ function: OrefFunction,
         detail: String? = nil,
-        clock: Date,
         comparison: JSONComparison = JSONComparison(),
         javascript: () async throws -> Output,
-        swift: @escaping @Sendable(_ clock: Date) async throws -> Output
+        swift: @escaping @Sendable() async throws -> Output
     ) async throws -> Output {
         switch implementation(for: function) {
         case .javascript:
             return try await javascript()
         case .swift:
             routeLog("oref \(function.rawValue)\(detail.map { " [\($0)]" } ?? ""): swift")
-            return try await swift(clock)
+            return try await swift()
         case .both:
             let start = ContinuousClock.now
             let result: Result<Output, any Error>
@@ -144,14 +137,10 @@ final class OrefEngineRouter: OrefEngine {
                 result = .failure(error)
             }
             let duration = ContinuousClock.now - start
-            // taken here, not in the shadow task: that may start much later
-            let javascriptReturned = Date.now
             let reporter = reporter
             Task.detached(priority: .utility) {
                 var report = await Self.shadow(
                     function,
-                    clock: clock,
-                    javascriptReturned: javascriptReturned,
                     comparison: comparison,
                     javascript: result,
                     javascriptDuration: duration,
@@ -166,64 +155,28 @@ final class OrefEngineRouter: OrefEngine {
 
     private static func shadow<Output: Encodable>(
         _ function: OrefFunction,
-        clock: Date,
-        javascriptReturned: Date,
         comparison: JSONComparison,
         javascript: Result<Output, any Error>,
         javascriptDuration: Duration,
-        swift: (_ clock: Date) async throws -> Output
+        swift: () async throws -> Output
     ) async -> OrefShadowReport {
-        func run(_ clock: Date) async -> Result<Output, any Error> {
-            do {
-                return try await .success(swift(clock))
-            } catch {
-                return .failure(error)
-            }
-        }
-
         let start = ContinuousClock.now
-        let first = await run(clock)
+        let result: Result<Output, any Error>
+        do {
+            result = try await .success(swift())
+        } catch {
+            result = .failure(error)
+        }
         let swiftDuration = ContinuousClock.now - start
 
-        var report = compare(
+        return compare(
             function,
             comparison: comparison,
             javascript: javascript,
             javascriptDuration: javascriptDuration,
-            swift: first,
+            swift: result,
             swiftDuration: swiftDuration
         )
-        switch report.outcome {
-        case .javascriptFailed,
-             .mismatch,
-             .swiftFailed:
-            // JavaScript reads the time when it runs, not `clock`: its latest possible time is its return
-            let second = await compare(
-                function,
-                comparison: comparison,
-                javascript: javascript,
-                javascriptDuration: javascriptDuration,
-                swift: run(javascriptReturned),
-                swiftDuration: swiftDuration
-            )
-            if second.outcome == .match || second.outcome == .bothFailed {
-                report = OrefShadowReport(
-                    function: function,
-                    outcome: .clockBoundary,
-                    differences: report.differences,
-                    javascriptError: report.javascriptError,
-                    swiftError: report.swiftError,
-                    javascriptDuration: javascriptDuration,
-                    swiftDuration: swiftDuration
-                )
-            }
-        case .bothFailed,
-             .clockBoundary,
-             .match,
-             .notCompared:
-            break
-        }
-        return report
     }
 
     private static func compare<Output: Encodable>(
@@ -295,7 +248,6 @@ final class OrefEngineRouter: OrefEngine {
             .profile,
             // OpenAPS.makeProfiles: the pump profile without autotune, then the profile with it
             detail: autotune == nil ? "pump" : "autotune",
-            clock: clock,
             comparison: Self.profileComparison,
             javascript: {
                 try await javascript.makeProfile(
@@ -314,7 +266,7 @@ final class OrefEngineRouter: OrefEngine {
                     clock: clock
                 )
             },
-            swift: { [swift] clock in
+            swift: { [swift] in
                 try await swift.makeProfile(
                     preferences: preferences,
                     pumpSettings: pumpSettings,

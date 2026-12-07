@@ -7,6 +7,7 @@ struct AutosensInput: Codable {
     let profile: Profile
     let carbs: [CarbsEntry]
     let temp_targets: [TempTarget]
+    let clock: Date
 }
 
 extension AutosensInput {
@@ -17,5 +18,6 @@ extension AutosensInput {
         case profile
         case carbs
         case temp_targets
+        case clock
     }
 }

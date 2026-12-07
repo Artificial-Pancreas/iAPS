@@ -78,7 +78,7 @@ function aisf(iob, profile, autosens_data, dynamicVariables, glucose_status, cur
 
     // B30
     if (profile.iaps.use_B30) {
-        b30(profile, pumpHistory, dynamicVariables, glucose_status);
+        b30(profile, pumpHistory, dynamicVariables, glucose_status, currentTime);
     }
     
     // Auto ISF ratio
@@ -448,7 +448,7 @@ function exercising(profile, dynamicVariables) {
 const MillisecondsPerMinute = 60 * 1000
 
 // B30
-function b30(profile, pumpHistory, dynamicVariables, glucose_status) {
+function b30(profile, pumpHistory, dynamicVariables, glucose_status, currentTime) {
     // Guards
     if (!profile.iaps.closedLoop) {
         return
@@ -467,7 +467,7 @@ function b30(profile, pumpHistory, dynamicVariables, glucose_status) {
     let minutes_ago = allowed_duration + 1;
     const minimal_bolus = profile.iaps.iTime_Start_Bolus;
     let rate = profile.current_basal;
-    const now = new Date();
+    const now = currentTime;
     
     //Find Last Manual bolus
     let bolus = pumpHistory.find((element) => element._type === "Bolus" && !element.isSMB);

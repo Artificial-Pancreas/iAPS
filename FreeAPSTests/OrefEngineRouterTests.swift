@@ -453,8 +453,7 @@ final class OrefEngineRouterTests: XCTestCase {
         )
         XCTAssertEqual(report.differences.first, JSONDifference(path: "basalprofile[0].rate", lhs: "1", rhs: "1.5"))
         XCTAssertTrue(report.message.contains("basalprofile[0].rate: 1 ≠ 1.5"), report.message)
-        // once with the caller's clock, once with the instant JavaScript returned at
-        XCTAssertEqual(swift.calls.all, ["profile", "profile"])
+        XCTAssertEqual(swift.calls.all, ["profile"])
     }
 
     func testBothReturnsJavaScriptWhenSwiftThrows() async throws {
@@ -469,6 +468,7 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(report.outcome, .swiftFailed)
         XCTAssertEqual(report.swiftError, ProfileError.carbRatiosInExchanges.description)
         XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["profile"])
     }
 
     func testBothRethrowsTheJavaScriptErrorWhenSwiftSucceeds() async throws {
@@ -486,6 +486,7 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(report.outcome, .javascriptFailed)
         XCTAssertEqual(report.javascriptError, "script failed")
         XCTAssertNil(report.swiftError)
+        XCTAssertEqual(swift.calls.all, ["profile"])
     }
 
     func testBothFailedIsAgreement() async throws {
@@ -508,97 +509,21 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(swift.calls.all, ["profile"])
     }
 
-    func testClockBoundaryWhenTheSecondRunMatches() async throws {
+    /// The shadow runs Swift once, at the caller's clock, also when the two disagree.
+    func testShadowRunsSwiftAtTheCallersClock() async throws {
         setMode("both")
-        let javascript = javascript(.success(profileA))
-        let swift = swiftEngine { [profileA, profileB] clock in
-            clock == OrefEngineRouterTests.clock ? profileB! : profileA!
-        }
-
-        let result = try await Inputs().profile(from: router(javascript, swift))
-
-        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
-        let report = try await shadowReport()
-        XCTAssertEqual(report.outcome, .clockBoundary)
-        XCTAssertEqual(report.differences.count, 3)
-        XCTAssertEqual(swift.calls.all, ["profile", "profile"])
-    }
-
-    func testClockBoundaryWhenSwiftFailsOnlyAtTheCallersClock() async throws {
-        setMode("both")
-        let javascript = javascript(.success(profileA))
-        let swift = swiftEngine { [profileA] clock in
-            if clock == OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
-            return profileA!
-        }
-
-        _ = try await Inputs().profile(from: router(javascript, swift))
-
-        let report = try await shadowReport()
-        XCTAssertEqual(report.outcome, .clockBoundary)
-        XCTAssertEqual(report.swiftError, ProfileError.emptyBGTargets.description)
-    }
-
-    func testClockBoundaryWhenBothFailAtTheLaterClock() async throws {
-        setMode("both")
-        let javascript = javascript(.failure(FakeError(description: "script failed")))
-        let swift = swiftEngine { [profileA] clock in
-            if clock != OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
-            return profileA!
-        }
-
-        _ = try? await Inputs().profile(from: router(javascript, swift))
-
-        let report = try await shadowReport()
-        XCTAssertEqual(report.outcome, .clockBoundary)
-        XCTAssertEqual(report.javascriptError, "script failed")
-    }
-
-    func testMismatchStaysWhenTheSecondRunFails() async throws {
-        setMode("both")
-        let javascript = javascript(.success(profileA))
-        let swift = swiftEngine { [profileB] clock in
-            if clock != OrefEngineRouterTests.clock { throw ProfileError.emptyBGTargets }
-            return profileB!
-        }
-
-        _ = try await Inputs().profile(from: router(javascript, swift))
-
-        let report = try await shadowReport()
-        XCTAssertEqual(report.outcome, .mismatch)
-        XCTAssertNil(report.swiftError)
-    }
-
-    /// However late the shadow runs, the second Swift run gets the instant the JavaScript call returned.
-    func testSecondRunUsesTheInstantJavaScriptReturnedAt() async throws {
-        setMode("both")
-        let gate = Gate()
         let clocks = OSAllocatedUnfairLock(initialState: [Date]())
         let javascript = javascript(.success(profileA))
-        var swift = swiftEngine { [profileB] clock in
+        let swift = swiftEngine { [profileB] clock in
             clocks.withLock { $0.append(clock) }
             return profileB!
         }
-        swift.beforeProfile = { await gate.wait() }
 
-        let before = Date.now
         _ = try await Inputs().profile(from: router(javascript, swift))
-        let returned = Date.now
-        // the shadow, held before its first run, goes on only once the time has moved past `returned`
-        var later = Date.now
-        while later <= returned {
-            later = Date.now
-        }
-        gate.open()
 
         let report = try await shadowReport()
         XCTAssertEqual(report.outcome, .mismatch)
-        let recorded = clocks.withLock { $0 }
-        XCTAssertEqual(recorded.count, 2)
-        XCTAssertEqual(recorded.first, Self.clock)
-        let second = try XCTUnwrap(recorded.last)
-        XCTAssertGreaterThanOrEqual(second, before)
-        XCTAssertLessThanOrEqual(second, returned)
+        XCTAssertEqual(clocks.withLock { $0 }, [Self.clock])
     }
 
     func testBothDoesNotWaitForTheShadow() async throws {

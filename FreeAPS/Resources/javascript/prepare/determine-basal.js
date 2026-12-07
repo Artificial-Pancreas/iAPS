@@ -97,14 +97,14 @@ module.exports = (iaps_input) => {
     }
 
     // Dynamic ISF
-    if (profile.useNewFormula && !isAISFenabled(profile)) {
-        dynisf(profile, autosens_data, dynamicVariables, glucose);
+    if (profile.useNewFormula && !isAISFenabled(profile, clock)) {
+        dynisf(profile, autosens_data, dynamicVariables, glucose, clock);
     }
 
     var glucose_status = oref0_glucoseGetLast(glucose)
 
     // Auto ISF
-    if (isAISFenabled(profile) && profile.aisf) {
+    if (isAISFenabled(profile, clock) && profile.aisf) {
         autosens_data.ratio = profile.aisf;
         console.log("Auto ISF ratio: " + autosens_data.ratio);
         
@@ -130,12 +130,12 @@ module.exports = (iaps_input) => {
 }
 
 // The Dynamic ISF layer
-function dynisf(profile, autosens_data, dynamicVariables, glucose) {
+function dynisf(profile, autosens_data, dynamicVariables, glucose, clock) {
     console.log("Starting dynamic ISF layer.");
     var dynISFenabled = true;
 
     //Turn off when Auto ISF is used
-    if (isAISFenabled(profile)) {
+    if (isAISFenabled(profile, clock)) {
         console.log("Dynamic ISF disabled due to Auto ISF.");
         return;
     }
@@ -261,17 +261,16 @@ function dynisf(profile, autosens_data, dynamicVariables, glucose) {
     }
 }
 
-function isAISFenabled(profile) {
+function isAISFenabled(profile, clock) {
     const dynamicVariables = profile.dynamicVariables || {} ;
-    return (autoisfEffective(profile) && !(dynamicVariables.aisfOverridden && !dynamicVariables.autoISFoverrides.autoisf)) || (dynamicVariables.aisfOverridden && dynamicVariables.autoISFoverrides.autoisf)
+    return (autoisfEffective(profile, clock) && !(dynamicVariables.aisfOverridden && !dynamicVariables.autoISFoverrides.autoisf)) || (dynamicVariables.aisfOverridden && dynamicVariables.autoISFoverrides.autoisf)
 }
 
-function isNighttime(nightTime) {
+function isNighttime(nightTime, clock) {
     if (!nightTime.enabled) return false;
 
-    const nowDate = new Date();
-    const h = nowDate.getHours();
-    const m = nowDate.getMinutes();
+    const h = clock.getHours();
+    const m = clock.getMinutes();
 
     if (h == null || m == null) return false;
 
@@ -283,6 +282,6 @@ function isNighttime(nightTime) {
            (start <= end && now >= start && now < end);
 }
 
-function autoisfEffective(profile) {
-    return profile.iaps.autoisf && !isNighttime(profile.iaps.nightTime);
+function autoisfEffective(profile, clock) {
+    return profile.iaps.autoisf && !isNighttime(profile.iaps.nightTime, clock);
 }
