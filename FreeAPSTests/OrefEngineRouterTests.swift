@@ -1,4 +1,5 @@
 @testable import FreeAPS
+import OrefCore
 import OrefIAPS
 import os
 import XCTest
@@ -8,6 +9,22 @@ final class OrefEngineRouterTests: XCTestCase {
 
     private struct FakeError: Error, CustomStringConvertible {
         let description: String
+    }
+
+    /// Holds whoever waits until it is opened, without blocking a thread.
+    private final class Gate: Sendable {
+        private let stream: AsyncStream<Void>
+        private let continuation: AsyncStream<Void>.Continuation
+
+        init() {
+            (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        }
+
+        func wait() async {
+            for await _ in stream {}
+        }
+
+        func open() { continuation.finish() }
     }
 
     private final class Calls: Sendable {
@@ -22,6 +39,8 @@ final class OrefEngineRouterTests: XCTestCase {
         var profile: @Sendable(_ clock: Date) throws -> Profile
         /// what every other function that returns a profile gives
         var otherProfile: Profile
+        /// awaited before `profile` answers
+        var beforeProfile: (@Sendable() async -> Void)?
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -30,6 +49,7 @@ final class OrefEngineRouterTests: XCTestCase {
             dynamicVariables _: DynamicVariables, settings _: OrefSettings, clock: Date
         ) async throws -> Profile {
             calls.add("profile")
+            await beforeProfile?()
             return try profile(clock)
         }
 
@@ -140,6 +160,20 @@ final class OrefEngineRouterTests: XCTestCase {
         slopeFromMaxDeviation: 0, slopeFromMinDeviation: 0, allDeviations: [], bwFound: false
     )
 
+    /// Enough for autosens to run its detection: below 72 records it answers without the core.
+    private static let autosensGlucoseCount = 72
+
+    /// Readings every 5 minutes back from the clock.
+    private static func glucose(count: Int) -> [OrefGlucoseRecord] {
+        (0 ..< count).map { index in
+            let date = clock.addingTimeInterval(-300 * Double(index))
+            return OrefGlucoseRecord(
+                date: Int(date.timeIntervalSince1970 * 1000), displayTime: nil, dateString: date.ISO8601Format(),
+                sgv: 100 + index % 7, glucose: 100 + index % 7, type: "sgv", noise: nil
+            )
+        }
+    }
+
     private static let dynamicVariables = DynamicVariables(
         average_total_data: 0, weightedAverage: 0, weigthPercentage: 1, past2hoursAverage: 0,
         date: Date(timeIntervalSince1970: 1_770_000_000), isEnabled: false, presetActive: false,
@@ -195,6 +229,8 @@ final class OrefEngineRouterTests: XCTestCase {
     private var suiteName: String!
     private var defaults: UserDefaults!
     private var reports: Reports!
+    /// the lines of the calls Swift alone served
+    private var routeLines: Calls!
 
     override func setUp() async throws {
         profileA = try await Inputs().profile(from: SwiftOrefEngine())
@@ -202,6 +238,7 @@ final class OrefEngineRouterTests: XCTestCase {
         suiteName = "OrefEngineRouterTests-\(UUID().uuidString)"
         defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         reports = Reports()
+        routeLines = Calls()
     }
 
     override func tearDown() {
@@ -221,7 +258,11 @@ final class OrefEngineRouterTests: XCTestCase {
     }
 
     private func router(_ javascript: FakeEngine, _ swift: FakeEngine) -> OrefEngineRouter {
-        OrefEngineRouter(javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter)
+        let lines: Calls = routeLines
+        return OrefEngineRouter(
+            javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter,
+            routeLog: { lines.add($0) }
+        )
     }
 
     private func assertNoShadow(file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -254,7 +295,41 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(result.basalProfile, profileA.basalProfile)
         XCTAssertEqual(javascript.calls.all, ["profile"])
         XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
         try await assertNoShadow()
+    }
+
+    /// The router is given the stored value and nothing else of the app's settings.
+    func testStoredChoiceAloneDecidesTheRoute() async throws {
+        let cases: [(String, OrefImplementation, javascript: Int, swift: Int)] = [
+            ("javascript", .javascript, 1, 0), ("swift", .swift, 0, 1), ("both", .both, 1, 1)
+        ]
+        for (value, implementation, javascriptCalls, swiftCalls) in cases {
+            setMode(value)
+            reports = Reports()
+            let javascript = javascript(.success(profileA))
+            let swift = swiftEngine { [profileA] _ in profileA! }
+            let router = router(javascript, swift)
+
+            XCTAssertEqual(router.implementation(for: .profile), implementation)
+            _ = try await Inputs().profile(from: router)
+            if implementation == .both {
+                _ = try await shadowReport()
+            }
+
+            XCTAssertEqual(javascript.calls.all.count, javascriptCalls, value)
+            XCTAssertEqual(swift.calls.all.count, swiftCalls, value)
+        }
+    }
+
+    func testSwiftCallIsLoggedByFunctionAndImplementation() async throws {
+        setMode("swift")
+        let router = router(javascript(.success(profileA)), swiftEngine { [profileB] _ in profileB! })
+
+        _ = try await Inputs().profile(from: router)
+        _ = try await Inputs(autotune: profileB).profile(from: router)
+
+        XCTAssertEqual(routeLines.all, ["oref profile [pump]: swift", "oref profile [autotune]: swift"])
     }
 
     func testUnknownValueMeansJavaScript() async throws {
@@ -342,6 +417,7 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertTrue(report.differences.isEmpty)
         XCTAssertEqual(report.detail, "pump")
         XCTAssertTrue(report.message.hasPrefix("oref shadow profile [pump]: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
         XCTAssertEqual(javascript.calls.all, ["profile"])
         XCTAssertEqual(swift.calls.all, ["profile"])
     }
@@ -377,7 +453,7 @@ final class OrefEngineRouterTests: XCTestCase {
         )
         XCTAssertEqual(report.differences.first, JSONDifference(path: "basalprofile[0].rate", lhs: "1", rhs: "1.5"))
         XCTAssertTrue(report.message.contains("basalprofile[0].rate: 1 ≠ 1.5"), report.message)
-        // once with the caller's clock, once with the time afterwards
+        // once with the caller's clock, once with the instant JavaScript returned at
         XCTAssertEqual(swift.calls.all, ["profile", "profile"])
     }
 
@@ -493,14 +569,50 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertNil(report.swiftError)
     }
 
+    /// However late the shadow runs, the second Swift run gets the instant the JavaScript call returned.
+    func testSecondRunUsesTheInstantJavaScriptReturnedAt() async throws {
+        setMode("both")
+        let gate = Gate()
+        let clocks = OSAllocatedUnfairLock(initialState: [Date]())
+        let javascript = javascript(.success(profileA))
+        var swift = swiftEngine { [profileB] clock in
+            clocks.withLock { $0.append(clock) }
+            return profileB!
+        }
+        swift.beforeProfile = { await gate.wait() }
+
+        let before = Date.now
+        _ = try await Inputs().profile(from: router(javascript, swift))
+        let returned = Date.now
+        // the shadow, held before its first run, goes on only once the time has moved past `returned`
+        var later = Date.now
+        while later <= returned {
+            later = Date.now
+        }
+        gate.open()
+
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        let recorded = clocks.withLock { $0 }
+        XCTAssertEqual(recorded.count, 2)
+        XCTAssertEqual(recorded.first, Self.clock)
+        let second = try XCTUnwrap(recorded.last)
+        XCTAssertGreaterThanOrEqual(second, before)
+        XCTAssertLessThanOrEqual(second, returned)
+    }
+
     func testBothDoesNotWaitForTheShadow() async throws {
         setMode("both")
-        let gate = DispatchSemaphore(value: 0)
+        let gate = Gate()
         let javascript = javascript(.success(profileA))
-        let swift = swiftEngine { [profileA] _ in
-            _ = gate.wait(timeout: .now() + 10)
-            return profileA!
+        var swift = swiftEngine { [profileA] _ in profileA! }
+        swift.beforeProfile = { await gate.wait() }
+        // a router that waited for the shadow would never return: let it, and fail on the time
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(10))
+            gate.open()
         }
+        defer { watchdog.cancel() }
 
         let start = ContinuousClock.now
         let result = try await Inputs().profile(from: router(javascript, swift))
@@ -509,7 +621,7 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(result.basalProfile, profileA.basalProfile)
         XCTAssertLessThan(elapsed, .seconds(5))
         XCTAssertEqual(reports.count, 0)
-        gate.signal()
+        gate.open()
         let report = try await shadowReport()
         XCTAssertEqual(report.outcome, .match)
     }
@@ -591,6 +703,7 @@ final class OrefEngineRouterTests: XCTestCase {
             )
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
         }
+        XCTAssertEqual(routeLines.all, [])
         try await assertNoShadow()
     }
 
@@ -639,29 +752,47 @@ final class OrefEngineRouterTests: XCTestCase {
         }
     }
 
-    /// Every routable function must have a Swift implementation; a new `OrefFunction` case needs a call here.
+    /// Fails on `OrefCoreError.notImplemented`, the one "not ported" error, whichever layer threw it: the
+    /// engine's own stub or the package's core.
+    private func assertPorted(
+        _ function: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ call: () async throws -> Void
+    ) async throws {
+        do {
+            try await call()
+        } catch let error as OrefCoreError {
+            XCTFail("\(function): \(error)", file: file, line: line)
+        }
+    }
+
+    /// Every routable function must be ported. A new `OrefFunction` case needs a call here whose inputs reach
+    /// the core: a wrapper may answer without it. Autosens gives ratio 1 below 72 glucose records, so its call
+    /// must pass `Self.glucose(count: Self.autosensGlucoseCount)`, never `[]`.
     func testRealSwiftImplementationImplementsEveryRoutableFunction() async throws {
         let engine: any OrefEngine = SwiftOrefEngine()
         for function in OrefFunction.allCases {
-            do {
+            try await assertPorted(function.rawValue) {
                 switch function {
                 case .profile:
                     _ = try await Inputs().profile(from: engine)
                 }
-            } catch let error as OrefEngineError {
-                XCTFail("\(function.rawValue): \(error)")
             }
         }
     }
 
-    func testRealSwiftImplementationThrowsForUnportedFunctions() async throws {
-        let engine: any OrefEngine = SwiftOrefEngine()
-        do {
-            _ = try await engine.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
-            XCTFail("expected an error")
-        } catch {
-            XCTAssertEqual(error as? OrefEngineError, .notImplemented(function: "iob"))
-            XCTAssertEqual(error.localizedDescription, "iob is not implemented in Swift")
+    /// The guard above, over a core that is a stub: the synthetic glucose gets past the wrapper to it, and its
+    /// error fails the guard.
+    func testPortedGuardFailsForAStubCoreBehindAWrapper() async throws {
+        let profile: Profile = profileA
+        XCTExpectFailure("the guard must fail for a stub core")
+        try await assertPorted("autosens") {
+            _ = try IAPSAlgorithm.autosens(
+                profile: profile, glucose: Self.glucose(count: Self.autosensGlucoseCount), pumpHistory: [],
+                basalProfile: [], carbs: [], tempTargets: [], clock: Self.clock, timeZone: .gmt,
+                detect: { _, _, _, _, _, _, _, _, _ in throw OrefCoreError.notImplemented(function: "autosens") }
+            )
         }
     }
 }

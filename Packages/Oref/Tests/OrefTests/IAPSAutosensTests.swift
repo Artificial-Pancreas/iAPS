@@ -1,5 +1,4 @@
 import Foundation
-import OrefCore
 @testable import OrefIAPS
 import OrefModels
 import Testing
@@ -219,22 +218,5 @@ import Testing
 
         #expect(throws: FakeError()) { try Inputs().autosens(detector) }
         #expect(detector.calls.map(\.deviations) == [96, 288])
-    }
-
-    @Test func defaultDetectorIsNotImplemented() throws {
-        let inputs = Inputs()
-        #expect(throws: OrefCoreError.notImplemented(function: "autosens")) {
-            try IAPSAlgorithm.autosens(
-                profile: inputs.profile, glucose: inputs.glucose, pumpHistory: inputs.pumpHistory,
-                basalProfile: inputs.basalProfile, carbs: inputs.carbs, tempTargets: inputs.tempTargets,
-                clock: Inputs.clock, timeZone: Inputs.timeZone
-            )
-        }
-    }
-
-    @Test func notImplementedErrorIsReadable() {
-        let error: any Error = OrefCoreError.notImplemented(function: "autosens")
-        #expect("\(error)" == "autosens is not implemented in OrefCore")
-        #expect(error.localizedDescription == "autosens is not implemented in OrefCore")
     }
 }

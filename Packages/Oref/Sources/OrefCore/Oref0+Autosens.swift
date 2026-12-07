@@ -2,12 +2,12 @@ import Foundation
 import OrefModels
 
 public extension Oref0 {
-    /// Sensitivity detection (oref0 `lib/determine-basal/autosens.js`): the sensitivity ratio and the ISF
-    /// adjusted by it, from the most recent `deviations` glucose deviations that meals do not explain,
-    /// looking back from `clock` to the last site change or at most 24 h.
+    /// Sensitivity detection (oref0 `lib/determine-basal/autosens.js`). Not ported yet: always throws
+    /// `OrefCoreError.notImplemented`.
     ///
-    /// `basalProfile` gives the scheduled rate at each glucose reading; insulin on board comes from
-    /// `pumpHistory` and `profile`. Schedules and hours of the day are read in `timeZone`.
+    /// It will give the sensitivity ratio and the ISF adjusted by it, from the most recent `deviations`
+    /// glucose deviations that meals do not explain, looking back from `clock` to the last site change or at
+    /// most 24 h, with schedules and hours of the day read in `timeZone`.
     static func autosens(
         profile _: Profile,
         glucose _: [OrefGlucoseRecord],

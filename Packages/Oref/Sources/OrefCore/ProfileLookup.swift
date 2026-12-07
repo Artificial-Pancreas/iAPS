@@ -101,6 +101,8 @@ public enum ProfileLookup {
         var high = low
         var temptargetSet = false
 
+        // now and each start as the JSON date text carries them (`Date.millisecondsAsEncoded`): a plain floor
+        // can be 1 ms off, which moves a temp target's start and expiry at the boundary
         let now = clock.milliseconds
         let newestFirst = tempTargets.enumerated()
             .map { (order: $0.offset, start: $0.element.createdAt.millisecondsAsEncoded, target: $0.element) }

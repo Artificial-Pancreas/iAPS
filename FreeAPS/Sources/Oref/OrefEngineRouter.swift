@@ -24,7 +24,7 @@ struct OrefShadowReport: Sendable {
         case javascriptFailed
         case swiftFailed
         case mismatch
-        /// a disagreement that is gone when Swift runs again with the time JavaScript finished at
+        /// a disagreement that is gone when Swift runs again at the instant the JavaScript call returned
         case clockBoundary
         /// the results could not be compared
         case notCompared
@@ -81,14 +81,18 @@ struct OrefShadowReport: Sendable {
 
 /// Sends each oref function to the implementation chosen in `UserDefaults` (`OrefFunction.defaultsKey`, an
 /// `OrefImplementation` raw value, read on every call). Anything else there, and every function without a
-/// Swift implementation, goes to JavaScript.
+/// Swift implementation, goes to JavaScript. The stored value alone decides: no other setting is consulted.
+/// A call not served by JavaScript alone is logged, by function and implementation.
 final class OrefEngineRouter: OrefEngine {
     typealias Reporter = @Sendable(OrefShadowReport) -> Void
+    /// Takes the line of a call that Swift alone serves: `oref profile [pump]: swift`.
+    typealias RouteLog = @Sendable(String) -> Void
 
     private let javascript: any OrefEngine
     private let swift: any OrefEngine
     private let defaults: Defaults
     private let reporter: Reporter
+    private let routeLog: RouteLog
 
     /// `UserDefaults` is thread-safe, but not marked `Sendable`
     private struct Defaults: @unchecked Sendable {
@@ -99,12 +103,14 @@ final class OrefEngineRouter: OrefEngine {
         javascript: any OrefEngine = WebKitOrefEngine(),
         swift: any OrefEngine = SwiftOrefEngine(),
         defaults: UserDefaults = .standard,
-        reporter: @escaping Reporter = { $0.log() }
+        reporter: @escaping Reporter = { $0.log() },
+        routeLog: @escaping RouteLog = { debug(.openAPS, $0) }
     ) {
         self.javascript = javascript
         self.swift = swift
         self.defaults = Defaults(store: defaults)
         self.reporter = reporter
+        self.routeLog = routeLog
     }
 
     func implementation(for function: OrefFunction) -> OrefImplementation {
@@ -113,7 +119,8 @@ final class OrefEngineRouter: OrefEngine {
 
     // MARK: - Routing
 
-    /// - Parameter swift: called with `clock`, and in a shadow run possibly once more with a later time
+    /// - Parameter swift: called with `clock`, and in a shadow run possibly once more with the instant the
+    ///   JavaScript call returned
     private func route<Output: Encodable & Sendable>(
         _ function: OrefFunction,
         detail: String? = nil,
@@ -126,6 +133,7 @@ final class OrefEngineRouter: OrefEngine {
         case .javascript:
             return try await javascript()
         case .swift:
+            routeLog("oref \(function.rawValue)\(detail.map { " [\($0)]" } ?? ""): swift")
             return try await swift(clock)
         case .both:
             let start = ContinuousClock.now
@@ -136,11 +144,14 @@ final class OrefEngineRouter: OrefEngine {
                 result = .failure(error)
             }
             let duration = ContinuousClock.now - start
+            // taken here, not in the shadow task: that may start much later
+            let javascriptReturned = Date.now
             let reporter = reporter
             Task.detached(priority: .utility) {
                 var report = await Self.shadow(
                     function,
                     clock: clock,
+                    javascriptReturned: javascriptReturned,
                     comparison: comparison,
                     javascript: result,
                     javascriptDuration: duration,
@@ -156,6 +167,7 @@ final class OrefEngineRouter: OrefEngine {
     private static func shadow<Output: Encodable>(
         _ function: OrefFunction,
         clock: Date,
+        javascriptReturned: Date,
         comparison: JSONComparison,
         javascript: Result<Output, any Error>,
         javascriptDuration: Duration,
@@ -185,13 +197,13 @@ final class OrefEngineRouter: OrefEngine {
         case .javascriptFailed,
              .mismatch,
              .swiftFailed:
-            // JavaScript reads the time when it runs, not `clock`
+            // JavaScript reads the time when it runs, not `clock`: its latest possible time is its return
             let second = await compare(
                 function,
                 comparison: comparison,
                 javascript: javascript,
                 javascriptDuration: javascriptDuration,
-                swift: run(Date.now),
+                swift: run(javascriptReturned),
                 swiftDuration: swiftDuration
             )
             if second.outcome == .match || second.outcome == .bothFailed {

@@ -8,6 +8,9 @@ extension IAPSAlgorithm {
     /// Every number profile generation computes with must be finite and below `inputMagnitudeLimit` in
     /// magnitude, whether or not this run uses it. Not checked (passed through or unread): `settings`,
     /// `dynamicVariables`, `pumpSettings.maxBolus`, `preferences.updateInterval`.
+    ///
+    /// Checking unused numbers too is a decision: an out-of-range value fails the run even in an expired temp
+    /// target or a schedule entry not in effect.
     static func validateInputs(
         preferences: Preferences,
         pumpSettings: PumpSettings,

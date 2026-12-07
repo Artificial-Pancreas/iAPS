@@ -530,6 +530,20 @@ import Testing
         return inputs
     }()
 
+    /// Validation covers what the run does not use: the temp target expired yesterday.
+    @Test func expiredTempTargetOutOfRangeFailsTheProfile() {
+        func expired(top: Decimal) -> ProfileCase {
+            var input = ProfileCase()
+            input.tempTargets = [TempTarget(
+                name: nil, createdAt: input.clock.addingTimeInterval(-86400), targetTop: top, targetBottom: 120,
+                duration: 30, enteredBy: nil, reason: nil
+            )]
+            return input
+        }
+        #expect(swiftFailure(expired(top: 140)) == nil)
+        #expect(swiftFailure(expired(top: 1_000_000)) == .inputOutOfRange(field: "tempTargets.targetTop"))
+    }
+
     /// NaN, at the bound or beyond it → `inputOutOfRange` naming the input; just below → a profile.
     @Test(arguments: decimalInputs.indices) func decimalInputOutOfRange(index: Int) {
         let (field, set) = Self.decimalInputs[index]

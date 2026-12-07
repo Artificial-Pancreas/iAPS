@@ -1,19 +1,8 @@
 import Foundation
+import OrefCore
 import OrefIAPS
 
-enum OrefEngineError: Error, Equatable, CustomStringConvertible, LocalizedError {
-    case notImplemented(function: String)
-
-    var description: String {
-        switch self {
-        case let .notImplemented(function):
-            return "\(function) is not implemented in Swift"
-        }
-    }
-
-    var errorDescription: String? { description }
-}
-
+/// What is not ported throws `OrefCoreError.notImplemented`, here as in the package.
 struct SwiftOrefEngine: OrefEngine {
     func makeProfile(
         preferences: Preferences,
@@ -78,7 +67,7 @@ struct SwiftOrefEngine: OrefEngine {
         autosens _: Autosens?,
         clock _: Date
     ) throws -> [IOBEntry] {
-        throw OrefEngineError.notImplemented(function: "iob")
+        throw OrefCoreError.notImplemented(function: "iob")
     }
 
     func meal(
@@ -90,7 +79,7 @@ struct SwiftOrefEngine: OrefEngine {
         temporaryCarbs _: CarbsEntry?,
         clock _: Date
     ) throws -> RecentCarbs {
-        throw OrefEngineError.notImplemented(function: "meal")
+        throw OrefCoreError.notImplemented(function: "meal")
     }
 
     func autotune(
@@ -103,7 +92,7 @@ struct SwiftOrefEngine: OrefEngine {
         tuneInsulinCurve _: Bool,
         previousAutotuneResult _: Profile
     ) throws -> Profile {
-        throw OrefEngineError.notImplemented(function: "autotune")
+        throw OrefCoreError.notImplemented(function: "autotune")
     }
 
     func determineBasal(
@@ -118,7 +107,7 @@ struct SwiftOrefEngine: OrefEngine {
         reservoir _: Decimal,
         clock _: Date
     ) throws -> Suggestion {
-        throw OrefEngineError.notImplemented(function: "determineBasal")
+        throw OrefCoreError.notImplemented(function: "determineBasal")
     }
 
     func autosISF(
@@ -130,7 +119,7 @@ struct SwiftOrefEngine: OrefEngine {
         pumpHistory _: [PumpHistoryEvent],
         clock _: Date
     ) throws -> Profile {
-        throw OrefEngineError.notImplemented(function: "autosISF")
+        throw OrefCoreError.notImplemented(function: "autosISF")
     }
 
     func middleware(
@@ -145,6 +134,6 @@ struct SwiftOrefEngine: OrefEngine {
         reservoir _: Decimal,
         clock _: Date
     ) throws -> Profile {
-        throw OrefEngineError.notImplemented(function: "middleware")
+        throw OrefCoreError.notImplemented(function: "middleware")
     }
 }

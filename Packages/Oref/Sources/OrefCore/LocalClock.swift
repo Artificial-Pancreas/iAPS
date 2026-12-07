@@ -29,7 +29,8 @@ public struct LocalClock: Sendable, Equatable {
         now.timeIntervalSince(calendar.startOfDay(for: now))
     }
 
-    /// Whole milliseconds since 1970, as a JavaScript `Date` holds them.
+    /// Whole milliseconds since 1970, as a JavaScript `Date` read from the JSON date text holds them
+    /// (`Date.millisecondsAsEncoded`, not a plain floor).
     var milliseconds: Double {
         now.millisecondsAsEncoded
     }
