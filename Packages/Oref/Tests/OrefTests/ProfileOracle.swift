@@ -65,12 +65,13 @@
             context.evaluateScript("__now = Date.parse(__nowText)")
         }
 
-        /// The JSON text `iaps.invoke('profile', input)` returns.
-        func invokeProfile(input: String, now: Date) throws -> String {
+        /// The JSON text `iaps.invoke(function, input)` returns, with the clock pinned to `now`.
+        func invoke(function: String, input: String, now: Date) throws -> String {
             setNow(now)
             context.exception = nil
+            context.setObject(function, forKeyedSubscript: "__function" as NSString)
             context.setObject(input, forKeyedSubscript: "__input" as NSString)
-            let value = context.evaluateScript("iaps.invoke('profile', JSON.parse(__input))")
+            let value = context.evaluateScript("iaps.invoke(__function, JSON.parse(__input))")
             if let exception = context.exception {
                 throw OracleError(message: "uncaught JavaScript exception: \(exception)")
             }
@@ -82,7 +83,7 @@
 
         /// What the app makes of the bundle's answer: a script error, a decoded profile or a decoding failure.
         func profile(for input: ProfileCase) throws -> Outcome {
-            let text = try invokeProfile(input: input.javaScriptInput(), now: input.clock)
+            let text = try invoke(function: "profile", input: input.javaScriptInput(), now: input.clock)
             let data = Data(text.utf8)
             struct ScriptError: Decodable { let script_error: String }
             if let error = try? OracleJSON.decoder.decode(ScriptError.self, from: data) {
