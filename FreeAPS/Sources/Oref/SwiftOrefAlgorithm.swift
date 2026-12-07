@@ -1,5 +1,5 @@
 import Foundation
-import OrefEngine
+import OrefIAPS
 
 /// The oref functions that have a Swift implementation; parameter lists as in `OrefAlgorithm`.
 protocol SwiftOrefFunctions: Sendable {

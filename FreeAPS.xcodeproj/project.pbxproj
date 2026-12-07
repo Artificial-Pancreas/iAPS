@@ -656,7 +656,8 @@
 		F2A6523E30BCD3FB00A2A761 /* WebKitOrefEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A6523B30BCD3FB00A2A761 /* WebKitOrefEngine.swift */; };
 		56CE14FC47F8961BF3F55D04 /* OrefAlgorithmRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3E09E85D4D6707193691B4 /* OrefAlgorithmRouter.swift */; };
 		D6D4988974C261F3D41F53FE /* SwiftOrefAlgorithm.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED482510A6C310068F25C3C4 /* SwiftOrefAlgorithm.swift */; };
-		F2A6581A30C597D100A2A761 /* OrefEngine in Frameworks */ = {isa = PBXBuildFile; productRef = F2A6581930C597D100A2A761 /* OrefEngine */; };
+		F2A6581A30C597D100A2A761 /* OrefCore in Frameworks */ = {isa = PBXBuildFile; productRef = F2A6581930C597D100A2A761 /* OrefCore */; };
+		0F0F00AA2F06000100A1B2C3 /* OrefIAPS in Frameworks */ = {isa = PBXBuildFile; productRef = 0F0F00AA2F06000200A1B2C3 /* OrefIAPS */; };
 		F2A6581C30C597D200A2A761 /* OrefModels in Frameworks */ = {isa = PBXBuildFile; productRef = F2A6581B30C597D200A2A761 /* OrefModels */; };
 		F2ABE33F3033B37E001FE592 /* MemoryMetricsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ABE33E3033B37E001FE592 /* MemoryMetricsService.swift */; };
 		F2ACC0332EF87CC800C86FBC /* FoodItemDetailed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ACC0322EF87CC800C86FBC /* FoodItemDetailed.swift */; };
@@ -1675,7 +1676,8 @@
 				3833B46D26012030003021B3 /* Algorithms in Frameworks */,
 				CEB434FD28B90B7C00B70274 /* SwiftCharts in Frameworks */,
 				38DF1789276FC8C400B3528F /* SwiftMessages in Frameworks */,
-				F2A6581A30C597D100A2A761 /* OrefEngine in Frameworks */,
+				F2A6581A30C597D100A2A761 /* OrefCore in Frameworks */,
+				0F0F00AA2F06000100A1B2C3 /* OrefIAPS in Frameworks */,
 				E0CC2C5C275B9F0F00A7BC71 /* HealthKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -3884,7 +3886,8 @@
 				B8D4231CA9F5E67890AB0002 /* Recording */,
 				D8DA5CD02B49EEF000C54E6C /* SlideButton */,
 				F2B259E72FBF1F97008F1F22 /* AsyncAlgorithms */,
-				F2A6581930C597D100A2A761 /* OrefEngine */,
+				F2A6581930C597D100A2A761 /* OrefCore */,
+				0F0F00AA2F06000200A1B2C3 /* OrefIAPS */,
 				F2A6581B30C597D200A2A761 /* OrefModels */,
 			);
 			productName = FreeAPS;
@@ -5573,9 +5576,13 @@
 			package = D8DA5CCF2B49EEF000C54E6C /* XCRemoteSwiftPackageReference "SlideButton" */;
 			productName = SlideButton;
 		};
-		F2A6581930C597D100A2A761 /* OrefEngine */ = {
+		F2A6581930C597D100A2A761 /* OrefCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = OrefEngine;
+			productName = OrefCore;
+		};
+		0F0F00AA2F06000200A1B2C3 /* OrefIAPS */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OrefIAPS;
 		};
 		F2A6581B30C597D200A2A761 /* OrefModels */ = {
 			isa = XCSwiftPackageProductDependency;

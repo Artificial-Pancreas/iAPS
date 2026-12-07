@@ -1,5 +1,6 @@
 import Foundation
-@testable import OrefEngine
+import OrefCore
+import OrefIAPS
 import OrefModels
 import Testing
 

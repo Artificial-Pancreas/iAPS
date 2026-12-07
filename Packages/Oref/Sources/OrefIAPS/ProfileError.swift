@@ -1,4 +1,5 @@
 import Foundation
+import OrefCore
 
 /// Why a profile could not be built.
 public enum ProfileError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -40,6 +41,20 @@ public enum ProfileError: Error, Equatable, Sendable, CustomStringConvertible {
         case .invalidFirstCarbRatioEntry: "carb ratio schedule's first entry needs a start and a non-zero ratio"
         case .carbRatiosInExchanges: "carb ratios in exchanges are not supported (grams only)"
         case let .inputOutOfRange(field): "input \(field) is not a number or is out of range"
+        }
+    }
+}
+
+extension ProfileError {
+    init(_ error: ProfileLookupError) {
+        self = switch error {
+        case .emptyBasalSchedule: .emptyBasalSchedule
+        case .lastBasalRateIsZero: .lastBasalRateIsZero
+        case .emptyBGTargets: .emptyBGTargets
+        case .emptyISFSchedule: .emptyISFSchedule
+        case .isfScheduleDoesNotStartAtMidnight: .isfScheduleDoesNotStartAtMidnight
+        case .emptyCarbRatioSchedule: .emptyCarbRatioSchedule
+        case .carbRatiosInExchanges: .carbRatiosInExchanges
         }
     }
 }

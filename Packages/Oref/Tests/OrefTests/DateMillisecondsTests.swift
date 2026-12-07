@@ -1,5 +1,5 @@
 import Foundation
-@testable import OrefEngine
+@testable import OrefCore
 import Testing
 #if canImport(JavaScriptCore)
     import JavaScriptCore

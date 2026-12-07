@@ -8,14 +8,16 @@ let package = Package(
     platforms: [.iOS("17.6"), .macOS(.v14)],
     products: [
         .library(name: "OrefModels", targets: ["OrefModels"]),
-        .library(name: "OrefEngine", targets: ["OrefEngine"])
+        .library(name: "OrefCore", targets: ["OrefCore"]),
+        .library(name: "OrefIAPS", targets: ["OrefIAPS"])
     ],
     targets: [
         .target(name: "OrefModels"),
-        .target(name: "OrefEngine", dependencies: ["OrefModels"]),
+        .target(name: "OrefCore", dependencies: ["OrefModels"]),
+        .target(name: "OrefIAPS", dependencies: ["OrefCore", "OrefModels"]),
         .testTarget(
             name: "OrefTests",
-            dependencies: ["OrefEngine"],
+            dependencies: ["OrefIAPS", "OrefCore", "OrefModels"],
             resources: [.copy("Fixtures")]
         )
     ]

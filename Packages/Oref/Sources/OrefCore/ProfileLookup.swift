@@ -9,9 +9,9 @@ public enum ProfileLookup {
     /// Scheduled basal rate (U/h) at the wall-clock time, rounded to 3 decimals.
     /// oref0: the schedule is not sorted, and only the LAST entry's rate is checked for 0.
     public static func basalRate(in schedule: [BasalProfileEntry], at clock: LocalClock) throws -> Double {
-        guard let last = schedule.last else { throw ProfileError.emptyBasalSchedule }
+        guard let last = schedule.last else { throw ProfileLookupError.emptyBasalSchedule }
         var rate = last.rate.double
-        if rate == 0 { throw ProfileError.lastBasalRateIsZero }
+        if rate == 0 { throw ProfileLookupError.lastBasalRateIsZero }
         let now = clock.minutesOfDay
         for index in 0 ..< schedule.count - 1 where now >= schedule[index].minutes && now < schedule[index + 1].minutes {
             rate = schedule[index].rate.double
@@ -22,11 +22,8 @@ public enum ProfileLookup {
 
     /// The highest rate. oref0: computed as `rate * 1000 / 1000` in doubles.
     public static func maxDailyBasal(in schedule: [BasalProfileEntry]) throws -> Double {
-        try maxDailyBasal(rates: schedule.map(\.rate.double))
-    }
-
-    static func maxDailyBasal(rates: [Double]) throws -> Double {
-        guard var max = rates.first else { throw ProfileError.emptyBasalSchedule }
+        let rates = schedule.map(\.rate.double)
+        guard var max = rates.first else { throw ProfileLookupError.emptyBasalSchedule }
         for rate in rates.dropFirst() where rate > max {
             max = rate
         }
@@ -50,8 +47,8 @@ public enum ProfileLookup {
         let sorted = isf.sensitivities.enumerated().sorted {
             ($0.element.offset, $0.offset) < ($1.element.offset, $1.offset)
         }
-        guard let first = sorted.first, var chosen = sorted.last else { throw ProfileError.emptyISFSchedule }
-        guard first.element.offset == 0 else { throw ProfileError.isfScheduleDoesNotStartAtMidnight }
+        guard let first = sorted.first, var chosen = sorted.last else { throw ProfileLookupError.emptyISFSchedule }
+        guard first.element.offset == 0 else { throw ProfileLookupError.isfScheduleDoesNotStartAtMidnight }
         let now = clock.minutesOfDay
         var endOffset = 1440
         for index in 0 ..< sorted.count - 1
@@ -97,7 +94,7 @@ public enum ProfileLookup {
         at clock: LocalClock
     ) throws -> TargetRange {
         let entries = targets.targets
-        guard !entries.isEmpty else { throw ProfileError.emptyBGTargets }
+        guard !entries.isEmpty else { throw ProfileLookupError.emptyBGTargets }
         let index = scheduleIndex(offsets: entries.map(\.offset), at: clock)
 
         var low = entries[index].low.double
@@ -150,9 +147,9 @@ public enum ProfileLookup {
     /// The carb ratio in effect (grams only), matched like `targetRange`: unsorted, against the time since
     /// local midnight. oref0: its 3…150 bounds check never fires, so there is none here.
     public static func carbRatio(in carbRatios: CarbRatios, at clock: LocalClock) throws -> CarbRatio {
-        guard carbRatios.units == .grams else { throw ProfileError.carbRatiosInExchanges }
+        guard carbRatios.units == .grams else { throw ProfileLookupError.carbRatiosInExchanges }
         let schedule = carbRatios.schedule
-        guard !schedule.isEmpty else { throw ProfileError.emptyCarbRatioSchedule }
+        guard !schedule.isEmpty else { throw ProfileLookupError.emptyCarbRatioSchedule }
         let index = scheduleIndex(offsets: schedule.map(\.offset), at: clock)
         return CarbRatio(ratio: schedule[index].ratio.double, index: index)
     }

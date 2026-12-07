@@ -1,5 +1,5 @@
 import Foundation
-@testable import OrefEngine
+@testable import OrefCore
 import OrefModels
 import Testing
 
@@ -103,7 +103,7 @@ private func tempTarget(
 
     /// As the shipped bundle does. (Upstream oref0 rejects any rate below 0.01 anywhere in the schedule.)
     @Test func onlyAZeroRateInTheLastEntryIsABadSchedule() throws {
-        #expect(throws: ProfileError.lastBasalRateIsZero) {
+        #expect(throws: ProfileLookupError.lastBasalRateIsZero) {
             try ProfileLookup.basalRate(in: basal((0, "1"), (360, "0")), at: at("01:00:00"))
         }
         // zero elsewhere: returned when it is in effect
@@ -116,8 +116,8 @@ private func tempTarget(
     }
 
     @Test func anEmptyScheduleThrows() {
-        #expect(throws: ProfileError.emptyBasalSchedule) { try ProfileLookup.basalRate(in: [], at: at("01:00:00")) }
-        #expect(throws: ProfileError.emptyBasalSchedule) { try ProfileLookup.maxDailyBasal(in: []) }
+        #expect(throws: ProfileLookupError.emptyBasalSchedule) { try ProfileLookup.basalRate(in: [], at: at("01:00:00")) }
+        #expect(throws: ProfileLookupError.emptyBasalSchedule) { try ProfileLookup.maxDailyBasal(in: []) }
     }
 
     /// On the spring-forward day the 03:00 entry is in effect at 03:00 EDT.
@@ -164,10 +164,10 @@ private func tempTarget(
     }
 
     @Test func theEarliestEntryMustStartAtMidnight() {
-        #expect(throws: ProfileError.isfScheduleDoesNotStartAtMidnight) {
+        #expect(throws: ProfileLookupError.isfScheduleDoesNotStartAtMidnight) {
             try ProfileLookup.sensitivity(in: isf((30, "50"), (480, "40")), at: at("09:00:00"))
         }
-        #expect(throws: ProfileError.emptyISFSchedule) { try ProfileLookup.sensitivity(in: isf(), at: at("09:00:00")) }
+        #expect(throws: ProfileLookupError.emptyISFSchedule) { try ProfileLookup.sensitivity(in: isf(), at: at("09:00:00")) }
     }
 
     /// No unit conversion, no range check.
@@ -238,7 +238,7 @@ private func tempTarget(
             try range(targets((0, "250", "0"))) ==
                 .init(index: 0, low: 250, high: 250, minBG: 200, maxBG: 200, temptargetSet: false)
         )
-        #expect(throws: ProfileError.emptyBGTargets) { try range(targets()) }
+        #expect(throws: ProfileLookupError.emptyBGTargets) { try range(targets()) }
     }
 
     // MARK: Temp targets (clock: 12:00)
@@ -328,7 +328,8 @@ private func tempTarget(
 
     @Test func exchangesAreNotSupported() throws {
         for schedule in [carbs(.exchanges, (0, "1.5")), carbs(.exchanges, (0, "1.5"), (720, "0")), carbs(.exchanges)] {
-            #expect(throws: ProfileError.carbRatiosInExchanges) { try ProfileLookup.carbRatio(in: schedule, at: at("12:00:00")) }
+            #expect(throws: ProfileLookupError.carbRatiosInExchanges) {
+                try ProfileLookup.carbRatio(in: schedule, at: at("12:00:00")) }
         }
     }
 
@@ -352,7 +353,7 @@ private func tempTarget(
     }
 
     @Test func anEmptyScheduleThrows() {
-        #expect(throws: ProfileError.emptyCarbRatioSchedule) {
+        #expect(throws: ProfileLookupError.emptyCarbRatioSchedule) {
             try ProfileLookup.carbRatio(in: carbs(.grams), at: at("12:00:00"))
         }
     }

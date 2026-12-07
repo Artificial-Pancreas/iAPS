@@ -1,9 +1,8 @@
 import Foundation
 
 extension Date {
-    /// Milliseconds since 1970 as the app's JSON encoding writes this date, which is what JavaScript parses:
-    /// kept for parity with the JSON/JS path. `Date.ISO8601FormatStyle` cuts the second counted from 2001 to
-    /// milliseconds, which is not `floor(timeIntervalSince1970 * 1000)`.
+    /// Milliseconds since 1970 as `Date.ISO8601FormatStyle` with fractional seconds writes this date: it cuts
+    /// the second counted from 2001 to milliseconds, which is not `floor(timeIntervalSince1970 * 1000)`.
     var millisecondsAsEncoded: Double {
         let seconds = timeIntervalSinceReferenceDate
         let whole = seconds.rounded(.down)

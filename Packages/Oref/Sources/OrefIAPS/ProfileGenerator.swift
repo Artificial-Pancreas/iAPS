@@ -1,4 +1,5 @@
 import Foundation
+import OrefCore
 import OrefModels
 
 /// Builds the oref `Profile` (iAPS `prepare/profile.js` and oref0 `lib/profile/index.js`).
@@ -81,24 +82,24 @@ public enum ProfileGenerator {
         guard dia > 1 else { throw ProfileError.unsupportedDIA(dia) }
 
         // the lookup's zero-rate check sees the rates before rounding
-        let currentBasal = try ProfileLookup.basalRate(in: basals, at: clock)
+        let currentBasal = try lookup { try ProfileLookup.basalRate(in: basals, at: clock) }
 
         let rates = basals.map { $0.rate.double.roundToScale(3) }
-        let maxDailyBasal = try ProfileLookup.maxDailyBasal(rates: rates)
+        let maxDailyBasal = try maxDailyBasal(rates: rates)
         let maxBasal = pumpSettings.maxBasal.double
 
         guard currentBasal != 0 else { throw ProfileError.unsupportedCurrentBasal(currentBasal) }
         guard maxDailyBasal != 0 else { throw ProfileError.unsupportedMaxDailyBasal(maxDailyBasal) }
         guard !(maxBasal < 0.1) else { throw ProfileError.unsupportedMaxBasal(maxBasal) }
 
-        let range = try ProfileLookup.targetRange(in: targets, tempTargets: tempTargets, at: clock)
+        let range = try lookup { try ProfileLookup.targetRange(in: targets, tempTargets: tempTargets, at: clock) }
         // oref0: the entry in effect takes the range's values; then every entry is rounded
         targets = targets.replacingValues(with: targets.rounded(replacing: range))
 
-        let sensitivity = try ProfileLookup.sensitivity(in: isf, at: clock)
+        let sensitivity = try lookup { try ProfileLookup.sensitivity(in: isf, at: clock) }
         guard !(sensitivity.sensitivity < 5) else { throw ProfileError.unsupportedISF(sensitivity.sensitivity) }
 
-        let carbRatio = try ProfileLookup.carbRatio(in: carbRatios, at: clock)
+        let carbRatio = try lookup { try ProfileLookup.carbRatio(in: carbRatios, at: clock) }
 
         return Profile(
             maxIOB: preferences.maxIOB.double,
@@ -167,7 +168,38 @@ public enum ProfileGenerator {
             type: "iAPS"
         )
     }
+
+    /// `ProfileLookup.maxDailyBasal(in:)` over rates already rounded for the profile.
+    private static func maxDailyBasal(rates: [Double]) throws -> Double {
+        guard var max = rates.first else { throw ProfileError.emptyBasalSchedule }
+        for rate in rates.dropFirst() where rate > max {
+            max = rate
+        }
+        return max * 1000 / 1000
+    }
+
+    /// Rethrows a schedule lookup's error as the `ProfileError` of the same name.
+    private static func lookup<Value>(_ body: () throws -> Value) throws -> Value {
+        do {
+            return try body()
+        } catch let error as ProfileLookupError {
+            throw ProfileError(error)
+        }
+    }
 }
+
+// MARK: - Numbers
+
+extension Double {
+    /// The double's shortest digits (`0.07`, not `0.07000000000000001024`).
+    /// The `0` fallback is unreachable after `validateInputs`, except for a non-zero magnitude below 1e-112.
+    var decimal: Decimal {
+        guard isFinite, let decimal = Decimal(string: description, locale: posix), !decimal.isNaN else { return 0 }
+        return decimal
+    }
+}
+
+private let posix = Locale(identifier: "en_US_POSIX")
 
 // MARK: - Schedule rewrites
 

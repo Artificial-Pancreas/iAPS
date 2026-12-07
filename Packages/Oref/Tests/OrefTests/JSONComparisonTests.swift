@@ -1,5 +1,5 @@
 import Foundation
-import OrefEngine
+import OrefIAPS
 import Testing
 
 @Suite struct JSONComparisonTests {
