@@ -3,8 +3,8 @@ import OrefModels
 
 /// Why the insulin of a pump history could not be worked out.
 public enum InsulinHistoryError: Error, Equatable, Sendable {
-    /// A temp basal comes out as an endless number of 0.05 U steps: the exercise-mode ratio is infinite
-    /// (a half-basal exercise target below 100 mg/dL, as far below it as the temp target is above).
+    /// A temp basal comes out as an endless number of 0.05 U steps: its amount is beyond what a `Double`
+    /// holds (a scheduled basal, ratio, rate or duration near the largest number there is).
     /// oref0 would not return.
     case endlessTempBasalSteps
     /// A rate of the basal schedule is below `ProfileLookup.minimumBasalRate`, wherever it is and whatever
@@ -43,8 +43,9 @@ package extension Oref0 {
     /// `autosens` ratio. Every rate of a schedule that is not empty must be at least
     /// `ProfileLookup.minimumBasalRate`; an empty one is not checked (`currentBasal` stands in for it).
     ///
-    /// `pumpHistory` is newest first: a record later than the one before it is left out, and so is one
-    /// later than the clock. `clock` counts in the whole milliseconds of its JSON text.
+    /// `pumpHistory` is read in any order. A record later than the clock is left out, a suspend or resume
+    /// as well, and a record repeated (same type and id) is read once. `clock` counts in the whole
+    /// milliseconds of its JSON text.
     ///
     /// Throws `InsulinHistoryError`.
     static func insulinHistory(
@@ -60,17 +61,16 @@ package extension Oref0 {
         }
 
         let now = clock.millisecondsAsEncoded
-        let suspensions = PumpSuspensions(pumpHistory: pumpHistory)
+        let suspensions = PumpSuspensions(pumpHistory: pumpHistory, now: now)
 
         var boluses: [InsulinDose] = []
         var tempBasals: [TempBasalPiece] = []
-        var lastRecordTime = now
-        var duration: Double?
+        var seenRecords: Set<RecordKey> = []
         for (index, event) in pumpHistory.enumerated() {
             let time = event.timestamp.millisecondsAsEncoded
-            // oref0: a record of any type moves the limit; one of the same time is read, a repeated bolus too
-            if time > lastRecordTime { continue }
-            lastRecordTime = time
+            if time > now { continue }
+            // oref0: the first of the records with one type and id is read, whatever else differs
+            guard seenRecords.insert(RecordKey(type: event.type, id: event.id)).inserted else { continue }
 
             switch event.type {
             case .bolus:
@@ -78,10 +78,8 @@ package extension Oref0 {
                     boluses.append(InsulinDose(date: time, insulin: amount.double, kind: .bolus))
                 }
             case .tempBasal where event.temp != .percent:
-                // oref0: a temp without a duration record takes the duration of the temp read before it
-                if let record = tempBasalDurationRecord(in: pumpHistory, at: index) {
-                    duration = record.durationMin?.double
-                }
+                // without a duration record: no duration, so no insulin, and the temp before it still ends here
+                let duration = tempBasalDurationRecord(in: pumpHistory, at: index)?.durationMin?.double
                 tempBasals.append(TempBasalPiece(date: time, rate: event.rate?.double ?? .nan, duration: duration))
             default:
                 break
@@ -117,8 +115,7 @@ package extension Oref0 {
             if let suspend = suspensions.currentSuspensionStart {
                 suspended.append(TempBasalPiece(date: suspend, rate: 0, duration: (now - suspend) / 60 / 1000))
             }
-            // oref0: while the pump is still suspended the zero temp is emptied here
-            pieces = pieces.flatMap { splitAroundSuspends($0, suspensions) }
+            pieces = pieces.flatMap { splitAroundSuspends($0, suspensions, now: now) }
                 + suspended.flatMap { splitTimespan($0, atMinutes: boundaries, timeZone: timeZone) }
         }
         pieces = pieces.stableSorted(by: \.date)
@@ -150,8 +147,14 @@ package extension Oref0 {
         return InsulinHistory(doses: (boluses + steps).stableSorted(by: \.date), tempBasals: tempBasals)
     }
 
+    /// What makes a pump history record the same one wherever it is repeated.
+    private struct RecordKey: Hashable {
+        let type: EventType
+        let id: String
+    }
+
     /// The duration record of the temp basal at `index`, one of the same time: the record right before it,
-    /// else the first one anywhere in the history.
+    /// else the first one anywhere in the history (after now or repeated as well).
     private static func tempBasalDurationRecord(in pumpHistory: [PumpHistoryEvent], at index: Int) -> PumpHistoryEvent? {
         let time = pumpHistory[index].timestamp.millisecondsAsEncoded
         func isItsDuration(_ event: PumpHistoryEvent) -> Bool {
@@ -166,7 +169,8 @@ package extension Oref0 {
     /// What the scheduled basal is multiplied by; nil for nothing.
     ///
     /// In exercise mode with a temp target of 105 mg/dL or more: `c / (c + target − 100)`, where `c` is
-    /// the half-basal exercise target (160 when 0) − 100. Otherwise the autosens ratio.
+    /// the half-basal exercise target (160 when 0) − 100, and `autosensMax` when that division has no
+    /// meaning (`c * (c + target − 100)` is 0 or less); `autosensMax` at the most. Otherwise the autosens ratio.
     /// oref0: a ratio of 0 scales nothing, the exercise-mode one as well (autosens is not used instead).
     private static func scheduledBasalRatio(profile: Profile, autosens: Autosens?) -> Double? {
         let normalTarget = 100.0
@@ -177,7 +181,8 @@ package extension Oref0 {
         let ratio: Double
         if profile.exerciseMode, profile.temptargetSet == true, target >= normalTarget + 5 {
             let c = halfBasalTarget - normalTarget
-            ratio = c / (c + target - normalTarget)
+            let divisor = c + target - normalTarget
+            ratio = min(c * divisor <= 0 ? profile.autosensMax : c / divisor, profile.autosensMax)
         } else if let autosens {
             ratio = autosens.ratio.double
         } else {

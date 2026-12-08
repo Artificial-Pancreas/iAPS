@@ -35,13 +35,13 @@ package extension Oref0 {
             self.currentSuspensionStart = currentSuspensionStart
         }
 
-        /// From every suspend and resume of the history, in any order.
-        /// oref0: none is left out, not the ones after now either.
-        package init(pumpHistory: [PumpHistoryEvent]) {
-            self.init(
-                suspends: pumpHistory.filter { $0.type == .pumpSuspend }.map(\.timestamp.millisecondsAsEncoded),
-                resumes: pumpHistory.filter { $0.type == .pumpResume }.map(\.timestamp.millisecondsAsEncoded)
-            )
+        /// From the suspends and resumes of the history up to `now` (milliseconds since 1970), in any order;
+        /// those after it are left out.
+        package init(pumpHistory: [PumpHistoryEvent], now: Double) {
+            func instants(_ type: EventType) -> [Double] {
+                pumpHistory.filter { $0.type == type }.map(\.timestamp.millisecondsAsEncoded).filter { $0 <= now }
+            }
+            self.init(suspends: instants(.pumpSuspend), resumes: instants(.pumpResume))
         }
 
         /// From the instants of the suspends and of the resumes (milliseconds since 1970), in any order.

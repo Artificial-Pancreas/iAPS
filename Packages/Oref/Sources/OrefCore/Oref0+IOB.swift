@@ -7,11 +7,11 @@ public extension Oref0 {
     /// clock on (`iobWithZeroTemp`, a temp of 240 minutes).
     ///
     /// The first entry also has the time of the last bolus (0 when there is none; a bolus of 0 U is none)
-    /// and the last temp basal: the latest one of the history with a rate and a duration other than 0,
+    /// and the last temp basal: the latest one of the history with a rate and a duration above 0,
     /// ending where the next temp starts or a minute past the clock at the latest, the duration rounded to
     /// 2 decimals. Without one only its `date` is set, to 0.
     ///
-    /// The doses are those of `insulinHistory`. `pumpHistory` is newest first. `clock` counts in the whole
+    /// The doses are those of `insulinHistory`. `pumpHistory` is read in any order. `clock` counts in the whole
     /// milliseconds of its JSON text (`Date.millisecondsAsEncoded`), and so do the times of the entries.
     ///
     /// Throws `InsulinHistoryError`: among them `basalRateBelowMinimum` for a basal schedule with a rate below
@@ -38,8 +38,7 @@ public extension Oref0 {
 
         var lastTemp: TempBasalPiece?
         for tempBasal in history.tempBasals {
-            // oref0: a negative duration counts as one
-            guard !tempBasal.rate.isNaN, let duration = tempBasal.duration, duration != 0, !duration.isNaN else { continue }
+            guard !tempBasal.rate.isNaN, let duration = tempBasal.duration, duration > 0 else { continue }
             if tempBasal.date > lastTemp?.date ?? 0 {
                 lastTemp = tempBasal
             }

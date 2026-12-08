@@ -35,7 +35,7 @@ struct TempBasalSuspendSplitTests {
             resumes: input.resumes.map { Self.now + $0 * 60000 }
         )
         let piece = Oref0.TempBasalPiece(date: Self.now + input.piece.start * 60000, rate: 1.5, duration: input.piece.duration)
-        let parts = Oref0.splitAroundSuspends(piece, suspensions)
+        let parts = Oref0.splitAroundSuspends(piece, suspensions, now: Self.now)
         #expect(
             parts == input.expected
                 .map { Oref0.TempBasalPiece(date: Self.now + $0.offset, rate: 1.5, duration: $0.duration) }
@@ -49,7 +49,7 @@ struct TempBasalSuspendSplitTests {
             Oref0.PumpSuspension(date: Self.now - 50 * 60000, duration: duration),
             Oref0.PumpSuspension(date: Self.now - 60 * 60000, duration: duration)
         ])
-        #expect(Oref0.splitAroundSuspends(piece, suspensions) == [piece])
+        #expect(Oref0.splitAroundSuspends(piece, suspensions, now: Self.now) == [piece])
     }
 
     /// oref0's own parts: `splitAroundSuspends` on a copy of the piece, at `now`.
@@ -251,6 +251,14 @@ struct TempBasalSuspendSplitTests {
             resumes: [-50],
             expected: [(-3_000_000, nil)]
         ),
+        Case(
+            "still suspended: a piece after now (the zero temp ahead) keeps its length",
+            piece: (1, 240),
+            suspends: [-8],
+            resumes: [],
+            expected: [(60000, 240)]
+        ),
+        Case("still suspended: a piece at now is emptied", piece: (0, 30), suspends: [-8], resumes: [], expected: [(0, 0)]),
         Case("no duration, still suspended", piece: (-30, nil), suspends: [-60], resumes: [], expected: [(-1_800_000, nil)]),
         Case("zero duration", piece: (-60, 0), suspends: [-70], resumes: [-50], expected: [(-3_600_000, 0)]),
         Case("negative duration", piece: (-60, -5), suspends: [-70], resumes: [-50], expected: [(-3_600_000, 0)])

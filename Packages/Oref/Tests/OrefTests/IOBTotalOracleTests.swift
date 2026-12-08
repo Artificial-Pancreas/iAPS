@@ -21,9 +21,11 @@
             return input
         }
 
-        /// The history's doses, oldest first; those of one instant in the history's order.
+        /// The history's doses, oldest first; those of one instant in the history's order. A record repeated
+        /// (the same id) is one dose, the first of them.
         static func doses(of input: IOBCase) -> [Oref0.InsulinDose] {
-            input.pumpHistory.enumerated()
+            var seen: Set<String> = []
+            return input.pumpHistory.filter { seen.insert($0.id).inserted }.enumerated()
                 .map { (order: $0.offset, dose: Oref0.InsulinDose(
                     date: $0.element.timestamp.millisecondsAsEncoded,
                     insulin: $0.element.amount?.double ?? 0,

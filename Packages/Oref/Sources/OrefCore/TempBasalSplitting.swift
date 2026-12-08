@@ -84,14 +84,15 @@ package extension Oref0 {
     /// oref0's order (oref0 `lib/iob/history.js`, `splitAroundSuspends`).
     ///
     /// Before the end of a suspension that began before the history, the piece is emptied or starts at that
-    /// end. Past the start of the current suspension it is emptied or ends there. An emptied piece (0
-    /// minutes) is returned as it is. Each suspension then takes its time out of every part.
+    /// end. Past the start of the current suspension it is emptied or ends there, unless it starts after
+    /// `now` (milliseconds since 1970): the zero temp ahead keeps its length. An emptied piece (0 minutes) is
+    /// returned as it is. Each suspension then takes its time out of every part.
     ///
     /// A part that lies inside a suspension is emptied where it is. No duration comes out negative unless
     /// the piece's own is.
     /// A piece without duration can move and stays without duration. A suspension no longer than nothing
     /// cuts nothing (oref0 would not return).
-    static func splitAroundSuspends(_ piece: TempBasalPiece, _ suspensions: PumpSuspensions) -> [TempBasalPiece] {
+    static func splitAroundSuspends(_ piece: TempBasalPiece, _ suspensions: PumpSuspensions, now: Double) -> [TempBasalPiece] {
         var date = piece.date
         // a missing duration takes part in the arithmetic as oref0's: every comparison fails
         var duration = piece.duration ?? .nan
@@ -105,7 +106,8 @@ package extension Oref0 {
             }
         }
 
-        if let suspend = suspensions.currentSuspensionStart, date + duration * 60 * 1000 > suspend {
+        let startsAhead = date > now
+        if !startsAhead, let suspend = suspensions.currentSuspensionStart, date + duration * 60 * 1000 > suspend {
             if date > suspend {
                 duration = 0
             } else {

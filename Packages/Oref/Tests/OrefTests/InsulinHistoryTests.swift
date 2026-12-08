@@ -21,6 +21,7 @@ struct InsulinHistoryTests {
         var temptargetSet: Bool?
         var target = 100.0
         var halfBasalExerciseTarget = 160.0
+        var autosensMax = 1.2
         /// the ratio
         var autosens: Decimal?
         var zeroTempDuration: Double?
@@ -35,12 +36,13 @@ struct InsulinHistoryTests {
             profile.minBG = target
             profile.maxBG = target
             profile.halfBasalExerciseTarget = halfBasalExerciseTarget
+            profile.autosensMax = autosensMax
             return profile
         }
     }
 
     /// A pump history record, at minutes from `now`.
-    enum Record: Sendable {
+    indirect enum Record: Sendable {
         case bolus(Double, Decimal?)
         /// U/h
         case temp(Double, Decimal?)
@@ -50,24 +52,29 @@ struct InsulinHistoryTests {
         case suspend(Double)
         case resume(Double)
         case alarm(Double)
+        /// the record, with the id of the record at that place of the history
+        case sharingID(Int, Record)
 
-        var event: PumpHistoryEvent {
+        /// The event; its id is `id`, or that of the record it shares one with.
+        func event(id: String) -> PumpHistoryEvent {
             func at(_ minutes: Double) -> Date { InsulinHistoryTests.clock.addingTimeInterval(minutes * 60) }
             switch self {
             case let .bolus(minutes, amount):
-                return PumpHistoryEvent(id: "", type: .bolus, timestamp: at(minutes), amount: amount)
+                return PumpHistoryEvent(id: id, type: .bolus, timestamp: at(minutes), amount: amount)
             case let .temp(minutes, rate):
-                return PumpHistoryEvent(id: "", type: .tempBasal, timestamp: at(minutes), rate: rate, temp: .absolute)
+                return PumpHistoryEvent(id: id, type: .tempBasal, timestamp: at(minutes), rate: rate, temp: .absolute)
             case let .percentTemp(minutes, rate):
-                return PumpHistoryEvent(id: "", type: .tempBasal, timestamp: at(minutes), rate: rate, temp: .percent)
+                return PumpHistoryEvent(id: id, type: .tempBasal, timestamp: at(minutes), rate: rate, temp: .percent)
             case let .duration(minutes, duration):
-                return PumpHistoryEvent(id: "", type: .tempBasalDuration, timestamp: at(minutes), durationMin: duration)
+                return PumpHistoryEvent(id: id, type: .tempBasalDuration, timestamp: at(minutes), durationMin: duration)
             case let .suspend(minutes):
-                return PumpHistoryEvent(id: "", type: .pumpSuspend, timestamp: at(minutes))
+                return PumpHistoryEvent(id: id, type: .pumpSuspend, timestamp: at(minutes))
             case let .resume(minutes):
-                return PumpHistoryEvent(id: "", type: .pumpResume, timestamp: at(minutes))
+                return PumpHistoryEvent(id: id, type: .pumpResume, timestamp: at(minutes))
             case let .alarm(minutes):
-                return PumpHistoryEvent(id: "", type: .pumpAlarm, timestamp: at(minutes))
+                return PumpHistoryEvent(id: id, type: .pumpAlarm, timestamp: at(minutes))
+            case let .sharingID(place, record):
+                return record.event(id: "\(place)")
             }
         }
     }
@@ -100,7 +107,7 @@ struct InsulinHistoryTests {
         func history() throws -> Oref0.InsulinHistory {
             try Oref0.insulinHistory(
                 profile: setup.profile(),
-                pumpHistory: records.map(\.event),
+                pumpHistory: records.enumerated().map { $1.event(id: "\($0)") },
                 autosens: setup.autosens.map { Autosens(ratio: $0, newisf: nil) },
                 clock: InsulinHistoryTests.clock,
                 zeroTempDuration: setup.zeroTempDuration,
@@ -131,11 +138,14 @@ struct InsulinHistoryTests {
         }
     }
 
-    /// oref0 does not return here: the exercise-mode ratio is 20 / 0.
+    /// oref0 does not return here: the scheduled basal times its ratio is beyond the largest number.
     @Test func endlessStepsThrow() {
         let input = Case(
             "",
-            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 80),
+            Setup(
+                exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 100,
+                autosensMax: .greatestFiniteMagnitude
+            ),
             [.duration(-20, 10), .temp(-20, 2)],
             doses: [],
             temps: []
@@ -189,10 +199,10 @@ struct InsulinHistoryTests {
             temps: [(60000, 0, 0)]
         ),
         Case(
-            "a record later than the one before it is left out",
+            "records are read in any order",
             Setup(),
             [.bolus(-10, 1), .bolus(-5, 2), .bolus(-20, 3)],
-            doses: [b(-1_200_000, 3), b(-600_000, 1)],
+            doses: [b(-1_200_000, 3), b(-600_000, 1), b(-300_000, 2)],
             temps: [(60000, 0, 0)]
         ),
         Case(
@@ -203,28 +213,63 @@ struct InsulinHistoryTests {
             temps: [(60000, 0, 0)]
         ),
         Case(
-            "a record of no use moves the limit as well",
+            "a record of no use hides none after it",
             Setup(),
             [.alarm(-50), .bolus(-40, 1), .duration(-45, 5), .temp(-45, 2), .bolus(-60, 3)],
-            doses: [b(-3_600_000, 3)],
-            temps: [(60000, 0, 0)]
+            doses: [b(-3_600_000, 3), s(-2_700_000, 0.05), s(-2_550_000, 0.05), b(-2_400_000, 1)],
+            temps: [(-2_700_000, 2, 5), (60000, 0, 0)]
         ),
         Case(
-            "a percent temp is no temp, and moves the limit",
+            "a percent temp is no temp",
             Setup(),
             [.duration(-30, 10), .percentTemp(-30, 150), .bolus(-20, 1), .bolus(-40, 2)],
-            doses: [b(-2_400_000, 2)],
+            doses: [b(-2_400_000, 2), b(-1_200_000, 1)],
             temps: [(60000, 0, 0)]
         ),
         Case(
-            "the same bolus twice counts twice",
+            "two boluses of one instant, each with its id, are two",
             Setup(),
             [.bolus(-20, 1), .bolus(-20, 1)],
             doses: [b(-1_200_000, 1), b(-1_200_000, 1)],
             temps: [(60000, 0, 0)]
         ),
         Case(
-            "the same temp twice: the first is left with no time",
+            "a repeated bolus counts once, wherever it is repeated",
+            Setup(),
+            [.bolus(-20, 1), .bolus(-30, 2), .sharingID(0, .bolus(-20, 1))],
+            doses: [b(-1_800_000, 2), b(-1_200_000, 1)],
+            temps: [(60000, 0, 0)]
+        ),
+        Case(
+            "records of one type and id: the first is read, whatever the others say",
+            Setup(),
+            [.bolus(-20, 1), .sharingID(0, .bolus(-30, 2))],
+            doses: [b(-1_200_000, 1)],
+            temps: [(60000, 0, 0)]
+        ),
+        Case(
+            "records of one id and different types are different records",
+            Setup(),
+            [.bolus(-20, 1), .sharingID(0, .alarm(-30)), .sharingID(0, .duration(-40, 10)), .sharingID(0, .temp(-40, 2))],
+            doses: [s(-2_400_000, 0.05), s(-2_200_000, 0.05), s(-2_000_000, 0.05), b(-1_200_000, 1)],
+            temps: [(-2_400_000, 2, 10), (60000, 0, 0)]
+        ),
+        Case(
+            "a record after now is not the one read: the next of its id is",
+            Setup(),
+            [.bolus(5, 1), .sharingID(0, .bolus(-20, 2)), .sharingID(0, .bolus(-30, 4))],
+            doses: [b(-1_200_000, 2)],
+            temps: [(60000, 0, 0)]
+        ),
+        Case(
+            "a repeated temp counts once",
+            Setup(),
+            [.duration(-20, 10), .temp(-20, 2), .sharingID(0, .duration(-20, 10)), .sharingID(1, .temp(-20, 2))],
+            doses: [s(-1_200_000, 0.05), s(-1_000_000, 0.05), s(-800_000, 0.05)],
+            temps: [(-1_200_000, 2, 10), (60000, 0, 0)]
+        ),
+        Case(
+            "two records of one temp, each with its id: the first is left with no time",
             Setup(),
             [.duration(-20, 10), .temp(-20, 2), .duration(-20, 10), .temp(-20, 2)],
             doses: [s(-1_200_000, 0.05), s(-1_000_000, 0.05), s(-800_000, 0.05)],
@@ -248,7 +293,7 @@ struct InsulinHistoryTests {
             "the duration record anywhere",
             Setup(),
             [.duration(-20, 10), .bolus(-15, 1), .temp(-20, 2), .bolus(-30, 1)],
-            doses: [b(-1_800_000, 1), s(-1_200_000, 0.05), s(-1_000_000, 0.05), s(-800_000, 0.05)],
+            doses: [b(-1_800_000, 1), s(-1_200_000, 0.05), s(-1_000_000, 0.05), b(-900_000, 1), s(-800_000, 0.05)],
             temps: [(-1_200_000, 2, 10), (60000, 0, 0)]
         ),
         Case(
@@ -266,11 +311,25 @@ struct InsulinHistoryTests {
             temps: [(-1_200_000, 2, nil), (60000, 0, 0)]
         ),
         Case(
-            "a temp without duration record takes that of the temp read before it",
+            "a temp without duration record does not take that of the temp read before it",
             Setup(),
             [.duration(-10, 5), .temp(-10, 2), .temp(-40, 3)],
-            doses: [s(-2_400_000, 0.05), s(-2_300_000, 0.05), s(-2_200_000, 0.05), s(-600_000, 0.05), s(-450_000, 0.05)],
-            temps: [(-2_400_000, 3, 5), (-600_000, 2, 5), (60000, 0, 0)]
+            doses: [s(-600_000, 0.05), s(-450_000, 0.05)],
+            temps: [(-2_400_000, 3, nil), (-600_000, 2, 5), (60000, 0, 0)]
+        ),
+        Case(
+            "a temp without duration record ends the temp before it",
+            Setup(),
+            [.temp(-30, 3), .duration(-40, 30), .temp(-40, 2)],
+            doses: [s(-2_400_000, 0.05), s(-2_200_000, 0.05), s(-2_000_000, 0.05)],
+            temps: [(-2_400_000, 2, 10), (-1_800_000, 3, nil), (60000, 0, 0)]
+        ),
+        Case(
+            "a negative duration counts no insulin",
+            Setup(),
+            [.duration(-10, 5), .temp(-10, 2), .duration(-40, -5), .temp(-40, 3)],
+            doses: [s(-600_000, 0.05), s(-450_000, 0.05)],
+            temps: [(-2_400_000, 3, -5), (-600_000, 2, 5), (60000, 0, 0)]
         ),
         Case(
             "a duration record without minutes",
@@ -556,18 +615,68 @@ struct InsulinHistoryTests {
             temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
         ),
         Case(
-            "exercise mode, half-basal target 100: a ratio of 0, autosens not used",
-            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 100, autosens: 1.2),
+            "exercise mode, half-basal target 100: autosens_max, autosens not used",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 100, autosens: 0.8),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-975_000, 0.05), s(-750_000, 0.05), s(-525_000, 0.05)],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
+        ),
+        Case(
+            "exercise mode, half-basal target 90 (the ratio would be negative): autosens_max",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 90),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-975_000, 0.05), s(-750_000, 0.05), s(-525_000, 0.05)],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
+        ),
+        Case(
+            "exercise mode, half-basal target 80 (the ratio would be 20 / 0): autosens_max",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 80),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-975_000, 0.05), s(-750_000, 0.05), s(-525_000, 0.05)],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
+        ),
+        Case(
+            "exercise mode, half-basal target 50: the ratio of 1.67 is held at autosens_max",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 50),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-975_000, 0.05), s(-750_000, 0.05), s(-525_000, 0.05)],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
+        ),
+        Case(
+            "exercise mode, half-basal target 50, autosens_max 2: the ratio of 1.67",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 50, autosensMax: 2),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-750_000, 0.05)],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
+        ),
+        Case(
+            "exercise mode, autosens_max 0.7: the ratio of 0.75 is held at it",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, autosensMax: 0.7),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [
+                s(-1_200_000, 0.05),
+                s(-1_071_428.5715332031, 0.05),
+                s(-942_857.1428222656, 0.05),
+                s(-814_285.7143554688, 0.05),
+                s(-685_714.2856445312, 0.05),
+                s(-557_142.8571777344, 0.05),
+                s(-428_571.4284667969, 0.05)
+            ],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
+        ),
+        Case(
+            "exercise mode, autosens_max 0: a ratio of 0 scales nothing, autosens not used",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, autosensMax: 0, autosens: 0.8),
             [.duration(-20, 15), .temp(-20, 2)],
             doses: [s(-1_200_000, 0.05), s(-1_020_000, 0.05), s(-840_000, 0.05), s(-660_000, 0.05), s(-480_000, 0.05)],
             temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
         ),
         Case(
-            "exercise mode, half-basal target 90: a negative ratio",
-            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 90),
-            [.duration(-20, 5), .temp(-20, 2)],
-            doses: [s(-1_200_000, 0.05), s(-1_140_000, 0.05), s(-1_080_000, 0.05), s(-1_020_000, 0.05), s(-960_000, 0.05)],
-            temps: [(-1_200_000, 2, 5), (60000, 0, 0)]
+            "exercise mode, half-basal target 100, autosens_max 0: scales nothing",
+            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 100, autosensMax: 0, autosens: 0.8),
+            [.duration(-20, 15), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-1_020_000, 0.05), s(-840_000, 0.05), s(-660_000, 0.05), s(-480_000, 0.05)],
+            temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
         ),
         Case(
             "suspended inside a temp, suspend_zeros_iob off",
@@ -657,13 +766,16 @@ struct InsulinHistoryTests {
                 s(-660_000, 0.05),
                 s(-480_000, -0.05),
                 s(-320_000, -0.05),
-                s(-160_000, -0.05)
+                s(-160_000, -0.05),
+                s(60000, -0.05),
+                s(260_000, -0.05),
+                s(460_000, -0.05)
             ],
             temps: [(-1_200_000, 2, 21), (60000, 0, 10)]
         ),
         Case(
-            "a suspend after now, suspend_zeros_iob on",
-            Setup(suspendZerosIOB: true),
+            "a suspend after now is left out, suspend_zeros_iob on",
+            Setup(suspendZerosIOB: true, zeroTempDuration: 10),
             [.suspend(5), .duration(-20, 30), .temp(-20, 2)],
             doses: [
                 s(-1_200_000, 0.05),
@@ -672,9 +784,55 @@ struct InsulinHistoryTests {
                 s(-660_000, 0.05),
                 s(-480_000, 0.05),
                 s(-300_000, 0.05),
-                s(-120_000, 0.05)
+                s(-120_000, 0.05),
+                s(60000, -0.05),
+                s(260_000, -0.05),
+                s(460_000, -0.05)
             ],
-            temps: [(-1_200_000, 2, 21), (60000, 0, 0)]
+            temps: [(-1_200_000, 2, 21), (60000, 0, 10)]
+        ),
+        Case(
+            "a resume after now is left out: still suspended, suspend_zeros_iob on",
+            Setup(suspendZerosIOB: true, zeroTempDuration: 10),
+            [.resume(5), .suspend(-8), .duration(-20, 30), .temp(-20, 2)],
+            doses: [
+                s(-1_200_000, 0.05),
+                s(-1_020_000, 0.05),
+                s(-840_000, 0.05),
+                s(-660_000, 0.05),
+                s(-480_000, -0.05),
+                s(-320_000, -0.05),
+                s(-160_000, -0.05),
+                s(60000, -0.05),
+                s(260_000, -0.05),
+                s(460_000, -0.05)
+            ],
+            temps: [(-1_200_000, 2, 21), (60000, 0, 10)]
+        ),
+        Case(
+            "a suspend at now counts, suspend_zeros_iob on",
+            Setup(suspendZerosIOB: true, zeroTempDuration: 10),
+            [.suspend(0), .duration(-20, 30), .temp(-20, 2)],
+            doses: [
+                s(-1_200_000, 0.05),
+                s(-1_028_571.4284667969, 0.05),
+                s(-857_142.8571777344, 0.05),
+                s(-685_714.2856445312, 0.05),
+                s(-514_285.71435546875, 0.05),
+                s(-342_857.1428222656, 0.05),
+                s(-171_428.57153320312, 0.05),
+                s(60000, -0.05),
+                s(260_000, -0.05),
+                s(460_000, -0.05)
+            ],
+            temps: [(-1_200_000, 2, 21), (60000, 0, 10)]
+        ),
+        Case(
+            "a resume after now, none before: not suspended before the history, suspend_zeros_iob on",
+            Setup(suspendZerosIOB: true),
+            [.resume(5), .duration(-20, 10), .temp(-20, 2)],
+            doses: [s(-1_200_000, 0.05), s(-1_000_000, 0.05), s(-800_000, 0.05)],
+            temps: [(-1_200_000, 2, 10), (60000, 0, 0)]
         ),
         Case(
             "the schedule in the time zone: a boundary at 17:30 +05:45",

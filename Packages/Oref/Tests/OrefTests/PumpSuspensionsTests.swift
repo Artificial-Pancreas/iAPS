@@ -52,15 +52,34 @@ struct PumpSuspensionsTests {
         ))
     }
 
+    static func event(_ type: EventType, _ minutes: Double) -> PumpHistoryEvent {
+        PumpHistoryEvent(id: "\(type) \(minutes)", type: type, timestamp: Date(timeIntervalSince1970: date(minutes) / 1000))
+    }
+
+    /// The suspends and resumes after now are left out; those at now count.
+    @Test func fromPumpHistoryLeavesOutWhatIsAfterNow() {
+        let event = Self.event
+        let ahead = [event(.pumpResume, 10), event(.pumpSuspend, 5), event(.pumpResume, 0.5)]
+        let open = Oref0.PumpSuspensions(
+            suspensions: [Oref0.PumpSuspension(date: Self.date(-10), duration: nil)],
+            currentSuspensionStart: Self.date(-10)
+        )
+        #expect(Oref0.PumpSuspensions(pumpHistory: ahead + [event(.pumpSuspend, -10)], now: Self.now) == open)
+        #expect(Oref0.PumpSuspensions(pumpHistory: ahead, now: Self.now) == .none)
+        #expect(
+            Oref0.PumpSuspensions(pumpHistory: [event(.pumpResume, 0), event(.pumpSuspend, -10)], now: Self.now)
+                == Oref0.PumpSuspensions(suspensions: [Oref0.PumpSuspension(date: Self.date(-10), duration: 10)])
+        )
+        #expect(
+            Oref0.PumpSuspensions(pumpHistory: [event(.pumpSuspend, 0)], now: Self.now) == Oref0.PumpSuspensions(
+                suspensions: [Oref0.PumpSuspension(date: Self.now, duration: nil)], currentSuspensionStart: Self.now
+            )
+        )
+    }
+
     /// Only the suspends and resumes of the history count, wherever they are in it.
     @Test func fromPumpHistory() {
-        func event(_ type: EventType, _ minutes: Double) -> PumpHistoryEvent {
-            PumpHistoryEvent(
-                id: "\(type) \(minutes)",
-                type: type,
-                timestamp: Date(timeIntervalSince1970: Self.date(minutes) / 1000)
-            )
-        }
+        let event = Self.event
         let history = [
             event(.pumpSuspend, -10),
             event(.bolus, -20),
@@ -73,7 +92,7 @@ struct PumpSuspensionsTests {
             event(.rewind, -130),
             event(.pumpResume, -150)
         ]
-        #expect(Oref0.PumpSuspensions(pumpHistory: history) == Oref0.PumpSuspensions(
+        #expect(Oref0.PumpSuspensions(pumpHistory: history, now: Self.now) == Oref0.PumpSuspensions(
             suspensions: [
                 Oref0.PumpSuspension(date: Self.date(-120), duration: 20),
                 Oref0.PumpSuspension(date: Self.date(-60), duration: 30),
@@ -82,7 +101,7 @@ struct PumpSuspensionsTests {
             priorSuspensionEnd: Self.date(-150),
             currentSuspensionStart: Self.date(-10)
         ))
-        #expect(Oref0.PumpSuspensions(pumpHistory: [event(.bolus, -20)]) == .none)
+        #expect(Oref0.PumpSuspensions(pumpHistory: [event(.bolus, -20)], now: Self.now) == .none)
     }
 
     /// oref0's own pairing: the suspends, their durations and the two flags with their times, as
@@ -192,7 +211,7 @@ struct PumpSuspensionsTests {
             currentStart: -10
         ),
         Case(
-            "after now: counted all the same",
+            "after now: paired all the same (the pump history's are left out before the pairing)",
             suspends: [-60, 60],
             resumes: [30],
             suspensions: [(-60, 90), (60, nil)],

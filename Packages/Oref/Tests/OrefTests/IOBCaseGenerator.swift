@@ -3,7 +3,8 @@ import OrefCore
 import OrefModels
 
 /// Synthetic IOB inputs: a generated profile (`ProfileCaseGenerator`) and a pump history of the events the app
-/// stores (`PumpHistoryStorage.storePumpEvents`), newest first.
+/// stores (`PumpHistoryStorage.storePumpEvents`), newest first; some with records repeated, out of order or
+/// after the clock.
 struct IOBCaseGenerator {
     let timeZone: TimeZone
     private let calendar: Calendar
@@ -30,10 +31,13 @@ struct IOBCaseGenerator {
         profile.useCustomPeakTime = rng.chance(0.5)
         profile.insulinPeakTime = rng.pick([75, 55, 34, 35, 35.5, 45, 49, 50, 62.5, 90, 100, 101, 119.9, 120, 121])
         profile.dia = rng.pick([3, 3.5, 4, 5, 5.5, 6, 6.5, 7.25, 8, 9, 10])
-        // above 100: at or below it the exercise ratio turns negative or unbounded, and with it the number
-        // of 0.05 U steps a temp basal is cut into
-        profile.halfBasalExerciseTarget = rng.pick([160, 140, 120.5, 110])
-        if rng.chance(0.12) {
+        // at or below 100 the exercise ratio is autosens_max, or held at it; 0 stands for 160
+        profile.halfBasalExerciseTarget = rng.pick([160, 140, 120.5, 110, 101, 100, 100, 99.5, 90, 80, 50, 0])
+        if rng.chance(0.5) {
+            // 0: no ratio at all in exercise mode
+            profile.autosensMax = rng.pick([1.2, 1, 0.7, 0.5, 1.5, 2, 3, 0])
+        }
+        if rng.chance(0.25) {
             let target: Double = rng.pick([104, 105, 110, 120, 140, 160, 200])
             profile.exerciseMode = true
             profile.temptargetSet = true
@@ -201,32 +205,67 @@ struct IOBCaseGenerator {
         if rng.chance(0.08) {
             history.event(.pumpAlarm, at: -Double(Int.random(in: 1 ... Int(span), using: &rng)), note: "Occlusion")
         }
-        if rng.chance(0.08) {
-            // a record a few minutes ahead of the clock
-            let at = Double(Int.random(in: 30 ... 300, using: &rng))
-            if rng.chance(0.5) {
-                history.bolus(at: at, amount: rng.pick("0.1 1 2.5"), isSMB: rng.chance(0.5), isExternal: false, isMutable: true)
-            } else {
-                history.tempBasal(at: at, rate: rng.pick(rates), minutes: 30, finished: false)
+        if rng.chance(0.15) {
+            // records a few minutes ahead of the clock
+            for _ in 0 ..< rng.pick([1, 1, 2, 3]) {
+                let at = Double(Int.random(in: 1 ... 300, using: &rng))
+                switch Int.random(in: 0 ..< 4, using: &rng) {
+                case 0:
+                    history.bolus(at: at, amount: rng.pick("0.1 1 2.5"), isSMB: rng.chance(0.5), isExternal: false, isMutable: true)
+                case 1:
+                    history.tempBasal(at: at, rate: rng.pick(rates), minutes: 30, finished: false)
+                case 2:
+                    history.event(.pumpSuspend, at: at)
+                default:
+                    history.event(.pumpResume, at: at)
+                }
             }
+        }
+        if rng.chance(0.06) {
+            // a temp basal of a negative duration, or of none
+            history.tempBasal(
+                at: -Double(Int.random(in: 1 ... Int(span), using: &rng)), rate: rng.pick(rates), minutes: rng.pick("-5 -30 -0.1 0"),
+                finished: true
+            )
         }
 
         var events = history.events
         guard !events.isEmpty else { return events }
-        if rng.chance(0.1), let index = events.indices.randomElement(using: &rng) {
-            // the same record twice: next to itself or anywhere
-            events.insert(events[index], at: rng.chance(0.5) ? index : Int.random(in: 0 ... events.count, using: &rng))
+        if rng.chance(0.2) {
+            // the same records again, as where the 1 h and 24 h histories overlap: next to themselves or anywhere
+            for _ in 0 ..< rng.pick([1, 1, 2, 4]) {
+                let index = Int.random(in: 0 ..< events.count, using: &rng)
+                events.insert(events[index], at: rng.chance(0.5) ? index : Int.random(in: 0 ... events.count, using: &rng))
+            }
         }
-        if rng.chance(0.1) {
-            // out of order
-            let moved = events.remove(at: Int.random(in: 0 ..< events.count, using: &rng))
-            events.insert(moved, at: Int.random(in: 0 ... events.count, using: &rng))
+        if rng.chance(0.05), let index = events.indices.filter({ events[$0].type == .bolus }).randomElement(using: &rng) {
+            // a bolus under the id of another, with another amount and time: the first of the two is read
+            let event = events[index]
+            let other = PumpHistoryEvent(
+                id: event.id, type: .bolus, timestamp: event.timestamp.addingTimeInterval(-Double(Int.random(in: 0 ... 600, using: &rng))),
+                isMutable: event.isMutable, amount: rng.pick("0.3 1.5 4"), duration: event.duration, isSMB: event.isSMB,
+                isExternal: event.isExternal
+            )
+            events.insert(other, at: Int.random(in: 0 ... events.count, using: &rng))
         }
-        if rng.chance(0.02),
+        if rng.chance(0.2) {
+            // out of order: a few records moved, or all of them shuffled or oldest first
+            switch Int.random(in: 0 ..< 4, using: &rng) {
+            case 0: events.shuffle(using: &rng)
+            case 1: events.reverse()
+            default:
+                for _ in 0 ..< rng.pick([1, 1, 2, 3]) {
+                    let moved = events.remove(at: Int.random(in: 0 ..< events.count, using: &rng))
+                    events.insert(moved, at: Int.random(in: 0 ... events.count, using: &rng))
+                }
+            }
+        }
+        if rng.chance(0.1),
            let index = events.indices.filter({ events[$0].type == .tempBasalDuration }).randomElement(using: &rng)
         {
             // a temp basal that lost its duration record
-            events.remove(at: index)
+            let lost = events[index]
+            events.removeAll { $0.type == .tempBasalDuration && $0.timestamp == lost.timestamp }
         }
         if rng.chance(0.08), let index = events.indices.filter({ events[$0].type == .tempBasal }).randomElement(using: &rng) {
             let event = events[index]

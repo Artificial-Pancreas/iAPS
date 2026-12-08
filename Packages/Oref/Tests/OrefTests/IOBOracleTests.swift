@@ -104,7 +104,7 @@
             #expect(answers[0].first.map { $0.basaliob < 0 } == true)
         }
 
-        // MARK: oref0 behaviour kept
+        // MARK: Pump history records
 
         static let noon = ProfileCase.instant("2026-06-10T12:00:00Z")
 
@@ -113,10 +113,11 @@
             minutesAgo: Double,
             amount: Decimal? = nil,
             minutes: Decimal? = nil,
-            rate: Decimal? = nil
+            rate: Decimal? = nil,
+            id: String? = nil
         ) -> PumpHistoryEvent {
             PumpHistoryEvent(
-                id: "\(type.rawValue) \(minutesAgo)", type: type, timestamp: noon.addingTimeInterval(-minutesAgo * 60),
+                id: id ?? "\(type.rawValue) \(minutesAgo)", type: type, timestamp: noon.addingTimeInterval(-minutesAgo * 60),
                 amount: amount, durationMin: minutes, rate: rate, temp: type == .tempBasal ? .absolute : nil
             )
         }
@@ -126,37 +127,130 @@
             IOBCase(profile: try IOBCase.plainProfile(clock: noon, timeZone: .gmt), pumpHistory: pumpHistory, clock: noon)
         }
 
-        /// A temp basal without duration record counts for the minutes of the temp read before it: 5 here,
-        /// 0.25 U over the schedule, and 0.1 U from the later temp.
-        @Test func tempWithoutDurationRecordTakesTheDurationReadBefore() throws {
-            let input = try Self.plainCase([
-                Self.record(.tempBasalDuration, minutesAgo: 10, minutes: 5),
-                Self.record(.tempBasal, minutesAgo: 10, rate: 2),
-                Self.record(.tempBasal, minutesAgo: 40, rate: 4)
-            ])
+        static func temp(minutesAgo: Double, rate: Decimal, minutes: Decimal) -> [PumpHistoryEvent] {
+            [
+                record(.tempBasalDuration, minutesAgo: minutesAgo, minutes: minutes),
+                record(.tempBasal, minutesAgo: minutesAgo, rate: rate)
+            ]
+        }
+
+        /// A temp basal without duration record counts no insulin: only the 0.1 U of the later temp, which
+        /// is the last temp.
+        @Test func tempWithoutDurationRecordCountsNoInsulin() throws {
+            let recorded = try Self.plainCase(Self.temp(minutesAgo: 10, rate: 2, minutes: 5))
+            let withStray = try Self.plainCase(recorded.pumpHistory + [Self.record(.tempBasal, minutesAgo: 40, rate: 4)])
+            expectIOBMatchesJavaScript(withStray, zone: "UTC")
+            let entries = try withStray.swiftIOB(timeZone: .gmt)
+            #expect(entries.first?.netbasalinsulin == dec("0.1"))
+            #expect(entries.first?.lastTemp?.rate == 2)
+            #expect(try entries == recorded.swiftIOB(timeZone: .gmt))
+        }
+
+        /// A temp basal without duration record still ends the temp before it: 10 of its 30 minutes count.
+        @Test func tempWithoutDurationRecordEndsTheTempBeforeIt() throws {
+            let input = try Self.plainCase(
+                [Self.record(.tempBasal, minutesAgo: 30, rate: 4)] + Self.temp(minutesAgo: 40, rate: 2, minutes: 30)
+            )
             expectIOBMatchesJavaScript(input, zone: "UTC")
             let entries = try input.swiftIOB(timeZone: .gmt)
-            #expect(entries.first?.netbasalinsulin == dec("0.35"))
-            #expect(entries.first?.lastTemp?.rate == 2)
+            #expect(entries.first?.netbasalinsulin == dec("0.15"))
+            #expect(entries.first?.lastTemp?.duration == 10)
         }
 
-        /// The same bolus record twice counts twice.
-        @Test func repeatedBolusCountsTwice() throws {
+        /// A record repeated (same type and id) counts once; two boluses of one second are two.
+        @Test func repeatedRecordCountsOnce() throws {
             let bolus = Self.record(.bolus, minutesAgo: 20, amount: 1)
-            let input = try Self.plainCase([bolus, bolus])
-            expectIOBMatchesJavaScript(input, zone: "UTC")
-            #expect(try input.swiftIOB(timeZone: .gmt).first?.bolusinsulin == 2)
+            let other = Self.record(.bolus, minutesAgo: 20, amount: 1, id: "another")
+            let filler = Self.record(.bolus, minutesAgo: 30, amount: dec("0.5"))
+            for (history, expected) in [([bolus, bolus], 1), ([bolus, filler, bolus], dec("1.5")), ([bolus, other], 2)] {
+                let input = try Self.plainCase(history)
+                expectIOBMatchesJavaScript(input, zone: "UTC")
+                #expect(try input.swiftIOB(timeZone: .gmt).first?.bolusinsulin == expected)
+            }
         }
 
-        /// A record out of order hides the later ones after it, whatever its type.
-        @Test func recordOutOfOrderHidesLaterOnes() throws {
+        /// Every record is read, in whatever order they come.
+        @Test func recordsAreReadInAnyOrder() throws {
             let input = try Self.plainCase([
                 Self.record(.pumpAlarm, minutesAgo: 50),
                 Self.record(.bolus, minutesAgo: 40, amount: 1),
                 Self.record(.bolus, minutesAgo: 60, amount: 3)
             ])
             expectIOBMatchesJavaScript(input, zone: "UTC")
-            #expect(try input.swiftIOB(timeZone: .gmt).first?.bolusinsulin == 3)
+            let first = try #require(try input.swiftIOB(timeZone: .gmt).first)
+            #expect(first.bolusinsulin == 4)
+            #expect(first.lastBolusTime == UInt64(Self.noon.addingTimeInterval(-40 * 60).timeIntervalSince1970 * 1000))
+        }
+
+        /// Records after now change nothing: a bolus, a temp basal, a suspend and a resume.
+        @Test(arguments: [false, true]) func recordsAfterNowAreLeftOut(suspendZerosIOB: Bool) throws {
+            let before = Self.temp(minutesAgo: 20, rate: 2, minutes: 10) + [Self.record(.bolus, minutesAgo: 30, amount: 1)]
+            let ahead = [Self.record(.pumpResume, minutesAgo: -7), Self.record(.pumpSuspend, minutesAgo: -5)]
+                + Self.temp(minutesAgo: -4, rate: 3, minutes: 30) + [Self.record(.bolus, minutesAgo: -3, amount: 1)]
+            for history in [[], before] {
+                var without = try Self.plainCase(history)
+                without.profile.suspendZerosIOB = suspendZerosIOB
+                var with = without
+                with.pumpHistory = ahead + history
+                expectIOBMatchesJavaScript(with, zone: "UTC")
+                #expect(try with.swiftIOB(timeZone: .gmt) == without.swiftIOB(timeZone: .gmt))
+            }
+        }
+
+        /// A resume after now does not end a suspension: the pump is still suspended.
+        @Test func resumeAfterNowLeavesThePumpSuspended() throws {
+            var suspended = try Self.plainCase([Self.record(.pumpSuspend, minutesAgo: 30)])
+            suspended.profile.suspendZerosIOB = true
+            var resumedAhead = suspended
+            resumedAhead.pumpHistory.insert(Self.record(.pumpResume, minutesAgo: -5), at: 0)
+            expectIOBMatchesJavaScript(resumedAhead, zone: "UTC")
+            let entries = try resumedAhead.swiftIOB(timeZone: .gmt)
+            #expect(entries.first?.netbasalinsulin == dec("-0.5"))
+            #expect(try entries == suspended.swiftIOB(timeZone: .gmt))
+        }
+
+        /// A temp basal of a negative duration is not the last temp, one of 0 minutes neither.
+        @Test(arguments: [-5, 0] as [Decimal]) func lastTempNeedsADurationAboveZero(minutes: Decimal) throws {
+            let input = try Self.plainCase(Self.temp(minutesAgo: 10, rate: 2, minutes: minutes))
+            expectIOBMatchesJavaScript(input, zone: "UTC")
+            let first = try #require(try input.swiftIOB(timeZone: .gmt).first)
+            #expect(first.lastTemp == IOBEntry.LastTemp(rate: nil, timestamp: nil, started_at: nil, date: 0, duration: nil))
+            #expect(first.netbasalinsulin == 0)
+
+            // the temp before it is the last one then
+            let earlier = try Self.plainCase(input.pumpHistory + Self.temp(minutesAgo: 40, rate: 3, minutes: 20))
+            expectIOBMatchesJavaScript(earlier, zone: "UTC")
+            let lastTemp = try #require(try earlier.swiftIOB(timeZone: .gmt).first?.lastTemp)
+            #expect(lastTemp.rate == 3)
+            #expect(lastTemp.duration == 20)
+        }
+
+        /// 2 U/h for 30 minutes in exercise mode with a temp target of 120 mg/dL: against 1 U/h × the ratio.
+        /// A half-basal target of 100 or less has no ratio of its own, or one above `autosens_max`.
+        @Test(arguments: [
+            // autosens_max
+            (80, 1.2, "0.4"), (100, 1.2, "0.4"), (90, 1.2, "0.4"), (100, 0.7, "0.65"), (100, 2, "0"),
+            // 50 / 30 held at autosens_max, and not held
+            (50, 1.2, "0.4"), (50, 2, "0.15"),
+            // 60 / 80, and held at autosens_max
+            (160, 1.2, "0.65"), (0, 1.2, "0.65"), (160, 0.7, "0.65"), (160, 0.5, "0.75"),
+            // 20 / 40
+            (120, 1.2, "0.75"),
+            // a ratio of 0 scales nothing
+            (160, 0, "0.5"), (100, 0, "0.5")
+        ] as [(Double, Double, String)])
+        func exerciseRatio(halfBasalTarget: Double, autosensMax: Double, netBasalInsulin: String) throws {
+            var input = try Self.plainCase(Self.temp(minutesAgo: 40, rate: 2, minutes: 30))
+            input.profile.exerciseMode = true
+            input.profile.temptargetSet = true
+            input.profile.minBG = 120
+            input.profile.maxBG = 120
+            input.profile.halfBasalExerciseTarget = halfBasalTarget
+            input.profile.autosensMax = autosensMax
+            // not used in exercise mode
+            input.autosens = Autosens(ratio: dec("0.9"), newisf: nil)
+            expectIOBMatchesJavaScript(input, zone: "UTC")
+            #expect(try input.swiftIOB(timeZone: .gmt).first?.netbasalinsulin == dec(netBasalInsulin))
         }
 
         /// With a rate of the schedule below 0.01 U/h, in effect or not, there is no answer: the bundle reports
@@ -188,17 +282,23 @@
             }
         }
 
-        /// While the pump is still suspended (with `suspend_zeros_iob`) the zero temp changes nothing.
-        @Test func zeroTempCountsForNothingWhileSuspended() throws {
-            var input = try Self.plainCase([
-                Self.record(.pumpSuspend, minutesAgo: 8),
-                Self.record(.tempBasalDuration, minutesAgo: 20, minutes: 30),
-                Self.record(.tempBasal, minutesAgo: 20, rate: 2)
-            ])
+        /// While the pump is still suspended (with `suspend_zeros_iob`) the zero temp ahead keeps its length:
+        /// an hour on, an hour of it is missing on top of the 8 minutes suspended.
+        @Test func zeroTempAheadKeepsItsLengthWhileSuspended() throws {
+            var input = try Self.plainCase([Self.record(.pumpSuspend, minutesAgo: 8)])
             input.profile.suspendZerosIOB = true
             expectIOBMatchesJavaScript(input, zone: "UTC")
             let suspended = try input.swiftIOB(timeZone: .gmt)
-            #expect(suspended.allSatisfy { $0.iobWithZeroTemp?.iob == $0.iob })
+            #expect(suspended[0].netbasalinsulin == dec("-0.15"))
+            #expect(suspended[12].netbasalinsulin == dec("-0.15"))
+            #expect(suspended[12].iobWithZeroTemp?.netbasalinsulin == dec("-1.15"))
+            #expect(suspended.dropFirst().allSatisfy { ($0.iobWithZeroTemp?.iob ?? 0) < $0.iob })
+
+            // under a running temp as well
+            input.pumpHistory += Self.temp(minutesAgo: 20, rate: 2, minutes: 30)
+            expectIOBMatchesJavaScript(input, zone: "UTC")
+            let underTemp = try input.swiftIOB(timeZone: .gmt)
+            #expect(underTemp.dropFirst().allSatisfy { ($0.iobWithZeroTemp?.iob ?? 0) < $0.iob })
 
             input.profile.suspendZerosIOB = false
             expectIOBMatchesJavaScript(input, zone: "UTC")
@@ -309,12 +409,24 @@
             if profile.suspendZerosIOB, let resume = resumes.min() {
                 reach("suspended before the history", suspends.allSatisfy { $0 > resume })
             }
-            if profile.suspendZerosIOB, let suspend = suspends.max() {
-                reach("still suspended", resumes.allSatisfy { $0 < suspend })
+            if profile.suspendZerosIOB, let suspend = suspends.filter({ $0 <= input.clock }).max() {
+                reach("still suspended", resumes.allSatisfy { $0 < suspend || $0 > input.clock })
             }
 
-            let exercise = profile.exerciseMode && profile.temptargetSet == true && (profile.minBG + profile.maxBG) / 2 >= 105
+            let target = (profile.minBG + profile.maxBG) / 2
+            let exercise = profile.exerciseMode && profile.temptargetSet == true && target >= 105
             reach("exercise ratio", exercise)
+            if exercise {
+                let c = (profile.halfBasalExerciseTarget == 0 ? 160 : profile.halfBasalExerciseTarget) - 100
+                let own = c * (c + target - 100) > 0
+                reach("exercise ratio, half-basal target above 100", c > 0)
+                reach("exercise ratio, half-basal target 100", c == 0)
+                reach("exercise ratio, half-basal target below 100", c < 0)
+                reach("exercise ratio is autosens_max", !own && profile.autosensMax != 0)
+                reach("exercise ratio held at autosens_max", own && c / (c + target - 100) > profile.autosensMax)
+                reach("exercise ratio under autosens_max", own && c / (c + target - 100) < profile.autosensMax)
+                reach("exercise ratio, autosens_max 0", profile.autosensMax == 0)
+            }
             reach("autosens ratio other than 1", !exercise && input.autosens.map { $0.ratio != 1 } == true)
             reach("no ratio", !exercise && input.autosens == nil)
 
@@ -332,6 +444,7 @@
                 $0.type == .tempBasal && $1.type == .tempBasalDuration && $0.timestamp == $1.timestamp
             })
             reach("the same temp twice", Set(tempBasals.map(\.timestamp)).count < tempBasals.count)
+            reach("temp of a negative duration", durations.contains { ($0.durationMin ?? 0) < 0 })
             reach("running temp", zip(history, history.dropFirst()).contains {
                 $0.type == .tempBasalDuration && $1.type == .tempBasal && $0.timestamp <= input.clock
                     && $0.timestamp.addingTimeInterval(($0.durationMin ?? 0).double * 60) > input.clock.addingTimeInterval(60)
@@ -339,17 +452,38 @@
             reach("bolus of 0 U", history.contains { $0.type == .bolus && $0.amount == 0 })
             reach("bolus without amount", history.contains { $0.type == .bolus && $0.amount == nil })
 
-            var limit = input.clock
-            var leftOut = false
-            for event in history {
-                if event.timestamp > limit {
-                    leftOut = true
+            let upToNow = history.filter { $0.timestamp <= input.clock }
+            var first: [String: PumpHistoryEvent] = [:]
+            var repeated = false
+            var repeatedWithOtherValues = false
+            for event in upToNow {
+                let key = "\(event.type.rawValue)|\(event.id)"
+                if let earlier = first[key] {
+                    repeated = repeated || earlier == event
+                    repeatedWithOtherValues = repeatedWithOtherValues || earlier != event
                 } else {
-                    limit = event.timestamp
+                    first[key] = event
                 }
             }
+            reach("repeated record", repeated)
+            reach("repeated bolus", upToNow.contains { event in
+                event.type == .bolus && (event.amount ?? 0) != 0 && upToNow.filter { $0 == event }.count > 1
+            })
+            reach("record under the id of another", repeatedWithOtherValues)
             reach("record after now", history.contains { $0.timestamp > input.clock })
-            reach("record later than the one before it", leftOut)
+            reach("suspend after now", suspends.contains { $0 > input.clock })
+            reach("resume after now", resumes.contains { $0 > input.clock })
+            if profile.suspendZerosIOB, let suspend = suspends.filter({ $0 <= input.clock }).max() {
+                reach("still suspended, a resume after now", resumes.contains { $0 > input.clock } && resumes.allSatisfy {
+                    $0 < suspend || $0 > input.clock
+                })
+            }
+            reach("record later than the one before it", zip(upToNow, upToNow.dropFirst()).contains {
+                $1.timestamp > $0.timestamp
+            })
+            reach("bolus later than the record before it", zip(upToNow, upToNow.dropFirst()).contains {
+                $1.timestamp > $0.timestamp && $1.type == .bolus && ($1.amount ?? 0) != 0
+            })
 
             let override = profile.dynamicVariables
             let scaled = override.useOverride && override.overridePercentage != 100 && override.basal
@@ -365,7 +499,12 @@
 
         static let pathNames = [
             "suspensions, suspend_zeros_iob on", "suspensions, suspend_zeros_iob off", "suspended before the history",
-            "still suspended", "exercise ratio", "autosens ratio other than 1", "no ratio", "percent temp",
+            "still suspended", "still suspended, a resume after now", "exercise ratio",
+            "exercise ratio, half-basal target above 100", "exercise ratio, half-basal target 100",
+            "exercise ratio, half-basal target below 100", "exercise ratio is autosens_max",
+            "exercise ratio held at autosens_max", "exercise ratio under autosens_max", "exercise ratio, autosens_max 0",
+            "temp of a negative duration", "repeated record", "repeated bolus", "record under the id of another",
+            "suspend after now", "resume after now", "bolus later than the record before it", "autosens ratio other than 1", "no ratio", "percent temp",
             "temp without rate", "temp without duration record", "duration record without temp",
             "temp stored before its duration", "the same temp twice", "running temp", "bolus of 0 U",
             "bolus without amount", "record after now", "record later than the one before it",
