@@ -155,6 +155,23 @@ import Testing
         #expect(try Self.expectHelperMatchesEncoder(dates) == 20000 * 26)
     }
 
+    /// `Date(millisecondsAsEncoded:)` gives a date that carries exactly those milliseconds, in the helper
+    /// and in the encoder's text.
+    @Test func dateOfMillisecondsCarriesThem() throws {
+        var rng = SeededGenerator(seed: 17)
+        var milliseconds = (0 ..< 20000).map { _ in
+            (Double.random(in: Self.year2020 ..< Self.year2036, using: &rng) * 1000).rounded(.down)
+        }
+        // every millisecond of a second, and of the second before 2001
+        milliseconds += (0 ..< 1000).map { 1_781_092_800_000 + Double($0) }
+        milliseconds += (0 ..< 1000).map { 978_307_199_000 + Double($0) }
+        let dates = milliseconds.map { Date(millisecondsAsEncoded: $0) }
+        #expect(dates.map(\.millisecondsAsEncoded) == milliseconds)
+        #expect(try Self.encoded(dates).map { try Self.milliseconds(ofText: $0) } == milliseconds)
+        // a fraction of a millisecond is cut
+        #expect(Date(millisecondsAsEncoded: 1_781_092_800_123.75).millisecondsAsEncoded == 1_781_092_800_123)
+    }
+
     #if canImport(JavaScriptCore)
         /// JavaScript's reading of the encoded text is the helper's value.
         @Test func javaScriptParsesTheEncodedTextToTheSameMilliseconds() throws {

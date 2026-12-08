@@ -15,3 +15,19 @@ extension Date {
         return (whole + Date.timeIntervalBetween1970AndReferenceDate) * 1000 + ((seconds - whole) * 1000).rounded(.down)
     }
 }
+
+extension Date {
+    /// The instant whose JSON date text carries `milliseconds` since 1970 (a fraction is cut):
+    /// `millisecondsAsEncoded` gives them back.
+    init(millisecondsAsEncoded milliseconds: Double) {
+        let milliseconds = milliseconds.rounded(.down)
+        let whole = (milliseconds / 1000).rounded(.down)
+        let fraction = milliseconds - whole * 1000
+        var seconds = whole - Date.timeIntervalBetween1970AndReferenceDate + fraction / 1000
+        // the nearest double can lie just below the millisecond
+        if ((seconds - seconds.rounded(.down)) * 1000).rounded(.down) < fraction {
+            seconds = seconds.nextUp
+        }
+        self.init(timeIntervalSinceReferenceDate: seconds)
+    }
+}

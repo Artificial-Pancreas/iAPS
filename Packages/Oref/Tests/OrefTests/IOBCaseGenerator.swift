@@ -50,12 +50,12 @@ struct IOBCaseGenerator {
             )
         }
 
-        return IOBCase(
-            profile: profile,
-            pumpHistory: Self.pumpHistory(&rng, clock: clock),
-            autosens: autosens,
-            clock: clock
-        )
+        let pumpHistory = Self.pumpHistory(&rng, clock: clock)
+        if rng.chance(0.02) {
+            // no schedule: `current_basal` is the scheduled rate
+            profile.basalProfile = []
+        }
+        return IOBCase(profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock)
     }
 
     // MARK: Profile
@@ -219,6 +219,34 @@ struct IOBCaseGenerator {
         if rng.chance(0.02), let index = events.indices.filter({ events[$0].type == .tempBasalDuration }).randomElement(using: &rng) {
             // a temp basal that lost its duration record
             events.remove(at: index)
+        }
+        if rng.chance(0.08), let index = events.indices.filter({ events[$0].type == .tempBasal }).randomElement(using: &rng) {
+            let event = events[index]
+            switch Int.random(in: 0 ..< 4, using: &rng) {
+            case 0,
+                 1:
+                // a percent temp, which the app does not store
+                events[index] = PumpHistoryEvent(
+                    id: event.id, type: .tempBasal, timestamp: event.timestamp, isMutable: event.isMutable,
+                    rate: rng.pick("0 50 100 150"), temp: .percent
+                )
+            case 2:
+                // a temp basal without rate
+                events[index] = PumpHistoryEvent(
+                    id: event.id, type: .tempBasal, timestamp: event.timestamp, isMutable: event.isMutable, temp: .absolute
+                )
+            default:
+                // a duration record that lost its temp basal
+                events.remove(at: index)
+            }
+        }
+        if rng.chance(0.03), let index = events.indices.filter({ events[$0].type == .bolus }).randomElement(using: &rng) {
+            // a bolus without amount
+            let event = events[index]
+            events[index] = PumpHistoryEvent(
+                id: event.id, type: .bolus, timestamp: event.timestamp, isMutable: event.isMutable, duration: event.duration,
+                isSMB: event.isSMB, isExternal: event.isExternal
+            )
         }
         return events
     }
