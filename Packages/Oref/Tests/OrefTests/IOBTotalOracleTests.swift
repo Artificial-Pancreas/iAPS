@@ -14,7 +14,9 @@
             var input = input
             input.pumpHistory = input.pumpHistory.enumerated()
                 .filter { $0.element.type == .bolus && $0.element.amount != nil && $0.element.timestamp <= input.clock }
-                .sorted { $0.element.timestamp != $1.element.timestamp ? $0.element.timestamp > $1.element.timestamp : $0.offset < $1.offset }
+                .sorted {
+                    $0.element.timestamp != $1.element.timestamp ? $0.element.timestamp > $1.element.timestamp : $0.offset < $1
+                        .offset }
                 .map(\.element)
             return input
         }
@@ -32,10 +34,12 @@
         }
 
         /// All six numbers of each of the 48 entries. `iobWithZeroTemp` is not compared: it has the basal
-        /// steps of the zero temp.
+        /// steps of the zero temp. A case with a schedule rate below the minimum has no answer and is left out.
         @Test(arguments: 0 ..< 3) func bolusesOnlyHistoriesMatchTheBundle(zoneIndex: Int) throws {
             let zone = IOBOracleTests.zones[zoneIndex]
-            let cases = try IOBOracleTests.generated(zoneIndex: zoneIndex).map { ($0.seed, Self.bolusesOnly($0.input)) }
+            let cases = try IOBOracleTests.generated(zoneIndex: zoneIndex)
+                .filter { !IOBOracleTests.scheduleIsRejected($0.input) }
+                .map { ($0.seed, Self.bolusesOnly($0.input)) }
             var withBoluses = 0
             var withSmallBoluses = 0
             try JavaScriptOracle.withLocalTimeZone(zone) { oracle in
@@ -50,9 +54,23 @@
                     let now = input.clock.millisecondsAsEncoded
                     for (index, entry) in entries.enumerated() {
                         let total = Oref0.iobTotal(of: doses, curve: curve, at: now + Double(index) * 5 * 60000)
-                        let swift = [total.iob, total.activity, total.basaliob, total.bolusiob, total.netbasalinsulin, total.bolusinsulin]
-                            .map(\.decimal)
-                        let bundle = [entry.iob, entry.activity, entry.basaliob, entry.bolusiob, entry.netbasalinsulin, entry.bolusinsulin]
+                        let swift = [
+                            total.iob,
+                            total.activity,
+                            total.basaliob,
+                            total.bolusiob,
+                            total.netbasalinsulin,
+                            total.bolusinsulin
+                        ]
+                        .map(\.decimal)
+                        let bundle = [
+                            entry.iob,
+                            entry.activity,
+                            entry.basaliob,
+                            entry.bolusiob,
+                            entry.netbasalinsulin,
+                            entry.bolusinsulin
+                        ]
                         #expect(swift == bundle, "\(label): entry \(index), \(input.profile.curve) DIA \(input.profile.dia)")
                     }
                     withBoluses += doses.isEmpty ? 0 : 1

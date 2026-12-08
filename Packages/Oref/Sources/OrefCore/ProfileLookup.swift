@@ -9,14 +9,22 @@ public enum ProfileLookup {
     /// The smallest deliverable basal rate (U/h).
     public static let minimumBasalRate = 0.01
 
+    /// Whether a schedule may have this rate (U/h): at least `minimumBasalRate`. Not a number: no.
+    public static func isSupportedBasalRate(_ rate: Decimal) -> Bool {
+        rate.double >= minimumBasalRate
+    }
+
+    /// Whether a rate of the schedule, before rounding, is not a supported one. An empty schedule: no.
+    public static func hasBasalRateBelowMinimum(_ schedule: [BasalProfileEntry]) -> Bool {
+        !schedule.allSatisfy { isSupportedBasalRate($0.rate) }
+    }
+
     /// Scheduled basal rate (U/h) at the wall-clock time, rounded to 3 decimals. Every rate of the schedule,
     /// before rounding, must be at least `minimumBasalRate`.
     /// oref0: the schedule is not sorted.
     public static func basalRate(in schedule: [BasalProfileEntry], at clock: LocalClock) throws -> Double {
         guard let last = schedule.last else { throw ProfileLookupError.emptyBasalSchedule }
-        guard schedule.allSatisfy({ $0.rate.double >= minimumBasalRate }) else {
-            throw ProfileLookupError.basalRateBelowMinimum
-        }
+        guard !hasBasalRateBelowMinimum(schedule) else { throw ProfileLookupError.basalRateBelowMinimum }
         var rate = last.rate.double
         let now = clock.minutesOfDay
         for index in 0 ..< schedule.count - 1 where now >= schedule[index].minutes && now < schedule[index + 1].minutes {

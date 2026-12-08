@@ -1,7 +1,17 @@
 import Foundation
+import OrefCore
+import OrefIAPS
 
 final class WebKitOrefEngine: OrefEngine, Sendable {
     private let scriptExecutor = WebViewScriptExecutor()
+
+    /// Throws `ProfileError.basalRateBelowMinimum` for a basal schedule the profile cannot be made from: the
+    /// script has no error of its own to show for it. With autotune it is autotune's schedule that is used.
+    static func checkBasalRates(basalProfile: [BasalProfileEntry], autotune: Profile?) throws {
+        if ProfileLookup.hasBasalRateBelowMinimum(autotune?.basalProfile ?? basalProfile) {
+            throw ProfileError.basalRateBelowMinimum
+        }
+    }
 
     func makeProfile(
         preferences: Preferences,
@@ -18,7 +28,8 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         settings: OrefSettings,
         clock: Date
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
+        try Self.checkBasalRates(basalProfile: basalProfile, autotune: autotune)
+        return try await scriptExecutor.invoke(
             function: "profile",
             with: PrepareProfileInput(
                 preferences: preferences,

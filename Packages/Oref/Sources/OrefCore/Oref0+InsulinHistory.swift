@@ -7,6 +7,9 @@ public enum InsulinHistoryError: Error, Equatable, Sendable {
     /// (a half-basal exercise target below 100 mg/dL, as far below it as the temp target is above).
     /// oref0 would not return.
     case endlessTempBasalSteps
+    /// A rate of the basal schedule is below `ProfileLookup.minimumBasalRate`, wherever it is and whatever
+    /// the pump history: there is no scheduled basal to count a temp basal against.
+    case basalRateBelowMinimum
 }
 
 package extension Oref0 {
@@ -37,7 +40,8 @@ package extension Oref0 {
     /// `zeroTempDuration` minutes (nil: none).
     ///
     /// The scheduled basal is scaled by the exercise-mode ratio of a high temp target, otherwise by the
-    /// `autosens` ratio.
+    /// `autosens` ratio. Every rate of a schedule that is not empty must be at least
+    /// `ProfileLookup.minimumBasalRate`; an empty one is not checked (`currentBasal` stands in for it).
     ///
     /// `pumpHistory` is newest first: a record later than the one before it is left out, and so is one
     /// later than the clock. `clock` counts in the whole milliseconds of its JSON text.
@@ -51,6 +55,10 @@ package extension Oref0 {
         zeroTempDuration: Double? = nil,
         timeZone: TimeZone
     ) throws -> InsulinHistory {
+        guard !ProfileLookup.hasBasalRateBelowMinimum(profile.basalProfile) else {
+            throw InsulinHistoryError.basalRateBelowMinimum
+        }
+
         let now = clock.millisecondsAsEncoded
         let suspensions = PumpSuspensions(pumpHistory: pumpHistory)
 
@@ -120,7 +128,7 @@ package extension Oref0 {
         for piece in pieces {
             guard let duration = piece.duration, duration > 0 else { continue }
 
-            var scheduled = scheduledBasal(profile: profile, at: LocalClock(milliseconds: piece.date, timeZone: timeZone))
+            var scheduled = try scheduledBasal(profile: profile, at: LocalClock(milliseconds: piece.date, timeZone: timeZone))
             if let ratio {
                 scheduled *= ratio
             }
@@ -131,7 +139,7 @@ package extension Oref0 {
             if count == .infinity { throw InsulinHistoryError.endlessTempBasalSteps }
             let spacing = duration / count
 
-            // NaN (a rate missing, or no scheduled rate): no steps
+            // NaN (a rate missing): no steps
             var step = 0.0
             while step < count {
                 steps.append(InsulinDose(date: piece.date + step * spacing * 60 * 1000, insulin: stepSize, kind: .basal))
@@ -179,10 +187,14 @@ package extension Oref0 {
     }
 
     /// The schedule's rate at the wall-clock time; `currentBasal` when the schedule is empty.
-    /// oref0: NaN when a rate of the schedule is below the minimum, so that no temp basal counts at all.
-    private static func scheduledBasal(profile: Profile, at clock: LocalClock) -> Double {
+    private static func scheduledBasal(profile: Profile, at clock: LocalClock) throws -> Double {
         if profile.basalProfile.isEmpty { return profile.currentBasal }
-        return (try? ProfileLookup.basalRate(in: profile.basalProfile, at: clock)) ?? .nan
+        do {
+            return try ProfileLookup.basalRate(in: profile.basalProfile, at: clock)
+        } catch {
+            // the only way the lookup rejects a schedule that is not empty
+            throw InsulinHistoryError.basalRateBelowMinimum
+        }
     }
 }
 

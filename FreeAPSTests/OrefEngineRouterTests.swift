@@ -677,6 +677,39 @@ final class OrefEngineRouterTests: XCTestCase {
         }
     }
 
+    /// A basal schedule with a rate under the minimum stops profile generation with the same error on both
+    /// implementations.
+    func testBasalRateBelowMinimumIsTheSameErrorOnBothImplementations() async throws {
+        do {
+            _ = try await Inputs(basalRate: 0).profile(from: SwiftOrefEngine())
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? ProfileError, .basalRateBelowMinimum)
+        }
+
+        let valid = [
+            BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1),
+            BasalProfileEntry(start: "02:00:00", minutes: 120, rate: Decimal(ProfileLookup.minimumBasalRate))
+        ]
+        let withZero = [
+            BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1),
+            BasalProfileEntry(start: "02:00:00", minutes: 120, rate: 0),
+            BasalProfileEntry(start: "05:00:00", minutes: 300, rate: 1)
+        ]
+        XCTAssertNoThrow(try WebKitOrefEngine.checkBasalRates(basalProfile: valid, autotune: nil))
+        XCTAssertThrowsError(try WebKitOrefEngine.checkBasalRates(basalProfile: withZero, autotune: nil)) {
+            XCTAssertEqual($0 as? ProfileError, .basalRateBelowMinimum)
+        }
+
+        // with autotune its schedule is the one the profile is made from
+        var tuned: Profile = profileA
+        XCTAssertNoThrow(try WebKitOrefEngine.checkBasalRates(basalProfile: withZero, autotune: tuned))
+        tuned.basalProfile = withZero
+        XCTAssertThrowsError(try WebKitOrefEngine.checkBasalRates(basalProfile: valid, autotune: tuned)) {
+            XCTAssertEqual($0 as? ProfileError, .basalRateBelowMinimum)
+        }
+    }
+
     /// Fails on `OrefCoreError.notImplemented`, the one "not ported" error, whichever layer threw it: the
     /// engine's own stub or the package's core.
     private func assertPorted(

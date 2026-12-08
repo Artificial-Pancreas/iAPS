@@ -82,7 +82,8 @@ struct IOBCaseGenerator {
             offsets.insert((components.hour ?? 0) * 60 + (components.minute ?? 0))
         }
         while offsets.count < count {
-            offsets.insert(rng.chance(0.85) ? 30 * Int.random(in: 1 ..< 48, using: &rng) : Int.random(in: 1 ..< 1440, using: &rng))
+            offsets
+                .insert(rng.chance(0.85) ? 30 * Int.random(in: 1 ..< 48, using: &rng) : Int.random(in: 1 ..< 1440, using: &rng))
         }
         return offsets.sorted().map { minutes in
             // 0: under the minimum as entered, the lookup rejects the whole schedule (an override does not lift it)
@@ -166,7 +167,11 @@ struct IOBCaseGenerator {
 
         mutating func event(_ type: EventType, at offset: TimeInterval, note: String? = nil) {
             let id = nextID()
-            records.append(Record(offset: offset, events: [PumpHistoryEvent(id: id, type: type, timestamp: date(offset), note: note)]))
+            records
+                .append(Record(
+                    offset: offset,
+                    events: [PumpHistoryEvent(id: id, type: type, timestamp: date(offset), note: note)]
+                ))
         }
 
         /// Newest first; records of the same instant keep the order they were made in.
@@ -217,7 +222,9 @@ struct IOBCaseGenerator {
             let moved = events.remove(at: Int.random(in: 0 ..< events.count, using: &rng))
             events.insert(moved, at: Int.random(in: 0 ... events.count, using: &rng))
         }
-        if rng.chance(0.02), let index = events.indices.filter({ events[$0].type == .tempBasalDuration }).randomElement(using: &rng) {
+        if rng.chance(0.02),
+           let index = events.indices.filter({ events[$0].type == .tempBasalDuration }).randomElement(using: &rng)
+        {
             // a temp basal that lost its duration record
             events.remove(at: index)
         }
@@ -298,7 +305,12 @@ struct IOBCaseGenerator {
             // some in the last minutes, down to the clock's own second
             let age = rng.chance(0.15) ? Int.random(in: 0 ... 90, using: &rng) : Int.random(in: 0 ... Int(span), using: &rng)
             if rng.chance(0.5) {
-                history.bolus(at: -Double(age), amount: rng.pick("0.05 0.05 0.025 0.075 0.1 0.15 0.2 0.3"), isSMB: true, isExternal: false)
+                history.bolus(
+                    at: -Double(age),
+                    amount: rng.pick("0.05 0.05 0.025 0.075 0.1 0.15 0.2 0.3"),
+                    isSMB: true,
+                    isExternal: false
+                )
             } else {
                 history.bolus(
                     at: -Double(age),
@@ -321,7 +333,8 @@ struct IOBCaseGenerator {
                 offset += Double(Int.random(in: 30 ... 600, using: &rng))
                 history.event(.pumpSuspend, at: offset)
             }
-            offset += Double(rng.chance(0.3) ? Int.random(in: 20 ... 300, using: &rng) : Int.random(in: 300 ... 5400, using: &rng))
+            offset +=
+                Double(rng.chance(0.3) ? Int.random(in: 20 ... 300, using: &rng) : Int.random(in: 300 ... 5400, using: &rng))
             suspend.toggle()
         }
     }

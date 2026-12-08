@@ -14,8 +14,8 @@ public extension Oref0 {
     /// The doses are those of `insulinHistory`. `pumpHistory` is newest first. `clock` counts in the whole
     /// milliseconds of its JSON text (`Date.millisecondsAsEncoded`), and so do the times of the entries.
     ///
-    /// Throws `InsulinHistoryError`. Nothing of the profile is checked: a basal schedule with a rate below
-    /// the minimum makes every temp basal count as nothing, as in oref0.
+    /// Throws `InsulinHistoryError`: among them `basalRateBelowMinimum` for a basal schedule with a rate below
+    /// the minimum, whatever the pump history. Nothing else of the profile is checked.
     static func iob(
         profile: Profile,
         pumpHistory: [PumpHistoryEvent],

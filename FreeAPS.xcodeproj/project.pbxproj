@@ -381,6 +381,7 @@
 		88AB39B23C9552BD6E0C9461 /* ISFEditorRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB3BAE7494CB771ABAC7B8B /* ISFEditorRootView.swift */; };
 		891DECF7BC20968D7F566161 /* AutotuneConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5EF98E22A39CD656A230704 /* AutotuneConfigProvider.swift */; };
 		8B759CFCF47B392BB365C251 /* BasalProfileEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F94DD2853CF42BA4E30616 /* BasalProfileEditorDataFlow.swift */; };
+		8B759CFCF47B392BB365C2A2 /* BasalProfileEditorRates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F94DD2853CF42BA4E306A2 /* BasalProfileEditorRates.swift */; };
 		8BC2F5A29AD1ED08AC0EE013 /* AddTempTargetRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AAB83FB6C3B41EFD1846A0 /* AddTempTargetRootView.swift */; };
 		8D53BF7C0DB5C66516945C99 /* InsulinMealsTabsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4BFEE0284E29F7ABC6C62A1 /* InsulinMealsTabsTests.swift */; };
 		8D77906207BE89D18342C8D4 /* PatchesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51AFB55BF80447476D86C4D7 /* PatchesView.swift */; };
@@ -552,6 +553,7 @@
 		F23395153091F46500D6581E /* NightscoutUploadsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23395123091F46500D6581E /* NightscoutUploadsTests.swift */; };
 		F23395163091F46500D6581E /* LiveActivityUpdateGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23395113091F46500D6581E /* LiveActivityUpdateGateTests.swift */; };
 		F233A9E03092241400D6581E /* TempTargetHBTTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */; };
+		F233A9E03092241400D658A2 /* BasalProfileEditorRatesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233A9DF3092241400D658A2 /* BasalProfileEditorRatesTests.swift */; };
 		F233D3173094FE2F00D6581E /* GlucoseStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233D3143094FE2F00D6581E /* GlucoseStats.swift */; };
 		F233D3183094FE2F00D6581E /* GlucoseStatsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233D3153094FE2F00D6581E /* GlucoseStatsEngine.swift */; };
 		F233D90A3095173200D6581E /* GlucoseStatsEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F233D9093095173200D6581E /* GlucoseStatsEngineTests.swift */; };
@@ -1252,6 +1254,7 @@
 		659218B7D531670C2C3DFDE1 /* LoopHistoryDataFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopHistoryDataFlow.swift; sourceTree = "<group>"; };
 		6687407F7E87855CA3F8293C /* WeekdayHeatmap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekdayHeatmap.swift; sourceTree = "<group>"; };
 		67F94DD2853CF42BA4E30616 /* BasalProfileEditorDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BasalProfileEditorDataFlow.swift; sourceTree = "<group>"; };
+		67F94DD2853CF42BA4E306A2 /* BasalProfileEditorRates.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BasalProfileEditorRates.swift; sourceTree = "<group>"; };
 		680C4420C9A345D46D90D06C /* ManualTempBasalProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ManualTempBasalProvider.swift; sourceTree = "<group>"; };
 		6B1A8D012B14D88B00E76752 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		6B1A8D172B14D91600E76752 /* LiveActivityExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivityExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1456,6 +1459,7 @@
 		F23395123091F46500D6581E /* NightscoutUploadsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightscoutUploadsTests.swift; sourceTree = "<group>"; };
 		F23395133091F46500D6581E /* PersistedPropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistedPropertyTests.swift; sourceTree = "<group>"; };
 		F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TempTargetHBTTests.swift; sourceTree = "<group>"; };
+		F233A9DF3092241400D658A2 /* BasalProfileEditorRatesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BasalProfileEditorRatesTests.swift; sourceTree = "<group>"; };
 		F233D3143094FE2F00D6581E /* GlucoseStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseStats.swift; sourceTree = "<group>"; };
 		F233D3153094FE2F00D6581E /* GlucoseStatsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseStatsEngine.swift; sourceTree = "<group>"; };
 		F233D9093095173200D6581E /* GlucoseStatsEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseStatsEngineTests.swift; sourceTree = "<group>"; };
@@ -2923,6 +2927,7 @@
 				5B94E5BFFD78B0434348CE0D /* NightscoutCGMTests.swift */,
 				F23395133091F46500D6581E /* PersistedPropertyTests.swift */,
 				F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */,
+				F233A9DF3092241400D658A2 /* BasalProfileEditorRatesTests.swift */,
 				ACBBFB0F4EEA6B9EA466851D /* OrefEngineRouterTests.swift */,
 				198B530383C0BB757D316EC8 /* CarbRatiosExchangesMigrationTests.swift */,
 				B1E154446E402394F9B5FEF4 /* OrefSettingsConversionTests.swift */,
@@ -3235,6 +3240,7 @@
 			isa = PBXGroup;
 			children = (
 				67F94DD2853CF42BA4E30616 /* BasalProfileEditorDataFlow.swift */,
+				67F94DD2853CF42BA4E306A2 /* BasalProfileEditorRates.swift */,
 				42369F66CF91F30624C0B3A6 /* BasalProfileEditorProvider.swift */,
 				AAFF91130F2FCCC7EBBA11AD /* BasalProfileEditorStateModel.swift */,
 				18B49BC9587A59E3A347C1CD /* View */,
@@ -4550,6 +4556,7 @@
 				385CEAC125F2EA52002D6D5B /* Announcement.swift in Sources */,
 				F270F68D2BAE374C00F6D8DD /* FontTracking.swift in Sources */,
 				8B759CFCF47B392BB365C251 /* BasalProfileEditorDataFlow.swift in Sources */,
+				8B759CFCF47B392BB365C2A2 /* BasalProfileEditorRates.swift in Sources */,
 				195D80B42AF6973A00D25097 /* DynamicRootView.swift in Sources */,
 				389442CB25F65F7100FA1F27 /* NightscoutTreatment.swift in Sources */,
 				F9E19BC85CA44403A8AEFD26 /* NightscoutProfileDocument.swift in Sources */,
@@ -4799,6 +4806,7 @@
 				F23395163091F46500D6581E /* LiveActivityUpdateGateTests.swift in Sources */,
 				056EB47F2B4C8B3D00CDE36E /* SystemSoundsManager.swift in Sources */,
 				F233A9E03092241400D6581E /* TempTargetHBTTests.swift in Sources */,
+				F233A9E03092241400D658A2 /* BasalProfileEditorRatesTests.swift in Sources */,
 				2E0AA3946B6DCAFBCFE2146E /* OrefEngineRouterTests.swift in Sources */,
 				032AD0E4FBC5103CEBD882F8 /* CarbRatiosExchangesMigrationTests.swift in Sources */,
 				DE83250F073BD3AEB752287D /* OrefSettingsConversionTests.swift in Sources */,

@@ -44,7 +44,7 @@ public extension IAPSAlgorithm {
     /// A basal rate scaled by an override: `rate * factor` (iAPS `common/utils.js`, `scaleBasalRate`).
     ///
     /// A rate the lookup accepts (at least `ProfileLookup.minimumBasalRate`) is not taken under that minimum by
-    /// the override: the lookup rejects a whole schedule with one rate under it, and no temp basal counts then.
+    /// the override: a schedule with one rate under it is rejected whole, and the calculation throws.
     /// A rate that is already under the minimum, or not a number, is scaled as it is.
     internal static func overrideScaled(_ rate: Double, by factor: Double) -> Double {
         let scaled = rate * factor

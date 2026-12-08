@@ -164,7 +164,7 @@ import Testing
     }
 
     /// A rate the lookup accepts stays at the minimum when the override would take it under: the lookup
-    /// rejects a whole schedule with one rate under 0.01 U/h, and no temp basal counts then.
+    /// rejects a whole schedule with one rate under 0.01 U/h, and the calculation throws then.
     @Test(arguments: [
         ("19", [0.1615, 0.20900000000000002, 0.01]),
         ("10", [0.085, 0.11000000000000001, 0.01]),

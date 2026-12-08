@@ -1,6 +1,7 @@
 #if canImport(JavaScriptCore)
     import Foundation
     import JavaScriptCore
+    import OrefCore
     import OrefIAPS
     import OrefModels
     import Testing
@@ -83,7 +84,8 @@
                     durationMin: 45
                 ),
                 PumpHistoryEvent(
-                    id: "_temp", type: .tempBasal, timestamp: clock.addingTimeInterval(-76 * 60), isMutable: false, rate: 2, temp: .absolute
+                    id: "_temp", type: .tempBasal, timestamp: clock.addingTimeInterval(-76 * 60), isMutable: false, rate: 2,
+                    temp: .absolute
                 )
             ]
             let resume = event("resume", .pumpResume, 27)
@@ -106,7 +108,13 @@
 
         static let noon = ProfileCase.instant("2026-06-10T12:00:00Z")
 
-        static func record(_ type: EventType, minutesAgo: Double, amount: Decimal? = nil, minutes: Decimal? = nil, rate: Decimal? = nil) -> PumpHistoryEvent {
+        static func record(
+            _ type: EventType,
+            minutesAgo: Double,
+            amount: Decimal? = nil,
+            minutes: Decimal? = nil,
+            rate: Decimal? = nil
+        ) -> PumpHistoryEvent {
             PumpHistoryEvent(
                 id: "\(type.rawValue) \(minutesAgo)", type: type, timestamp: noon.addingTimeInterval(-minutesAgo * 60),
                 amount: amount, durationMin: minutes, rate: rate, temp: type == .tempBasal ? .absolute : nil
@@ -151,19 +159,33 @@
             #expect(try input.swiftIOB(timeZone: .gmt).first?.bolusinsulin == 3)
         }
 
-        /// With a rate of the schedule below 0.01 U/h no temp basal counts, the zero temp neither.
-        @Test func scheduleRateBelowTheMinimumLeavesNoBasalIOB() throws {
-            var input = try Self.plainCase([
-                Self.record(.tempBasalDuration, minutesAgo: 40, minutes: 30),
-                Self.record(.tempBasal, minutesAgo: 40, rate: 3)
-            ])
-            input.profile.basalProfile = [
-                BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1),
-                BasalProfileEntry(start: "20:00:00", minutes: 1200, rate: dec("0.005"))
+        /// With a rate of the schedule below 0.01 U/h, in effect or not, there is no answer: the bundle reports
+        /// the schedule and Swift throws, whatever the pump history.
+        @Test(arguments: ["0", "0.005"]) func scheduleRateBelowTheMinimumFails(rate: String) throws {
+            let histories = [
+                [
+                    Self.record(.tempBasalDuration, minutesAgo: 40, minutes: 30),
+                    Self.record(.tempBasal, minutesAgo: 40, rate: 3)
+                ],
+                [Self.record(.bolus, minutesAgo: 20, amount: 1)],
+                []
             ]
-            expectIOBMatchesJavaScript(input, zone: "UTC")
-            let entries = try input.swiftIOB(timeZone: .gmt)
-            #expect(entries.allSatisfy { $0.basaliob == 0 && $0.iobWithZeroTemp?.basaliob == 0 })
+            for history in histories {
+                var input = try Self.plainCase(history)
+                input.profile.basalProfile = [
+                    BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1),
+                    BasalProfileEntry(start: "20:00:00", minutes: 1200, rate: dec(rate))
+                ]
+                let label = "\(history.count) record(s)"
+                switch try JavaScriptOracle.withLocalTimeZone("UTC", { try $0.iob(for: input) }) {
+                case let .scriptError(reason):
+                    #expect(reason.contains("bad basal schedule: a rate is below the minimum of 0.01 U/h"), "\(label): \(reason)")
+                case .entries,
+                     .undecodable:
+                    Issue.record("\(label): the bundle gave an answer")
+                }
+                #expect(throws: InsulinHistoryError.basalRateBelowMinimum, "\(label)") { try input.swiftIOB(timeZone: .gmt) }
+            }
         }
 
         /// While the pump is still suspended (with `suspend_zeros_iob`) the zero temp changes nothing.
@@ -186,13 +208,22 @@
 
         // MARK: Generated cases
 
-        /// No generated case makes the bundle fail.
-        @Test(arguments: zones.indices) func generatedCasesGiveNoScriptError(zoneIndex: Int) throws {
+        /// Whether the case's schedule has a rate below the minimum (the generator's only one is 0, which no
+        /// override lifts).
+        static func scheduleIsRejected(_ input: IOBCase) -> Bool {
+            ProfileLookup.hasBasalRateBelowMinimum(input.profile.basalProfile)
+        }
+
+        /// The bundle fails for the generated cases with a schedule rate below the minimum, and for no other.
+        @Test(arguments: zones.indices) func generatedCasesFailOnlyOnARejectedSchedule(zoneIndex: Int) throws {
             let cases = try Self.generated(zoneIndex: zoneIndex)
             try JavaScriptOracle.withLocalTimeZone(Self.zones[zoneIndex]) { oracle in
                 for (seed, input) in cases {
+                    let label = "seed \(seed), clock \(input.clock)"
                     if case let .scriptError(reason) = try oracle.iob(for: input) {
-                        Issue.record("seed \(seed), clock \(input.clock): script_error \(reason)")
+                        #expect(Self.scheduleIsRejected(input), "\(label): script_error \(reason)")
+                    } else {
+                        #expect(!Self.scheduleIsRejected(input), "\(label): an answer for a rejected schedule")
                     }
                 }
             }
@@ -209,7 +240,8 @@
                     let label = "seed \(seed), \(Self.zones[zoneIndex]), clock \(input.clock)"
                     switch try oracle.iob(for: input) {
                     case let .scriptError(reason):
-                        Issue.record("\(label): script_error \(reason)")
+                        // a rejected schedule has no answer to hold
+                        #expect(Self.scheduleIsRejected(input), "\(label): script_error \(reason)")
                     case let .undecodable(reason, _):
                         Issue.record("\(label): the model cannot decode the answer: \(reason)")
                     case let .entries(entries, text):
@@ -288,8 +320,14 @@
 
             reach("percent temp", tempBasals.contains { $0.temp == .percent })
             reach("temp without rate", tempBasals.contains { $0.rate == nil })
-            reach("temp without duration record", tempBasals.contains { temp in !durations.contains { $0.timestamp == temp.timestamp } })
-            reach("duration record without temp", durations.contains { duration in !tempBasals.contains { $0.timestamp == duration.timestamp } })
+            reach(
+                "temp without duration record",
+                tempBasals.contains { temp in !durations.contains { $0.timestamp == temp.timestamp } }
+            )
+            reach(
+                "duration record without temp",
+                durations.contains { duration in !tempBasals.contains { $0.timestamp == duration.timestamp } }
+            )
             reach("temp stored before its duration", zip(history, history.dropFirst()).contains {
                 $0.type == .tempBasal && $1.type == .tempBasalDuration && $0.timestamp == $1.timestamp
             })
@@ -320,7 +358,7 @@
             reach("override holds a rate at the minimum", profile.basalProfile.contains {
                 $0.rate.double >= 0.01 && $0.rate.double * factor < 0.01
             })
-            reach("schedule rate below the minimum", profile.basalProfile.contains { $0.rate.double < 0.01 })
+            reach("schedule rate below the minimum", scheduleIsRejected(input))
             reach("empty schedule", profile.basalProfile.isEmpty)
             return paths
         }
