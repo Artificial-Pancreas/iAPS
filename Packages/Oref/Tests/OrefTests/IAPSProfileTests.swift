@@ -769,8 +769,9 @@ import Testing
         #expect(7.0.roundHalfUp == 7)
         #expect(Double.nan.roundHalfUp.isNaN)
         #expect(Double.infinity.roundHalfUp == .infinity)
-        // the one place this is not `Math.round`: x + 0.5 is not exact for the double just below 0.5
-        #expect(0.49999999999999994.roundHalfUp == 1)
+        // x + 0.5 is not exact for the double just below 0.5, nor for odd integers from 2^52
+        #expect(0.49999999999999994.roundHalfUp == 0)
+        #expect(4_503_599_627_370_497.0.roundHalfUp == 4_503_599_627_370_497)
     }
 
     @Test func roundToScale() {

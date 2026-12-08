@@ -10,9 +10,11 @@ extension Decimal {
 }
 
 extension Double {
-    /// To the nearest integer, halves towards +∞ (`-2.5` → `-2`).
+    /// To the nearest integer, halves towards +∞ (`-2.5` → `-2`): JavaScript's `Math.round`.
     package var roundHalfUp: Double {
-        (self + 0.5).rounded(.down)
+        // not `(self + 0.5).rounded(.down)`: the sum is not exact for the double just below 0.5
+        let floor = rounded(.down)
+        return self - floor >= 0.5 ? floor + 1 : floor
     }
 
     /// To `digits` decimal places, halves towards +∞.

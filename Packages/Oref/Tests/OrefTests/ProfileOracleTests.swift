@@ -80,15 +80,15 @@
 
         // MARK: Numbers
 
-        /// The two rounding helpers against `Math.round`: the same for every value except where `x + 0.5` is
-        /// not exact — 0.49999999999999994 (the double below 0.5) and odd integers from 2^52.
+        /// The two rounding helpers against `Math.round`, also where `x + 0.5` is not exact:
+        /// 0.49999999999999994 (the double below 0.5) and odd integers from 2^52.
         @Test func roundingHelpersMatchMathRound() throws {
             let oracle = try JavaScriptOracle()
             var rng = SeededGenerator(seed: 7)
             var values: [Double] = [
                 0, -0.0, 1, -1, 0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 0.1, 0.07, 1.005, 2.675, 1.0005, 0.5005, 0.0005,
                 0.0004999, 1E-6, 9.9E-7, 1E-7, 123_456.789, 5E-324, 0.1 + 0.2, 100.0 / 3, 5.3 * 18, 94.5, -94.5,
-                -0.49999999999999994, 0.5000000000000001, 1_099_511_627_775.4995
+                -0.49999999999999994, 0.49999999999999994, 0.5000000000000001, 1_099_511_627_775.4995
             ]
             for _ in 0 ..< 3000 {
                 switch Int.random(in: 0 ..< 4, using: &rng) {
@@ -109,9 +109,9 @@
             }
             #expect(checked > 2000)
 
-            // the exception
-            #expect(try oracle.number("Math.round(0.49999999999999994)") == 0)
-            #expect(0.49999999999999994.roundHalfUp == 1)
+            let odd = 4_503_599_627_370_497.0 // 2^52 + 1
+            #expect(try oracle.number("Math.round(4503599627370497)") == odd)
+            #expect(odd.roundHalfUp == odd)
         }
 
         // MARK: Profiles

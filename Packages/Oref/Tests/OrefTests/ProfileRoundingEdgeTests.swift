@@ -85,8 +85,7 @@ import Testing
 
     // MARK: Targets
 
-    /// `roundHalfUp` is `Math.round` except for the double just below 0.5. As a target that is only reachable
-    /// in an entry not in effect: Swift writes 1 into the schedule copy, the JavaScript 0.
+    /// The double just below 0.5 rounds to 0, as `Math.round` has it (`x + 0.5` rounded down would give 1).
     @Test func targetJustBelowAHalf() throws {
         var input = ProfileCase() // 08:00: the first entry is in effect
         input.bgTargets = BGTargets(units: .mgdL, userPreferredUnits: .mgdL, targets: [
@@ -94,7 +93,7 @@ import Testing
             BGTargetEntry(low: dec("0.49999999999999994"), high: dec("0.5"), start: "12:00:00", offset: 720)
         ])
         let profile = try input.swiftProfile(timeZone: newYork)
-        #expect(profile.bgTargets.targets.map(\.low) == [100, 1])
+        #expect(profile.bgTargets.targets.map(\.low) == [100, 0])
         #expect(profile.bgTargets.targets.map(\.high) == [100, 1])
         #if canImport(JavaScriptCore)
             let expected = try #require(try input.javaScriptProfile())
