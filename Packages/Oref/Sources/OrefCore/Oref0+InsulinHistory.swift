@@ -1,0 +1,196 @@
+import Foundation
+import OrefModels
+
+/// Why the insulin of a pump history could not be worked out.
+public enum InsulinHistoryError: Error, Equatable, Sendable {
+    /// A temp basal comes out as an endless number of 0.05 U steps: the exercise-mode ratio is infinite
+    /// (a half-basal exercise target below 100 mg/dL, as far below it as the temp target is above).
+    /// oref0 would not return.
+    case endlessTempBasalSteps
+}
+
+package extension Oref0 {
+    /// The insulin of a pump history: what was given, and the temp basals it was given by.
+    struct InsulinHistory: Equatable, Sendable {
+        /// Boluses and temp basal steps, oldest first; those of one instant boluses first, each group in the
+        /// order it was made in (boluses: the pump history's).
+        package var doses: [InsulinDose]
+        /// The temp basals as recorded, oldest first (those of one instant in the pump history's order), each
+        /// ending where the next starts at the latest, the zero temp at a minute past now among them.
+        /// Not split, and not changed by suspensions. A rate the record lacks is NaN.
+        package var tempBasals: [TempBasalPiece]
+
+        package init(doses: [InsulinDose], tempBasals: [TempBasalPiece]) {
+            self.doses = doses
+            self.tempBasals = tempBasals
+        }
+    }
+
+    /// The insulin given up to `clock`, from the pump history (oref0 `lib/iob/history.js`).
+    ///
+    /// Boluses count whole. A temp basal counts as its difference from the scheduled basal, in steps of
+    /// 0.05 U (negative below the schedule) spread evenly over it. For that it is cut where a later temp
+    /// starts, split at the boundaries of the basal schedule in `timeZone` and, with `suspendZerosIOB`,
+    /// around the pump's suspensions, which then count as temp basals of 0 U/h themselves.
+    ///
+    /// A zero temp starts a minute past the clock, so that a running temp ends there; it lasts
+    /// `zeroTempDuration` minutes (nil: none).
+    ///
+    /// The scheduled basal is scaled by the exercise-mode ratio of a high temp target, otherwise by the
+    /// `autosens` ratio.
+    ///
+    /// `pumpHistory` is newest first: a record later than the one before it is left out, and so is one
+    /// later than the clock. `clock` counts in the whole milliseconds of its JSON text.
+    ///
+    /// Throws `InsulinHistoryError`.
+    static func insulinHistory(
+        profile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        autosens: Autosens?,
+        clock: Date,
+        zeroTempDuration: Double? = nil,
+        timeZone: TimeZone
+    ) throws -> InsulinHistory {
+        let now = clock.millisecondsAsEncoded
+        let suspensions = PumpSuspensions(pumpHistory: pumpHistory)
+
+        var boluses: [InsulinDose] = []
+        var tempBasals: [TempBasalPiece] = []
+        var lastRecordTime = now
+        var duration: Double?
+        for (index, event) in pumpHistory.enumerated() {
+            let time = event.timestamp.millisecondsAsEncoded
+            // oref0: a record of any type moves the limit; one of the same time is read, a repeated bolus too
+            if time > lastRecordTime { continue }
+            lastRecordTime = time
+
+            switch event.type {
+            case .bolus:
+                if let amount = event.amount {
+                    boluses.append(InsulinDose(date: time, insulin: amount.double, kind: .bolus))
+                }
+            case .tempBasal where event.temp != .percent:
+                // oref0: a temp without a duration record takes the duration of the temp read before it
+                if let record = tempBasalDurationRecord(in: pumpHistory, at: index) {
+                    duration = record.durationMin?.double
+                }
+                tempBasals.append(TempBasalPiece(date: time, rate: event.rate?.double ?? .nan, duration: duration))
+            default:
+                break
+            }
+        }
+        // a running temp ends here; a minute ahead for clock skew
+        tempBasals.append(TempBasalPiece(date: now + 60 * 1000, rate: 0, duration: zeroTempDuration ?? 0))
+
+        tempBasals = tempBasals.stableSorted(by: \.date)
+        for index in tempBasals.indices.dropLast() {
+            let next = tempBasals[index + 1].date
+            // a temp of the same instant as the next is left with no time
+            if tempBasals[index].date + (tempBasals[index].duration ?? .nan) * 60 * 1000 > next {
+                tempBasals[index].duration = (next - tempBasals[index].date) / 60 / 1000
+            }
+        }
+
+        let boundaries = profile.basalProfile.map(\.minutes)
+        var pieces = tempBasals.flatMap { splitTimespan($0, atMinutes: boundaries, timeZone: timeZone) }
+
+        if profile.suspendZerosIOB {
+            // nothing but the schedule's basal is taken away while suspended: a temp of 0 U/h
+            var suspended = suspensions.suspensions
+                .filter { $0.duration != nil }
+                .map { TempBasalPiece(date: $0.date, rate: 0, duration: $0.duration) }
+            // oref0: 8 h back, whatever the duration of insulin action
+            let longestActionAgo = now - 8 * 60 * 60 * 1000
+            if let resume = suspensions.priorSuspensionEnd, longestActionAgo < resume {
+                suspended.append(
+                    TempBasalPiece(date: longestActionAgo, rate: 0, duration: (resume - longestActionAgo) / 60 / 1000)
+                )
+            }
+            if let suspend = suspensions.currentSuspensionStart {
+                suspended.append(TempBasalPiece(date: suspend, rate: 0, duration: (now - suspend) / 60 / 1000))
+            }
+            // oref0: while the pump is still suspended the zero temp is emptied here
+            pieces = pieces.flatMap { splitAroundSuspends($0, suspensions) }
+                + suspended.flatMap { splitTimespan($0, atMinutes: boundaries, timeZone: timeZone) }
+        }
+        pieces = pieces.stableSorted(by: \.date)
+
+        let ratio = scheduledBasalRatio(profile: profile, autosens: autosens)
+        var steps: [InsulinDose] = []
+        for piece in pieces {
+            guard let duration = piece.duration, duration > 0 else { continue }
+
+            var scheduled = scheduledBasal(profile: profile, at: LocalClock(milliseconds: piece.date, timeZone: timeZone))
+            if let ratio {
+                scheduled *= ratio
+            }
+            let netRate = piece.rate - scheduled
+            let stepSize = netRate < 0 ? -0.05 : 0.05
+            let netAmount = (netRate * duration * 10 / 6).roundHalfUp / 100
+            let count = (netAmount / stepSize).roundHalfUp
+            if count == .infinity { throw InsulinHistoryError.endlessTempBasalSteps }
+            let spacing = duration / count
+
+            // NaN (a rate missing, or no scheduled rate): no steps
+            var step = 0.0
+            while step < count {
+                steps.append(InsulinDose(date: piece.date + step * spacing * 60 * 1000, insulin: stepSize, kind: .basal))
+                step += 1
+            }
+        }
+
+        return InsulinHistory(doses: (boluses + steps).stableSorted(by: \.date), tempBasals: tempBasals)
+    }
+
+    /// The duration record of the temp basal at `index`, one of the same time: the record right before it,
+    /// else the first one anywhere in the history.
+    private static func tempBasalDurationRecord(in pumpHistory: [PumpHistoryEvent], at index: Int) -> PumpHistoryEvent? {
+        let time = pumpHistory[index].timestamp.millisecondsAsEncoded
+        func isItsDuration(_ event: PumpHistoryEvent) -> Bool {
+            event.type == .tempBasalDuration && event.timestamp.millisecondsAsEncoded == time
+        }
+        if index > 0, isItsDuration(pumpHistory[index - 1]) {
+            return pumpHistory[index - 1]
+        }
+        return pumpHistory.first(where: isItsDuration)
+    }
+
+    /// What the scheduled basal is multiplied by; nil for nothing.
+    ///
+    /// In exercise mode with a temp target of 105 mg/dL or more: `c / (c + target − 100)`, where `c` is
+    /// the half-basal exercise target (160 when 0) − 100. Otherwise the autosens ratio.
+    /// oref0: a ratio of 0 scales nothing, the exercise-mode one as well (autosens is not used instead).
+    private static func scheduledBasalRatio(profile: Profile, autosens: Autosens?) -> Double? {
+        let normalTarget = 100.0
+        let target = (profile.minBG + profile.maxBG) / 2
+        var halfBasalTarget = profile.halfBasalExerciseTarget
+        if halfBasalTarget == 0 || halfBasalTarget.isNaN { halfBasalTarget = 160 }
+
+        let ratio: Double
+        if profile.exerciseMode, profile.temptargetSet == true, target >= normalTarget + 5 {
+            let c = halfBasalTarget - normalTarget
+            ratio = c / (c + target - normalTarget)
+        } else if let autosens {
+            ratio = autosens.ratio.double
+        } else {
+            return nil
+        }
+        return ratio == 0 || ratio.isNaN ? nil : ratio
+    }
+
+    /// The schedule's rate at the wall-clock time; `currentBasal` when the schedule is empty.
+    /// oref0: NaN when a rate of the schedule is below the minimum, so that no temp basal counts at all.
+    private static func scheduledBasal(profile: Profile, at clock: LocalClock) -> Double {
+        if profile.basalProfile.isEmpty { return profile.currentBasal }
+        return (try? ProfileLookup.basalRate(in: profile.basalProfile, at: clock)) ?? .nan
+    }
+}
+
+private extension Array {
+    /// Ascending; elements of the same key keep their order.
+    func stableSorted(by key: (Element) -> Double) -> [Element] {
+        enumerated()
+            .sorted { key($0.element) != key($1.element) ? key($0.element) < key($1.element) : $0.offset < $1.offset }
+            .map(\.element)
+    }
+}
