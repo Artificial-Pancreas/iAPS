@@ -38,10 +38,18 @@ package extension Oref0 {
         /// From the suspends and resumes of the history up to `now` (milliseconds since 1970), in any order;
         /// those after it are left out.
         package init(pumpHistory: [PumpHistoryEvent], now: Double) {
-            func instants(_ type: EventType) -> [Double] {
-                pumpHistory.filter { $0.type == type }.map(\.timestamp.millisecondsAsEncoded).filter { $0 <= now }
+            var suspends: [Double] = []
+            var resumes: [Double] = []
+            for event in pumpHistory where event.type == .pumpSuspend || event.type == .pumpResume {
+                let time = event.timestamp.millisecondsAsEncoded
+                guard time <= now else { continue }
+                if event.type == .pumpSuspend {
+                    suspends.append(time)
+                } else {
+                    resumes.append(time)
+                }
             }
-            self.init(suspends: instants(.pumpSuspend), resumes: instants(.pumpResume))
+            self.init(suspends: suspends, resumes: resumes)
         }
 
         /// From the instants of the suspends and of the resumes (milliseconds since 1970), in any order.

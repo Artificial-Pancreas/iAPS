@@ -23,15 +23,34 @@ public enum ProfileLookup {
     /// before rounding, must be at least `minimumBasalRate`.
     /// oref0: the schedule is not sorted.
     public static func basalRate(in schedule: [BasalProfileEntry], at clock: LocalClock) throws -> Double {
-        guard let last = schedule.last else { throw ProfileLookupError.emptyBasalSchedule }
-        guard !hasBasalRateBelowMinimum(schedule) else { throw ProfileLookupError.basalRateBelowMinimum }
-        var rate = last.rate.double
-        let now = clock.minutesOfDay
-        for index in 0 ..< schedule.count - 1 where now >= schedule[index].minutes && now < schedule[index + 1].minutes {
-            rate = schedule[index].rate.double
-            break
+        try BasalRates(schedule).rate(atMinutesOfDay: clock.minutesOfDay)
+    }
+
+    /// A basal schedule that is not empty and has every rate, before rounding, at least `minimumBasalRate`:
+    /// checked and its rates read once, for any number of lookups.
+    struct BasalRates {
+        /// Start of each entry, minutes of the day, in the schedule's order.
+        let minutes: [Int]
+        /// U/h, not rounded.
+        private let rates: [Double]
+
+        init(_ schedule: [BasalProfileEntry]) throws {
+            guard !schedule.isEmpty else { throw ProfileLookupError.emptyBasalSchedule }
+            let rates = schedule.map(\.rate.double)
+            guard rates.allSatisfy({ $0 >= minimumBasalRate }) else { throw ProfileLookupError.basalRateBelowMinimum }
+            minutes = schedule.map(\.minutes)
+            self.rates = rates
         }
-        return rate.roundToScale(3)
+
+        /// The rate at the wall-clock minutes of the day, rounded to 3 decimals. oref0: the schedule is not sorted.
+        func rate(atMinutesOfDay now: Int) -> Double {
+            var rate = rates[rates.count - 1]
+            for index in 0 ..< rates.count - 1 where now >= minutes[index] && now < minutes[index + 1] {
+                rate = rates[index]
+                break
+            }
+            return rate.roundToScale(3)
+        }
     }
 
     /// The highest rate; the minimum is not checked here. oref0: computed as `rate * 1000 / 1000` in doubles.

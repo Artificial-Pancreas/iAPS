@@ -830,6 +830,94 @@ import Testing
         }
     }
 
+    // MARK: Against the conversions through the number's text
+
+    struct Random {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return state ^ (state >> 29)
+        }
+    }
+
+    static func throughText(_ decimal: Decimal) -> Double {
+        Double(decimal.description) ?? .nan
+    }
+
+    static func throughText(_ double: Double) -> Decimal {
+        guard double.isFinite,
+              let decimal = Decimal(string: double.description, locale: Locale(identifier: "en_US_POSIX")),
+              !decimal.isNaN else { return 0 }
+        return decimal
+    }
+
+    /// Every field of the two, not their value alone.
+    static func identical(_ a: Decimal, _ b: Decimal) -> Bool {
+        func words(_ decimal: Decimal) -> [UInt16] {
+            let m = decimal._mantissa
+            return [m.0, m.1, m.2, m.3, m.4, m.5, m.6, m.7]
+        }
+        return a._exponent == b._exponent && a._length == b._length && a._isNegative == b._isNegative
+            && a._isCompact == b._isCompact && words(a) == words(b)
+    }
+
+    @Test func decimalToDoubleIsTheTextsDouble() {
+        var random = Random(state: 7)
+        var decimals: [Decimal] = [0, 1, -1, .nan, Decimal(1) / Decimal(3), Decimal(floatLiteral: 0.07), .greatestFiniteMagnitude]
+        // pump amounts, rates and durations
+        decimals += (0 ... 4000).map { Decimal($0) / 20 }
+        decimals += (0 ... 4000).map { Decimal($0) / 10 + Decimal(string: "0.1")! }
+        // digits a double holds and digits it does not, at every exponent near the exact powers of ten
+        for _ in 0 ..< 40000 {
+            let bits = random.next()
+            let significand = bits >> (random.next() % 64)
+            let exponent = Int(random.next() % 61) - 30
+            let sign: FloatingPointSign = random.next() % 2 == 0 ? .plus : .minus
+            decimals.append(Decimal(sign: sign, exponent: exponent, significand: Decimal(significand)))
+        }
+        for exponent in -30 ... 30 {
+            for significand: UInt64 in [1, 9, 1 << 53 - 1, 1 << 53, 1 << 53 + 1, .max] {
+                decimals.append(Decimal(sign: .plus, exponent: exponent, significand: Decimal(significand)))
+            }
+        }
+        // more digits than 64 bits
+        decimals += [Decimal(UInt64.max) * Decimal(UInt64.max), Decimal(UInt64.max) * 65536 / 10000]
+
+        var different = 0
+        for decimal in decimals where decimal.double.bitPattern != Self.throughText(decimal).bitPattern {
+            // every NaN is the same answer
+            if decimal.double.isNaN, Self.throughText(decimal).isNaN { continue }
+            different += 1
+            if different <= 5 { Issue.record("\(decimal): \(decimal.double) ≠ \(Self.throughText(decimal))") }
+        }
+        #expect(different == 0)
+    }
+
+    @Test func doubleToDecimalIsTheTextsDecimal() {
+        var random = Random(state: 11)
+        var doubles: [Double] = [
+            0, -0.0, .nan, .infinity, -.infinity, 0.1 + 0.2, 0.07, 1E15, -1E15, 999_999_999_999_999, 99_999_999_999.9999,
+            100_000_000_000, 1E-4, 5E-5, 4.9999E-5, 1E-5, 5E-324, .greatestFiniteMagnitude, 1E128, 1E-112, 0.30000000000000004
+        ]
+        // what the totals round to, and around it
+        for tenThousandths in -200_000 ... 200_000 {
+            let value = Double(tenThousandths) / 10000
+            doubles += [value, value.nextUp, value.nextDown]
+        }
+        for _ in 0 ..< 40000 {
+            doubles.append(Double(bitPattern: random.next()))
+            let whole = Double(Int64(bitPattern: random.next()) >> (random.next() % 63))
+            doubles += [whole / 10000, whole / 1000, whole / 100, whole, whole / 100_000]
+        }
+
+        var different = 0
+        for double in doubles where !Self.identical(double.decimal, Self.throughText(double)) {
+            different += 1
+            if different <= 5 { Issue.record("\(double): \(double.decimal) ≠ \(Self.throughText(double))") }
+        }
+        #expect(different == 0)
+    }
+
     /// Never NaN, never a crash. Profile generation validates its inputs first, so only a magnitude below
     /// 1e-112 gets here.
     @Test func whatADecimalCannotHoldBecomesZero() {

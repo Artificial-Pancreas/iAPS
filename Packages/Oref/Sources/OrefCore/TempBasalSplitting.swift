@@ -31,13 +31,23 @@ package extension Oref0 {
     /// Every part is cut once per round, at the first boundary of the list that cuts it, until none is cut.
     /// oref0: midnight cuts only when a boundary lies before the part's end on the next day.
     static func splitTimespan(_ piece: TempBasalPiece, atMinutes boundaries: [Int], timeZone: TimeZone) -> [TempBasalPiece] {
+        var wallClock = WallClockMinutes(timeZone: timeZone)
+        return splitTimespan(piece, atMinutes: boundaries, wallClock: &wallClock)
+    }
+
+    /// `splitTimespan` in the time zone of `wallClock`.
+    internal static func splitTimespan(
+        _ piece: TempBasalPiece,
+        atMinutes boundaries: [Int],
+        wallClock: inout WallClockMinutes
+    ) -> [TempBasalPiece] {
         var parts = [piece]
         var anyWasCut = true
         while anyWasCut {
             var round: [TempBasalPiece] = []
             anyWasCut = false
             for part in parts {
-                if let (first, second) = splitOnce(part, atMinutes: boundaries, timeZone: timeZone) {
+                if let (first, second) = splitOnce(part, atMinutes: boundaries, wallClock: &wallClock) {
                     round.append(first)
                     round.append(second)
                     anyWasCut = true
@@ -54,13 +64,14 @@ package extension Oref0 {
     private static func splitOnce(
         _ piece: TempBasalPiece,
         atMinutes boundaries: [Int],
-        timeZone: TimeZone
+        wallClock: inout WallClockMinutes
     ) -> (TempBasalPiece, TempBasalPiece)? {
         guard let duration = piece.duration, !boundaries.isEmpty else { return nil }
-        let start = Double(LocalClock(milliseconds: piece.date, timeZone: timeZone).minutesOfDay)
+        let start = Double(wallClock.minutesOfDay(atMilliseconds: piece.date))
         let end = start + duration
 
-        for boundary in boundaries.map(Double.init) {
+        for boundary in boundaries {
+            let boundary = Double(boundary)
             let inside = start < boundary && end > boundary
             let overMidnight = end > 1440 && boundary < end - 1440
             guard duration > 30 || inside || overMidnight else { continue }

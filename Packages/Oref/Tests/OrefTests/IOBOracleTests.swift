@@ -247,7 +247,7 @@
             // a ratio of 0 scales nothing
             (160, 0, "0.5"),
             (100, 0, "0.5")
-        ] as [(Double, Double, String)])  func exerciseRatio(
+        ] as [(Double, Double, String)]) func exerciseRatio(
             halfBasalTarget: Double,
             autosensMax: Double,
             netBasalInsulin: String

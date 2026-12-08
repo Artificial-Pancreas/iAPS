@@ -52,6 +52,57 @@ struct IOBTotalTests {
         #expect(values.map(\.decimal) == input.expected.map { Decimal(string: "\($0)") })
     }
 
+    /// The total with the temp basal steps' contributions kept by the minute, over the doses that can count
+    /// only, is the plain total: for doses in order of time with steps, boluses the size of a step and other
+    /// amounts, at fractions of a millisecond, at the edges of the duration and after `now`.
+    @Test(arguments: [
+        (InsulinCurve.rapidActing, 6.0), (.rapidActing, 5.37), (.ultraRapid, 10), (.ultraRapid, 7.123), (.bilinear, 3),
+        (.bilinear, 6.45), (.rapidActing, 47.9), (.rapidActing, 60), (.bilinear, .nan)
+    ]) func totalWithKeptStepContributionsIsThePlainTotal(curve: InsulinCurve, dia: Double) {
+        let curve = InsulinActionCurve(curve: curve, dia: dia)
+        let steps = Oref0.StepContributions(curve: curve)
+        let amounts = [0.05, -0.05, 0.05, -0.05, 0.1, 0.050000000000000003, -0.049999999999999996, 0, .nan, 1.35]
+        let span = (curve.dia.isNaN ? 6 : curve.dia) * 3_600_000 + 600_000
+        var state: UInt64 = 3
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        var doses = (0 ..< 3000).map { index in
+            var date = Self.now + 300_000 - random() * span
+            if index % 3 != 0 { date = date.rounded() }
+            if index % 50 == 0 { date = (date / 60000).rounded() * 60000 + 30000 }
+            return Oref0.InsulinDose(date: date, insulin: amounts[index % amounts.count], kind: index % 4 == 0 ? .bolus : .basal)
+        }
+        if !curve.dia.isNaN {
+            doses.append(Oref0.InsulinDose(date: Self.now - curve.dia * 3_600_000, insulin: 0.05, kind: .basal))
+            doses.append(Oref0.InsulinDose(date: Self.now - curve.dia * 3_600_000 + 1, insulin: -0.05, kind: .basal))
+        }
+        doses.sort { $0.date < $1.date }
+        #expect(doses.isInOrderOfTime)
+
+        for minutes in stride(from: 0.0, to: 240, by: 5) {
+            let at = Self.now + minutes * 60000
+            let plain = Oref0.iobTotal(of: doses, curve: curve, at: at)
+            #expect(Oref0.iobTotal(of: doses, inOrderOfTime: true, curve: curve, steps: steps, at: at) == plain)
+            #expect(Oref0.iobTotal(of: doses, inOrderOfTime: false, curve: curve, steps: steps, at: at) == plain)
+        }
+
+        // out of order, or with a dose without a date: every dose is read
+        var shuffled = doses
+        shuffled.swapAt(10, 2000)
+        #expect(!shuffled.isInOrderOfTime)
+        var undated = doses
+        undated[100].date = .nan
+        #expect(!undated.isInOrderOfTime)
+        for other in [shuffled, undated] {
+            let plain = Oref0.iobTotal(of: other, curve: curve, at: Self.now)
+            #expect(
+                Oref0.iobTotal(of: other, inOrderOfTime: other.isInOrderOfTime, curve: curve, steps: steps, at: Self.now) == plain
+            )
+        }
+    }
+
     /// oref0's own numbers: `lib/iob/total.js` with `lib/iob/calculate.js`, at `now`.
     static let cases: [Case] = [
         Case("no doses", .rapidActing, dia: 6, doses: [], expected: [0, 0, 0, 0, 0, 0]),

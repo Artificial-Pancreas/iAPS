@@ -55,3 +55,21 @@ public struct LocalClock: Sendable, Equatable {
         now.millisecondsAsEncoded
     }
 }
+
+/// Wall-clock minutes of the day in one time zone, each instant worked out once.
+struct WallClockMinutes {
+    let timeZone: TimeZone
+    private var known: [Double: Int] = [:]
+
+    init(timeZone: TimeZone) {
+        self.timeZone = timeZone
+    }
+
+    /// `LocalClock(milliseconds:timeZone:).minutesOfDay`.
+    mutating func minutesOfDay(atMilliseconds milliseconds: Double) -> Int {
+        if let minutes = known[milliseconds] { return minutes }
+        let minutes = LocalClock(milliseconds: milliseconds, timeZone: timeZone).minutesOfDay
+        known[milliseconds] = minutes
+        return minutes
+    }
+}

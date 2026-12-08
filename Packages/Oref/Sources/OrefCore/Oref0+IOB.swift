@@ -23,13 +23,11 @@ public extension Oref0 {
         clock: Date,
         timeZone: TimeZone
     ) throws -> [IOBEntry] {
-        let history = try insulinHistory(
+        var source = try InsulinHistorySource(
             profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock, timeZone: timeZone
         )
-        let historyWithZeroTemp = try insulinHistory(
-            profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock, zeroTempDuration: 240,
-            timeZone: timeZone
-        )
+        let history = try source.history(zeroTempDuration: nil)
+        let historyWithZeroTemp = try source.history(zeroTempDuration: 240)
 
         var lastBolusTime = 0.0
         for dose in history.doses where dose.kind == .bolus && dose.insulin != 0 && !dose.insulin.isNaN {
@@ -45,12 +43,17 @@ public extension Oref0 {
         }
 
         let curve = InsulinActionCurve(profile: profile)
+        let steps = StepContributions(curve: curve)
+        let inOrder = history.doses.isInOrderOfTime
+        let inOrderWithZeroTemp = historyWithZeroTemp.doses.isInOrderOfTime
         let now = clock.millisecondsAsEncoded
         // 4 h, whatever the duration of insulin action
         return stride(from: 0.0, to: 4 * 60, by: 5).map { minutes in
             let time = now + minutes * 60000
-            let total = iobTotal(of: history.doses, curve: curve, at: time)
-            let withZeroTemp = iobTotal(of: historyWithZeroTemp.doses, curve: curve, at: time)
+            let total = iobTotal(of: history.doses, inOrderOfTime: inOrder, curve: curve, steps: steps, at: time)
+            let withZeroTemp = iobTotal(
+                of: historyWithZeroTemp.doses, inOrderOfTime: inOrderWithZeroTemp, curve: curve, steps: steps, at: time
+            )
             let date = Date(millisecondsAsEncoded: time)
             let first = minutes == 0
             return IOBEntry(
