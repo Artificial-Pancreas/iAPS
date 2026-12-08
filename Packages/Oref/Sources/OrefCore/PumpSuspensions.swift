@@ -62,7 +62,7 @@ package extension Oref0 {
             // the resume a suspend is matched with; it only moves forward
             var next = 0
             for (index, suspend) in suspends.enumerated() {
-                while next < resumes.count && resumes[next] < suspend {
+                while next < resumes.count, resumes[next] < suspend {
                     next += 1
                 }
                 guard next < resumes.count else {
@@ -72,7 +72,7 @@ package extension Oref0 {
                     break
                 }
                 var end = resumes[next]
-                if index + 1 < suspends.count && suspends[index + 1] < end {
+                if index + 1 < suspends.count, suspends[index + 1] < end {
                     end = suspends[index + 1]
                 }
                 suspensions.append(PumpSuspension(date: suspend, duration: (end - suspend) / 60 / 1000))

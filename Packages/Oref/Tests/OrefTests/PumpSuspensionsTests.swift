@@ -55,7 +55,11 @@ struct PumpSuspensionsTests {
     /// Only the suspends and resumes of the history count, wherever they are in it.
     @Test func fromPumpHistory() {
         func event(_ type: EventType, _ minutes: Double) -> PumpHistoryEvent {
-            PumpHistoryEvent(id: "\(type) \(minutes)", type: type, timestamp: Date(timeIntervalSince1970: Self.date(minutes) / 1000))
+            PumpHistoryEvent(
+                id: "\(type) \(minutes)",
+                type: type,
+                timestamp: Date(timeIntervalSince1970: Self.date(minutes) / 1000)
+            )
         }
         let history = [
             event(.pumpSuspend, -10),
@@ -91,27 +95,108 @@ struct PumpSuspensionsTests {
         Case("resume first", suspends: [-60], resumes: [-90, -30], suspensions: [(-60, 30)], priorEnd: -90),
         Case("resume only", suspends: [], resumes: [-90], suspensions: [], priorEnd: -90),
         Case("open suspend", suspends: [-60], resumes: [], suspensions: [(-60, nil)], currentStart: -60),
-        Case("pair, then open suspend", suspends: [-120, -60], resumes: [-100], suspensions: [(-120, 20), (-60, nil)], currentStart: -60),
-        Case("suspend, suspend, resume: the second suspend ends the first", suspends: [-60, -45], resumes: [-30], suspensions: [(-60, 15), (-45, 15)]),
-        Case("suspend, suspend: the later one is dropped", suspends: [-60, -45], resumes: [], suspensions: [(-60, nil)], currentStart: -60),
-        Case("pair, then suspend, suspend", suspends: [-120, -60, -45], resumes: [-100], suspensions: [(-120, 20), (-60, nil)], currentStart: -60),
-        Case("resume, resume, suspend", suspends: [-60], resumes: [-90, -75], suspensions: [(-60, nil)], priorEnd: -90, currentStart: -60),
-        Case("resume, resume, suspend, resume", suspends: [-60], resumes: [-90, -75, -30], suspensions: [(-60, 30)], priorEnd: -90),
+        Case(
+            "pair, then open suspend",
+            suspends: [-120, -60],
+            resumes: [-100],
+            suspensions: [(-120, 20), (-60, nil)],
+            currentStart: -60
+        ),
+        Case(
+            "suspend, suspend, resume: the second suspend ends the first",
+            suspends: [-60, -45],
+            resumes: [-30],
+            suspensions: [(-60, 15), (-45, 15)]
+        ),
+        Case(
+            "suspend, suspend: the later one is dropped",
+            suspends: [-60, -45],
+            resumes: [],
+            suspensions: [(-60, nil)],
+            currentStart: -60
+        ),
+        Case(
+            "pair, then suspend, suspend",
+            suspends: [-120, -60, -45],
+            resumes: [-100],
+            suspensions: [(-120, 20), (-60, nil)],
+            currentStart: -60
+        ),
+        Case(
+            "resume, resume, suspend",
+            suspends: [-60],
+            resumes: [-90, -75],
+            suspensions: [(-60, nil)],
+            priorEnd: -90,
+            currentStart: -60
+        ),
+        Case(
+            "resume, resume, suspend, resume",
+            suspends: [-60],
+            resumes: [-90, -75, -30],
+            suspensions: [(-60, 30)],
+            priorEnd: -90
+        ),
         Case("suspend, resume, resume", suspends: [-60], resumes: [-30, -20], suspensions: [(-60, 30)]),
         Case("same-instant suspends are one", suspends: [-60, -60], resumes: [-30], suspensions: [(-60, 30)]),
         Case("same-instant suspends, open", suspends: [-60, -60], resumes: [], suspensions: [(-60, nil)], currentStart: -60),
-        Case("three same-instant suspends, then another", suspends: [-60, -60, -60, -50], resumes: [-30], suspensions: [(-60, 10), (-50, 20)]),
+        Case(
+            "three same-instant suspends, then another",
+            suspends: [-60, -60, -60, -50],
+            resumes: [-30],
+            suspensions: [(-60, 10), (-50, 20)]
+        ),
         Case("same-instant resumes", suspends: [-60, -20], resumes: [-30, -30, -10], suspensions: [(-60, 30), (-20, 10)]),
         Case("a resume at the suspend's instant: no suspension", suspends: [-60], resumes: [-60], suspensions: []),
-        Case("a resume at the suspend's instant, a later resume: still none", suspends: [-60], resumes: [-60, -30], suspensions: []),
+        Case(
+            "a resume at the suspend's instant, a later resume: still none",
+            suspends: [-60],
+            resumes: [-60, -30],
+            suspensions: []
+        ),
         Case("a resume and the next suspend at the same instant", suspends: [-60, -30], resumes: [-30], suspensions: [(-60, 30)]),
-        Case("a resume and the next suspend at the same instant, then a resume", suspends: [-60, -30], resumes: [-30, -10], suspensions: [(-60, 30)]),
-        Case("a resume and a suspend at the same instant after an earlier resume", suspends: [-60], resumes: [-90, -60], suspensions: [], priorEnd: -90),
+        Case(
+            "a resume and the next suspend at the same instant, then a resume",
+            suspends: [-60, -30],
+            resumes: [-30, -10],
+            suspensions: [(-60, 30)]
+        ),
+        Case(
+            "a resume and a suspend at the same instant after an earlier resume",
+            suspends: [-60],
+            resumes: [-90, -60],
+            suspensions: [],
+            priorEnd: -90
+        ),
         Case("same-instant suspends with a resume at that instant", suspends: [-60, -60], resumes: [-60], suspensions: []),
-        Case("a suspension of no length, then an open suspend", suspends: [-60, -30], resumes: [-60], suspensions: [(-30, nil)], currentStart: -30),
-        Case("a suspension of no length between two pairs", suspends: [-120, -80, -60], resumes: [-100, -80, -30], suspensions: [(-120, 20), (-60, 30)]),
+        Case(
+            "a suspension of no length, then an open suspend",
+            suspends: [-60, -30],
+            resumes: [-60],
+            suspensions: [(-30, nil)],
+            currentStart: -30
+        ),
+        Case(
+            "a suspension of no length between two pairs",
+            suspends: [-120, -80, -60],
+            resumes: [-100, -80, -30],
+            suspensions: [(-120, 20), (-60, 30)]
+        ),
         Case("unsorted", suspends: [-120, -60], resumes: [-30, -100], suspensions: [(-120, 20), (-60, 30)]),
-        Case("unsorted, newest first", suspends: [-10, -60, -120], resumes: [-30, -100, -150], suspensions: [(-120, 20), (-60, 30), (-10, nil)], priorEnd: -150, currentStart: -10),
-        Case("after now: counted all the same", suspends: [-60, 60], resumes: [30], suspensions: [(-60, 90), (60, nil)], currentStart: 60),
+        Case(
+            "unsorted, newest first",
+            suspends: [-10, -60, -120],
+            resumes: [-30, -100, -150],
+            suspensions: [(-120, 20), (-60, 30), (-10, nil)],
+            priorEnd: -150,
+            currentStart: -10
+        ),
+        Case(
+            "after now: counted all the same",
+            suspends: [-60, 60],
+            resumes: [30],
+            suspensions: [(-60, 90), (60, nil)],
+            currentStart: 60
+        )
     ]
 }

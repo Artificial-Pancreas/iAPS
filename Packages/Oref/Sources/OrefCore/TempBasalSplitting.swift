@@ -126,13 +126,13 @@ package extension Oref0 {
                 while index < parts.count {
                     let part = parts[index]
                     let end = part.date + part.duration * 60 * 1000
-                    if part.date <= suspendStart && end > suspendStart {
+                    if part.date <= suspendStart, end > suspendStart {
                         // started before the suspend, ends after its start
                         if end > suspendEnd {
                             parts.append((date: suspendEnd, duration: (end - suspendEnd) / 60 / 1000))
                         }
                         parts[index].duration = (suspendStart - part.date) / 60 / 1000
-                    } else if suspendStart <= part.date && suspendEnd > part.date {
+                    } else if suspendStart <= part.date, suspendEnd > part.date {
                         // started while suspended
                         if end <= suspendEnd {
                             parts[index].duration = 0

@@ -90,7 +90,10 @@ import Testing
                 #expect(clock.hour * 60 + clock.minute == fromDate.minutesOfDay, "\(milliseconds)")
                 #expect(clock.secondsSinceStartOfDay == fromDate.secondsSinceStartOfDay, "\(milliseconds)")
                 let fraction = Double.random(in: 0 ..< 1, using: &rng)
-                #expect(LocalClock(milliseconds: milliseconds + fraction, timeZone: timeZone) == fromDate, "\(milliseconds) + \(fraction)")
+                #expect(
+                    LocalClock(milliseconds: milliseconds + fraction, timeZone: timeZone) == fromDate,
+                    "\(milliseconds) + \(fraction)"
+                )
             }
         }
     }
@@ -98,11 +101,16 @@ import Testing
     #if canImport(JavaScriptCore)
         /// `getHours()` and `getMinutes()` of `new Date(milliseconds)`, through the days around each zone's DST
         /// changes, on and next to whole minutes.
-        @Test(arguments: ["America/New_York", "Australia/Lord_Howe", "Asia/Kathmandu", "America/Havana"])
-        func matchesJavaScriptDate(zone: String) throws {
+        @Test(arguments: [
+            "America/New_York",
+            "Australia/Lord_Howe",
+            "Asia/Kathmandu",
+            "America/Havana"
+        ])  func matchesJavaScriptDate(zone: String) throws {
             let timeZone = Self.zone(zone)
             try JavaScriptOracle.withLocalTimeZone(zone) { oracle in
-                oracle.context.evaluateScript("function wallClock(x) { var d = new Date(x); return [d.getHours(), d.getMinutes()]; }")
+                oracle.context
+                    .evaluateScript("function wallClock(x) { var d = new Date(x); return [d.getHours(), d.getMinutes()]; }")
                 let probe = try #require(oracle.context.objectForKeyedSubscript("wallClock"))
                 var rng = SeededGenerator(seed: 22)
                 var checked = 0
