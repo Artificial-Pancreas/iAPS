@@ -211,7 +211,13 @@ struct IOBCaseGenerator {
                 let at = Double(Int.random(in: 1 ... 300, using: &rng))
                 switch Int.random(in: 0 ..< 4, using: &rng) {
                 case 0:
-                    history.bolus(at: at, amount: rng.pick("0.1 1 2.5"), isSMB: rng.chance(0.5), isExternal: false, isMutable: true)
+                    history.bolus(
+                        at: at,
+                        amount: rng.pick("0.1 1 2.5"),
+                        isSMB: rng.chance(0.5),
+                        isExternal: false,
+                        isMutable: true
+                    )
                 case 1:
                     history.tempBasal(at: at, rate: rng.pick(rates), minutes: 30, finished: false)
                 case 2:
@@ -224,7 +230,8 @@ struct IOBCaseGenerator {
         if rng.chance(0.06) {
             // a temp basal of a negative duration, or of none
             history.tempBasal(
-                at: -Double(Int.random(in: 1 ... Int(span), using: &rng)), rate: rng.pick(rates), minutes: rng.pick("-5 -30 -0.1 0"),
+                at: -Double(Int.random(in: 1 ... Int(span), using: &rng)), rate: rng.pick(rates),
+                minutes: rng.pick("-5 -30 -0.1 0"),
                 finished: true
             )
         }
@@ -242,7 +249,8 @@ struct IOBCaseGenerator {
             // a bolus under the id of another, with another amount and time: the first of the two is read
             let event = events[index]
             let other = PumpHistoryEvent(
-                id: event.id, type: .bolus, timestamp: event.timestamp.addingTimeInterval(-Double(Int.random(in: 0 ... 600, using: &rng))),
+                id: event.id, type: .bolus,
+                timestamp: event.timestamp.addingTimeInterval(-Double(Int.random(in: 0 ... 600, using: &rng))),
                 isMutable: event.isMutable, amount: rng.pick("0.3 1.5 4"), duration: event.duration, isSMB: event.isSMB,
                 isExternal: event.isExternal
             )

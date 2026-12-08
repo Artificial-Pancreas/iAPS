@@ -15,7 +15,7 @@ struct InsulinActionCurveTests {
         (4, 4),
         (5.5, 5.5),
         (8, 8)
-    ] as [(Double, Double)])  func bilinearActsForAtLeast3Hours(dia: Double, expected: Double) {
+    ] as [(Double, Double)]) func bilinearActsForAtLeast3Hours(dia: Double, expected: Double) {
         let curve = InsulinActionCurve(curve: .bilinear, dia: dia, useCustomPeakTime: true, insulinPeakTime: 100)
         #expect(curve.dia == expected)
         #expect(curve.shape == .bilinear)
@@ -24,7 +24,7 @@ struct InsulinActionCurveTests {
     @Test(
         arguments: [InsulinCurve.rapidActing, .ultraRapid],
         [2, 4, 4.9, 5, 5.5, 8]
-    )  func exponentialActsForAtLeast5Hours(curve: InsulinCurve, dia: Double) {
+    ) func exponentialActsForAtLeast5Hours(curve: InsulinCurve, dia: Double) {
         #expect(InsulinActionCurve(curve: curve, dia: dia).dia == max(dia, 5))
     }
 
@@ -44,7 +44,7 @@ struct InsulinActionCurveTests {
         (120.1, 120),
         (300, 120),
         (0, 50)
-    ] as [(Double, Double)])  func rapidActingCustomPeakStaysWithin50To120(given: Double, expected: Double) {
+    ] as [(Double, Double)]) func rapidActingCustomPeakStaysWithin50To120(given: Double, expected: Double) {
         let curve = InsulinActionCurve(curve: .rapidActing, dia: 6, useCustomPeakTime: true, insulinPeakTime: given)
         #expect(curve.shape == .exponential(peak: expected))
     }
@@ -59,7 +59,7 @@ struct InsulinActionCurveTests {
         (100.1, 100),
         (300, 100),
         (0, 35)
-    ] as [(Double, Double)])  func ultraRapidCustomPeakStaysWithin35To100(given: Double, expected: Double) {
+    ] as [(Double, Double)]) func ultraRapidCustomPeakStaysWithin35To100(given: Double, expected: Double) {
         let curve = InsulinActionCurve(curve: .ultraRapid, dia: 6, useCustomPeakTime: true, insulinPeakTime: given)
         #expect(curve.shape == .exponential(peak: expected))
     }

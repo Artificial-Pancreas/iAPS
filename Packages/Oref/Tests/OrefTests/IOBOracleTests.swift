@@ -229,17 +229,29 @@
         /// A half-basal target of 100 or less has no ratio of its own, or one above `autosens_max`.
         @Test(arguments: [
             // autosens_max
-            (80, 1.2, "0.4"), (100, 1.2, "0.4"), (90, 1.2, "0.4"), (100, 0.7, "0.65"), (100, 2, "0"),
+            (80, 1.2, "0.4"),
+            (100, 1.2, "0.4"),
+            (90, 1.2, "0.4"),
+            (100, 0.7, "0.65"),
+            (100, 2, "0"),
             // 50 / 30 held at autosens_max, and not held
-            (50, 1.2, "0.4"), (50, 2, "0.15"),
+            (50, 1.2, "0.4"),
+            (50, 2, "0.15"),
             // 60 / 80, and held at autosens_max
-            (160, 1.2, "0.65"), (0, 1.2, "0.65"), (160, 0.7, "0.65"), (160, 0.5, "0.75"),
+            (160, 1.2, "0.65"),
+            (0, 1.2, "0.65"),
+            (160, 0.7, "0.65"),
+            (160, 0.5, "0.75"),
             // 20 / 40
             (120, 1.2, "0.75"),
             // a ratio of 0 scales nothing
-            (160, 0, "0.5"), (100, 0, "0.5")
-        ] as [(Double, Double, String)])
-        func exerciseRatio(halfBasalTarget: Double, autosensMax: Double, netBasalInsulin: String) throws {
+            (160, 0, "0.5"),
+            (100, 0, "0.5")
+        ] as [(Double, Double, String)])  func exerciseRatio(
+            halfBasalTarget: Double,
+            autosensMax: Double,
+            netBasalInsulin: String
+        ) throws {
             var input = try Self.plainCase(Self.temp(minutesAgo: 40, rate: 2, minutes: 30))
             input.profile.exerciseMode = true
             input.profile.temptargetSet = true
@@ -504,7 +516,8 @@
             "exercise ratio, half-basal target below 100", "exercise ratio is autosens_max",
             "exercise ratio held at autosens_max", "exercise ratio under autosens_max", "exercise ratio, autosens_max 0",
             "temp of a negative duration", "repeated record", "repeated bolus", "record under the id of another",
-            "suspend after now", "resume after now", "bolus later than the record before it", "autosens ratio other than 1", "no ratio", "percent temp",
+            "suspend after now", "resume after now", "bolus later than the record before it", "autosens ratio other than 1",
+            "no ratio", "percent temp",
             "temp without rate", "temp without duration record", "duration record without temp",
             "temp stored before its duration", "the same temp twice", "running temp", "bolus of 0 U",
             "bolus without amount", "record after now", "record later than the one before it",

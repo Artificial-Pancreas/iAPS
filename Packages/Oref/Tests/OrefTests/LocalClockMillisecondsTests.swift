@@ -106,7 +106,7 @@ import Testing
             "Australia/Lord_Howe",
             "Asia/Kathmandu",
             "America/Havana"
-        ])  func matchesJavaScriptDate(zone: String) throws {
+        ]) func matchesJavaScriptDate(zone: String) throws {
             let timeZone = Self.zone(zone)
             try JavaScriptOracle.withLocalTimeZone(zone) { oracle in
                 oracle.context

@@ -673,7 +673,14 @@ struct InsulinHistoryTests {
         ),
         Case(
             "exercise mode, half-basal target 100, autosens_max 0: scales nothing",
-            Setup(exerciseMode: true, temptargetSet: true, target: 120, halfBasalExerciseTarget: 100, autosensMax: 0, autosens: 0.8),
+            Setup(
+                exerciseMode: true,
+                temptargetSet: true,
+                target: 120,
+                halfBasalExerciseTarget: 100,
+                autosensMax: 0,
+                autosens: 0.8
+            ),
             [.duration(-20, 15), .temp(-20, 2)],
             doses: [s(-1_200_000, 0.05), s(-1_020_000, 0.05), s(-840_000, 0.05), s(-660_000, 0.05), s(-480_000, 0.05)],
             temps: [(-1_200_000, 2, 15), (60000, 0, 0)]
