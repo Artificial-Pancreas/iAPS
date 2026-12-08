@@ -59,7 +59,7 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
-    /// Not routable yet: the calculation itself is not ported and throws.
+    /// Insulin on board at the clock and every 5 minutes after it, in the device's time zone.
     func iob(
         profile: Profile,
         pumpHistory: [PumpHistoryEvent],

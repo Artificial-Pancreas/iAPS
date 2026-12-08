@@ -11,6 +11,7 @@ enum OrefImplementation: String, Sendable, CaseIterable {
 /// The functions that have a Swift implementation to choose.
 enum OrefFunction: String, Sendable, CaseIterable {
     case profile
+    case iob
 
     var defaultsKey: String { "oref.implementation.\(rawValue)" }
 }
@@ -286,7 +287,17 @@ final class OrefEngineRouter: OrefEngine {
         )
     }
 
-    // MARK: - JavaScript only
+    /// Numbers exactly, times within 1 ms: JavaScript's result, decoded and encoded again by the app, can come
+    /// out a millisecond off. The ISO-8601 times (`time`, `iobWithZeroTemp.time`, `lastTemp.timestamp`,
+    /// `lastTemp.started_at`) take it as `dateTolerance`, the two in epoch milliseconds by path.
+    static let iobComparison: JSONComparison = {
+        let millisecond = JSONComparison.Tolerance.absolute(1)
+        return JSONComparison(
+            tolerance: .absolute(0),
+            pathTolerances: ["[*].lastBolusTime": millisecond, "[*].lastTemp.date": millisecond],
+            dateTolerance: 0.001
+        )
+    }()
 
     func iob(
         profile: Profile,
@@ -294,8 +305,19 @@ final class OrefEngineRouter: OrefEngine {
         autosens: Autosens?,
         clock: Date
     ) async throws -> [IOBEntry] {
-        try await javascript.iob(profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock)
+        try await route(
+            .iob,
+            comparison: Self.iobComparison,
+            javascript: {
+                try await javascript.iob(profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock)
+            },
+            swift: { [swift] in
+                try await swift.iob(profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock)
+            }
+        )
     }
+
+    // MARK: - JavaScript only
 
     func meal(
         profile: Profile,

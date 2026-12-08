@@ -41,6 +41,7 @@ final class OrefEngineRouterTests: XCTestCase {
         var otherProfile: Profile
         /// awaited before `profile` answers
         var beforeProfile: (@Sendable() async -> Void)?
+        var iob: @Sendable() throws -> [IOBEntry] = { [] }
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -57,7 +58,7 @@ final class OrefEngineRouterTests: XCTestCase {
             profile _: Profile, pumpHistory _: [PumpHistoryEvent], autosens _: Autosens?, clock _: Date
         ) async throws -> [IOBEntry] {
             calls.add("iob")
-            return []
+            return try iob()
         }
 
         func meal(
@@ -183,6 +184,39 @@ final class OrefEngineRouterTests: XCTestCase {
         overrideMaxIOB: false, preset: "", autoISFoverrides: AutoISFsettings(id: "fixed"), aisfOverridden: false
     )
 
+    /// A time `milliseconds` after the clock, a little inside that millisecond: its text has the same digits
+    /// whether the encoder cuts or rounds.
+    private static func time(_ milliseconds: Int) -> Date {
+        clock.addingTimeInterval((Double(milliseconds) + 0.3) / 1000)
+    }
+
+    /// An entry as the first of a result, with the last bolus time and the last temp. The times are given in
+    /// milliseconds after the clock, the two numbers in epoch milliseconds.
+    private static func iobEntry(
+        iob: Decimal = 1.25,
+        time: Int = 500,
+        zeroTempTime: Int = 500,
+        tempTimestamp: Int = 500,
+        tempStartedAt: Int = 500,
+        lastBolusTime: UInt64 = 1_781_092_000_000,
+        tempDate: Decimal = 1_781_092_200_000,
+        tempDuration: Decimal = 30
+    ) -> IOBEntry {
+        IOBEntry(
+            iob: iob, activity: 0.0125, basaliob: 0.25, bolusiob: 1, netbasalinsulin: 0.5, bolusinsulin: 2,
+            iobWithZeroTemp: IOBEntry.WithZeroTemp(
+                iob: 1, activity: 0.01, basaliob: 0, bolusiob: 1, netbasalinsulin: 0.25, bolusinsulin: 2,
+                time: Self.time(zeroTempTime)
+            ),
+            lastBolusTime: lastBolusTime,
+            lastTemp: IOBEntry.LastTemp(
+                rate: 0.75, timestamp: Self.time(tempTimestamp), started_at: Self.time(tempStartedAt),
+                date: tempDate, duration: tempDuration
+            ),
+            time: Self.time(time)
+        )
+    }
+
     private struct Inputs {
         var basalRate: Decimal = 1
         var carbUnits: CarbUnit = .grams
@@ -257,6 +291,18 @@ final class OrefEngineRouterTests: XCTestCase {
         FakeEngine(profile: profile, otherProfile: profileB)
     }
 
+    private func setIOBMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.iob")
+    }
+
+    private func iobEngine(_ iob: @escaping @Sendable() throws -> [IOBEntry]) -> FakeEngine {
+        FakeEngine(profile: { _ in throw FakeError(description: "not a profile call") }, otherProfile: profileB, iob: iob)
+    }
+
+    private func iob(from engine: any OrefEngine) async throws -> [IOBEntry] {
+        try await engine.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
+    }
+
     private func router(_ javascript: FakeEngine, _ swift: FakeEngine) -> OrefEngineRouter {
         let lines: Calls = routeLines
         return OrefEngineRouter(
@@ -283,6 +329,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
     func testKeyAndValues() {
         XCTAssertEqual(OrefFunction.profile.defaultsKey, "oref.implementation.profile")
+        XCTAssertEqual(OrefFunction.iob.defaultsKey, "oref.implementation.iob")
         XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
     }
 
@@ -585,6 +632,171 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertFalse(report.message.contains("p20:"))
     }
 
+    // MARK: - IOB
+
+    func testIOBDefaultModeCallsOnlyJavaScript() async throws {
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let other = [Self.iobEntry(iob: 1.5)]
+        let swift = iobEngine { other }
+
+        let result = try await iob(from: router(javascript, swift))
+
+        XCTAssertEqual(result, entries)
+        XCTAssertEqual(javascript.calls.all, ["iob"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    /// Each function has its own stored choice.
+    func testIOBIsNotRoutedByTheProfileChoice() async throws {
+        setMode("swift")
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let other = [Self.iobEntry(iob: 1.5)]
+        let swift = iobEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .iob), .javascript)
+        _ = try await iob(from: router)
+
+        XCTAssertEqual(javascript.calls.all, ["iob"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+    }
+
+    func testIOBSwiftModeCallsOnlySwiftAndLogsTheRoute() async throws {
+        setIOBMode("swift")
+        let entries = [Self.iobEntry(iob: 1.5)]
+        let other = [Self.iobEntry()]
+        let javascript = iobEngine { other }
+        let swift = iobEngine { entries }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .iob), .swift)
+        let result = try await iob(from: router)
+
+        XCTAssertEqual(result, entries)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["iob"])
+        XCTAssertEqual(routeLines.all, ["oref iob: swift"])
+        try await assertNoShadow()
+    }
+
+    func testIOBBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setIOBMode("both")
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let swift = iobEngine { entries }
+
+        let result = try await iob(from: router(javascript, swift))
+
+        XCTAssertEqual(result, entries)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .iob)
+        XCTAssertEqual(report.outcome, .match)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertNil(report.detail)
+        XCTAssertTrue(report.message.hasPrefix("oref shadow iob: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
+        XCTAssertEqual(javascript.calls.all, ["iob"])
+        XCTAssertEqual(swift.calls.all, ["iob"])
+    }
+
+    func testIOBBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setIOBMode("both")
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let other = [Self.iobEntry(iob: 1.5)]
+        let swift = iobEngine { other }
+
+        let result = try await iob(from: router(javascript, swift))
+
+        XCTAssertEqual(result, entries)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences, [JSONDifference(path: "[0].iob", lhs: "1.25", rhs: "1.5")])
+        XCTAssertTrue(report.message.contains("[0].iob: 1.25 ≠ 1.5"), report.message)
+        XCTAssertEqual(swift.calls.all, ["iob"])
+    }
+
+    func testIOBBothMatchesWhenATimeIsOneMillisecondOff() async throws {
+        setIOBMode("both")
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let other = [Self.iobEntry(time: 501)]
+        let swift = iobEngine { other }
+
+        let result = try await iob(from: router(javascript, swift))
+
+        XCTAssertEqual(result, entries)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
+        XCTAssertTrue(report.differences.isEmpty)
+    }
+
+    func testIOBBothReportsATimeTwoMillisecondsOff() async throws {
+        setIOBMode("both")
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let other = [Self.iobEntry(time: 502)]
+        let swift = iobEngine { other }
+
+        let result = try await iob(from: router(javascript, swift))
+
+        XCTAssertEqual(result, entries)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences.map(\.path), ["[0].time"])
+    }
+
+    func testIOBBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setIOBMode("both")
+        let entries = [Self.iobEntry()]
+        let javascript = iobEngine { entries }
+        let swift = iobEngine { throw FakeError(description: "swift failed") }
+
+        let result = try await iob(from: router(javascript, swift))
+
+        XCTAssertEqual(result, entries)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, "swift failed")
+        XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["iob"])
+    }
+
+    /// Every time of the result may be 1 ms off, in either direction, and no more; the other numbers not at all.
+    func testIOBComparisonAllowsOneMillisecondOnEveryTimeAndNothingElse() throws {
+        func paths(_ other: IOBEntry) throws -> [String] {
+            let base = [Self.iobEntry()]
+            let forward = try OrefEngineRouter.iobComparison.differences(base, [other], encoder: JSONCoding.encoder)
+            let backward = try OrefEngineRouter.iobComparison.differences([other], base, encoder: JSONCoding.encoder)
+            XCTAssertEqual(forward.map(\.path), backward.map(\.path))
+            return forward.map(\.path)
+        }
+        let bolus: UInt64 = 1_781_092_000_000
+        let temp: Decimal = 1_781_092_200_000
+        let times: [(path: String, oneOff: IOBEntry, twoOff: IOBEntry)] = [
+            ("[0].time", Self.iobEntry(time: 501), Self.iobEntry(time: 502)),
+            ("[0].iobWithZeroTemp.time", Self.iobEntry(zeroTempTime: 501), Self.iobEntry(zeroTempTime: 502)),
+            ("[0].lastTemp.timestamp", Self.iobEntry(tempTimestamp: 501), Self.iobEntry(tempTimestamp: 502)),
+            ("[0].lastTemp.started_at", Self.iobEntry(tempStartedAt: 501), Self.iobEntry(tempStartedAt: 502)),
+            ("[0].lastBolusTime", Self.iobEntry(lastBolusTime: bolus + 1), Self.iobEntry(lastBolusTime: bolus + 2)),
+            ("[0].lastTemp.date", Self.iobEntry(tempDate: temp + 1), Self.iobEntry(tempDate: temp + 2))
+        ]
+        for (path, oneOff, twoOff) in times {
+            XCTAssertEqual(try paths(oneOff), [], path)
+            XCTAssertEqual(try paths(twoOff), [path], path)
+        }
+
+        XCTAssertEqual(try paths(Self.iobEntry()), [])
+        let almost = try XCTUnwrap(Decimal(string: "1.2500000001"))
+        XCTAssertEqual(try paths(Self.iobEntry(iob: almost)), ["[0].iob"])
+        XCTAssertEqual(try paths(Self.iobEntry(tempDuration: 30.01)), ["[0].lastTemp.duration"])
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
@@ -595,7 +807,6 @@ final class OrefEngineRouterTests: XCTestCase {
             let swift = swiftEngine { [profileA] _ in profileA! }
             let router = router(javascript, swift)
 
-            _ = try await router.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
             _ = try await router.meal(
                 profile: profileA, pumpHistory: [], basalProfile: [], carbs: [], glucose: [], temporaryCarbs: nil,
                 clock: Self.clock
@@ -623,7 +834,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
             XCTAssertEqual(
                 javascript.calls.all,
-                ["iob", "meal", "autotune", "determineBasal", "autosens", "autosISF", "middleware"],
+                ["meal", "autotune", "determineBasal", "autosens", "autosISF", "middleware"],
                 mode ?? "nil"
             )
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
@@ -735,6 +946,8 @@ final class OrefEngineRouterTests: XCTestCase {
                 switch function {
                 case .profile:
                     _ = try await Inputs().profile(from: engine)
+                case .iob:
+                    _ = try await iob(from: engine)
                 }
             }
         }

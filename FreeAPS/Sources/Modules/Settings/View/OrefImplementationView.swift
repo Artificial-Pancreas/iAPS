@@ -41,6 +41,7 @@ private extension OrefFunction {
     var title: LocalizedStringKey {
         switch self {
         case .profile: "Profile"
+        case .iob: "IOB"
         }
     }
 }
