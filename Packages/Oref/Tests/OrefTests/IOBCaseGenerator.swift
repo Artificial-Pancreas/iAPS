@@ -85,8 +85,9 @@ struct IOBCaseGenerator {
             offsets.insert(rng.chance(0.85) ? 30 * Int.random(in: 1 ..< 48, using: &rng) : Int.random(in: 1 ..< 1440, using: &rng))
         }
         return offsets.sorted().map { minutes in
+            // 0: under the minimum as entered, the lookup rejects the whole schedule (an override does not lift it)
             let rate = rng.chance(0.1)
-                ? rng.pick("0.05 0.025 0.33 1.275 2.5 3.05")
+                ? rng.pick("0.05 0.025 0.33 1.275 2.5 3.05 0")
                 : Decimal(Int.random(in: 2 ... 40, using: &rng)) * dec("0.05")
             return BasalProfileEntry(start: ProfileCaseGenerator.start(minutes), minutes: minutes, rate: rate)
         }

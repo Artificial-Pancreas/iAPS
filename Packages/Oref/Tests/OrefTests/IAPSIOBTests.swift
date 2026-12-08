@@ -149,7 +149,8 @@ import Testing
         ("110", [0.935, 1.2100000000000002, 0.05500000000000001]),
         ("33", [0.2805, 0.36300000000000004, 0.0165]),
         ("100.5", [0.8542499999999998, 1.1055, 0.050249999999999996]),
-        ("0", [0, 0, 0])
+        // 0.05 × 0.2 is 0.010000000000000002: the last percentage that needs no clamp
+        ("20", [0.17, 0.22000000000000003, 0.010000000000000002])
     ]) func overrideScalesEveryRate(percentage: String, expected: [Double]) throws {
         let inputs = Inputs(percentage: percentage)
         let core = FakeCore()
@@ -160,6 +161,50 @@ import Testing
         #expect(scaled.map(\.rate) == expected.map { dec("\($0)") })
         #expect(scaled.map(\.minutes) == [0, 360, 720])
         #expect(scaled.map(\.start) == ["00:00:00", "06:00:00", "12:00:00"])
+    }
+
+    /// A rate the lookup accepts stays at the minimum when the override would take it under: the lookup
+    /// rejects a whole schedule with one rate under 0.01 U/h, and no temp basal counts then.
+    @Test(arguments: [
+        ("19", [0.1615, 0.20900000000000002, 0.01]),
+        ("10", [0.085, 0.11000000000000001, 0.01]),
+        ("1", [0.01, 0.011000000000000001, 0.01]),
+        ("0", [0.01, 0.01, 0.01])
+    ]) func overrideDoesNotTakeARateUnderTheMinimum(percentage: String, expected: [Double]) throws {
+        let inputs = Inputs(percentage: percentage)
+        let core = FakeCore()
+        _ = try inputs.iob(core)
+
+        let scaled = try core.profile.basalProfile
+        #expect(scaled.map(\.rate.double) == expected)
+        #expect(scaled.map(\.rate) == expected.map { dec("\($0)") })
+        #expect(scaled.allSatisfy { $0.rate.double >= ProfileLookup.minimumBasalRate })
+    }
+
+    @Test func rateAtTheMinimumStaysThereUnderAnOverrideBelow100() throws {
+        let core = FakeCore()
+        _ = try Inputs(percentage: "50", rates: ["0.01", "0.02"]).iob(core)
+
+        #expect(try core.profile.basalProfile.map(\.rate.double) == [0.01, 0.01])
+    }
+
+    /// A schedule the lookup rejects as it is stays rejected: the override does not lift a rate that is
+    /// under the minimum before scaling.
+    @Test func rateUnderTheMinimumBeforeScalingIsNotLifted() throws {
+        let core = FakeCore()
+        _ = try Inputs(percentage: "50", rates: ["0", "0.008", "0.5"]).iob(core)
+
+        #expect(try core.profile.basalProfile.map(\.rate.double) == [0, 0.004, 0.25])
+    }
+
+    @Test func overrideScaledRule() {
+        #expect(IAPSAlgorithm.overrideScaled(0.05, by: 0.19) == 0.01)
+        #expect(IAPSAlgorithm.overrideScaled(0.05, by: 0.2) == 0.010000000000000002)
+        #expect(IAPSAlgorithm.overrideScaled(0.01, by: 1.5) == 0.015)
+        #expect(IAPSAlgorithm.overrideScaled(0.009, by: 2) == 0.018)
+        #expect(IAPSAlgorithm.overrideScaled(0, by: 0.5) == 0)
+        #expect(IAPSAlgorithm.overrideScaled(.nan, by: 0.5).isNaN)
+        #expect(IAPSAlgorithm.overrideScaled(0.05, by: .nan).isNaN)
     }
 
     @Test func rateIsMultipliedByTheQuotientNotDividedLast() throws {

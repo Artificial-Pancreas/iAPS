@@ -317,7 +317,10 @@
             let scaled = override.useOverride && override.overridePercentage != 100 && override.basal
             let factor = scaled ? override.overridePercentage.double / 100 : 1
             reach("override scales the schedule", scaled)
-            reach("schedule rate below the minimum", profile.basalProfile.contains { $0.rate.double * factor < 0.01 })
+            reach("override holds a rate at the minimum", profile.basalProfile.contains {
+                $0.rate.double >= 0.01 && $0.rate.double * factor < 0.01
+            })
+            reach("schedule rate below the minimum", profile.basalProfile.contains { $0.rate.double < 0.01 })
             reach("empty schedule", profile.basalProfile.isEmpty)
             return paths
         }
@@ -328,7 +331,8 @@
             "temp without rate", "temp without duration record", "duration record without temp",
             "temp stored before its duration", "the same temp twice", "running temp", "bolus of 0 U",
             "bolus without amount", "record after now", "record later than the one before it",
-            "override scales the schedule", "schedule rate below the minimum", "empty schedule"
+            "override scales the schedule", "override holds a rate at the minimum",
+            "schedule rate below the minimum", "empty schedule"
         ]
 
         /// The generated cases reach every path of the history the comparison is meant to cover.
