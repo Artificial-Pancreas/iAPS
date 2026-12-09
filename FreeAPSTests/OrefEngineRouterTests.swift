@@ -46,6 +46,7 @@ final class OrefEngineRouterTests: XCTestCase {
         var autosens: @Sendable() throws -> Autosens = { Autosens(ratio: 1, newisf: nil) }
         /// nil: `otherProfile`
         var autoISF: (@Sendable() throws -> Profile)?
+        var determineBasal: @Sendable() throws -> Suggestion = { OrefEngineRouterTests.suggestion() }
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -88,10 +89,7 @@ final class OrefEngineRouterTests: XCTestCase {
             microBolusAllowed _: Bool, reservoir _: Decimal, clock _: Date
         ) async throws -> Suggestion {
             calls.add("determineBasal")
-            return Suggestion(
-                reason: "fake", insulinReq: nil, eventualBG: nil, sensitivityRatio: nil, iob: nil, cob: nil,
-                carbsReq: nil, bg: nil, reservoir: nil
-            )
+            return try determineBasal()
         }
 
         func autosens(
@@ -240,6 +238,35 @@ final class OrefEngineRouterTests: XCTestCase {
     private static func autosensResult(ratio: Decimal = 0.97, newisf: Decimal? = 52) -> Autosens {
         Autosens(ratio: ratio, newisf: newisf)
     }
+
+    /// A decision as the app reads JavaScript's answer: a temp basal and an SMB, every number set and none of
+    /// them 0, the four predictions; `deliverAt` in milliseconds after the clock.
+    private static func suggestion(
+        reason: String = "COB: 22, Dev: 8.5; Eventual BG 128 >= 100, insulinReq 0.625. Microbolusing 0.25U. ",
+        units: Decimal = 0.25,
+        rate: Decimal = 0.75,
+        iobPrediction: [Int] = [135, 133, 131, 130],
+        deliverAt: Int = 500
+    ) -> Suggestion {
+        Suggestion(
+            reason: reason, units: units, insulinReq: 0.625, eventualBG: 128, sensitivityRatio: 1.25, rate: rate,
+            duration: 30, iob: 1.25, cob: 22,
+            predictions: Predictions(
+                iob: iobPrediction, zt: [135, 132, 129, 127], cob: [135, 136, 138, 139], uam: [135, 134, 134, 133]
+            ),
+            deliverAt: time(deliverAt), carbsReq: 12, temp: .absolute, bg: 135, reservoir: 100, targetBG: 100,
+            bgi: -1.5, deviation: 8.5, isf: 50, cr: 10
+        )
+    }
+
+    /// The numbers of `suggestion()` by JSON key, all `Double`s that hold their digits exactly.
+    private static let suggestionNumbers: [(key: String, value: Double)] = [
+        ("units", 0.25), ("insulinReq", 0.625), ("sensitivityRatio", 1.25), ("rate", 0.75), ("IOB", 1.25),
+        ("COB", 22), ("carbsReq", 12), ("bg", 135), ("reservoir", 100), ("target_bg", 100), ("BGI", -1.5),
+        ("deviation", 8.5), ("ISF", 50), ("CR", 10)
+    ]
+
+    private static let currentTemp = TempBasal(duration: 0, rate: 0, temp: .absolute, timestamp: OrefEngineRouterTests.clock)
 
     private struct Inputs {
         var basalRate: Decimal = 1
@@ -417,6 +444,24 @@ final class OrefEngineRouterTests: XCTestCase {
         )
     }
 
+    private func setDetermineBasalMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.determineBasal")
+    }
+
+    private func determineBasalEngine(_ determineBasal: @escaping @Sendable() throws -> Suggestion) -> FakeEngine {
+        FakeEngine(
+            profile: { _ in throw FakeError(description: "not a profile call") }, otherProfile: profileB,
+            determineBasal: determineBasal
+        )
+    }
+
+    private func determineBasal(from engine: any OrefEngine) async throws -> Suggestion {
+        try await engine.determineBasal(
+            profile: profileA, glucose: [], pumpHistory: [], currentTemp: Self.currentTemp, iob: [], autosens: nil,
+            meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
+        )
+    }
+
     /// `Profile` is not `Equatable`: the two are compared as JSON, exactly.
     private func assertSameProfile(
         _ lhs: Profile,
@@ -466,7 +511,8 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(OrefFunction.meal.defaultsKey, "oref.implementation.meal")
         XCTAssertEqual(OrefFunction.autosens.defaultsKey, "oref.implementation.autosens")
         XCTAssertEqual(OrefFunction.autoISF.defaultsKey, "oref.implementation.autoISF")
-        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal, .autosens, .autoISF])
+        XCTAssertEqual(OrefFunction.determineBasal.defaultsKey, "oref.implementation.determineBasal")
+        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal, .autosens, .autoISF, .determineBasal])
         XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
     }
 
@@ -1452,6 +1498,242 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(unread.map(\.path), ["basalprofile[0].rate"])
     }
 
+    // MARK: - Determine basal
+
+    func testDetermineBasalDefaultModeCallsOnlyJavaScript() async throws {
+        let expected = Self.suggestion()
+        let javascript = determineBasalEngine { expected }
+        let other = Self.suggestion(rate: 0.5)
+        let swift = determineBasalEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .determineBasal), .javascript)
+        let result = try await determineBasal(from: router)
+
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["determineBasal"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    /// Each function has its own stored choice.
+    func testDetermineBasalIsNotRoutedByTheOtherFunctionsChoices() async throws {
+        setMode("swift")
+        setIOBMode("both")
+        setMealMode("swift")
+        setAutosensMode("both")
+        setAutoISFMode("swift")
+        let expected = Self.suggestion()
+        let javascript = determineBasalEngine { expected }
+        let other = Self.suggestion(rate: 0.5)
+        let swift = determineBasalEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .determineBasal), .javascript)
+        let result = try await determineBasal(from: router)
+
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["determineBasal"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    func testDetermineBasalSwiftModeCallsOnlySwiftAndLogsTheRoute() async throws {
+        setDetermineBasalMode("swift")
+        let expected = Self.suggestion(rate: 0.5)
+        let other = Self.suggestion()
+        let javascript = determineBasalEngine { other }
+        let swift = determineBasalEngine { expected }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .determineBasal), .swift)
+        let result = try await determineBasal(from: router)
+
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["determineBasal"])
+        XCTAssertEqual(routeLines.all, ["oref determineBasal: swift"])
+        try await assertNoShadow()
+    }
+
+    func testDetermineBasalBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setDetermineBasalMode("both")
+        let expected = Self.suggestion()
+        let javascript = determineBasalEngine { expected }
+        let same = Self.suggestion()
+        let swift = determineBasalEngine { same }
+
+        let result = try await determineBasal(from: router(javascript, swift))
+
+        XCTAssertEqual(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .determineBasal)
+        XCTAssertEqual(report.outcome, .match, report.message)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertNil(report.detail)
+        XCTAssertTrue(report.message.hasPrefix("oref shadow determineBasal: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
+        XCTAssertEqual(javascript.calls.all, ["determineBasal"])
+        XCTAssertEqual(swift.calls.all, ["determineBasal"])
+    }
+
+    /// A differing rate, SMB, reason or prediction element is a mismatch at its path; JavaScript's result is
+    /// returned each time.
+    func testDetermineBasalBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setDetermineBasalMode("both")
+        let expected = Self.suggestion()
+        let cases: [(path: String, swift: Suggestion, values: (javascript: String, swift: String))] = [
+            ("rate", Self.suggestion(rate: 0.5), ("0.75", "0.5")),
+            ("units", Self.suggestion(units: 0.5), ("0.25", "0.5")),
+            (
+                "reason",
+                Self.suggestion(reason: "Eventual BG 128 >= 100"),
+                ("\"\(expected.reason)\"", "\"Eventual BG 128 >= 100\"")
+            ),
+            ("predBGs.IOB[2]", Self.suggestion(iobPrediction: [135, 133, 132, 130]), ("131", "132"))
+        ]
+        for (path, other, values) in cases {
+            reports = Reports()
+            let javascript = determineBasalEngine { expected }
+            let swift = determineBasalEngine { other }
+
+            let result = try await determineBasal(from: router(javascript, swift))
+
+            XCTAssertEqual(result, expected, path)
+            let report = try await shadowReport()
+            XCTAssertEqual(report.function, .determineBasal, path)
+            XCTAssertEqual(report.outcome, .mismatch, path)
+            XCTAssertEqual(report.differences, [JSONDifference(path: path, lhs: values.javascript, rhs: values.swift)], path)
+            XCTAssertTrue(report.message.contains("\(path): \(values.javascript) ≠ \(values.swift)"), report.message)
+            XCTAssertEqual(swift.calls.all, ["determineBasal"], path)
+        }
+    }
+
+    func testDetermineBasalBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setDetermineBasalMode("both")
+        let expected = Self.suggestion()
+        let javascript = determineBasalEngine { expected }
+        let swift = determineBasalEngine { throw IAPSDetermineBasalError.notWhole(field: "eventualBG") }
+
+        let result = try await determineBasal(from: router(javascript, swift))
+
+        XCTAssertEqual(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, IAPSDetermineBasalError.notWhole(field: "eventualBG").description)
+        XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["determineBasal"])
+    }
+
+    func testDetermineBasalBothRethrowsTheJavaScriptError() async throws {
+        setDetermineBasalMode("both")
+        let javascript = determineBasalEngine { throw FakeError(description: "script failed") }
+        let other = Self.suggestion()
+        let swift = determineBasalEngine { other }
+
+        do {
+            _ = try await determineBasal(from: router(javascript, swift))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? FakeError)?.description, "script failed")
+        }
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .javascriptFailed)
+        XCTAssertEqual(report.javascriptError, "script failed")
+        XCTAssertNil(report.swiftError)
+        XCTAssertEqual(swift.calls.all, ["determineBasal"])
+    }
+
+    /// JavaScript's result against Swift's as the router compares them: the smallest change of a number, in
+    /// either direction, and any change of a text, a prediction element or a curve's length is a difference;
+    /// so is a `timestamp` on one side only. `deliverAt` may be 1 ms off, in either direction, and no more.
+    /// The numbers are changed in the JSON and read back as the app reads JavaScript's answer.
+    func testDetermineBasalComparisonIsExactAndAllowsOneMillisecondOnDeliverAt() throws {
+        let base = Self.suggestion()
+        let baseObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(base)) as? [String: Any]
+        )
+        func paths(_ other: Suggestion) throws -> [String] {
+            let comparison = OrefEngineRouter.determineBasalComparison
+            let forward = try comparison.differences(base, other, encoder: JSONCoding.encoder)
+            let backward = try comparison.differences(other, base, encoder: JSONCoding.encoder)
+            XCTAssertEqual(forward.map(\.path), backward.map(\.path))
+            return forward.map(\.path)
+        }
+        func read(_ change: (inout [String: Any]) throws -> Void) throws -> Suggestion {
+            var object = baseObject
+            try change(&object)
+            return try JSONCoding.decoder.decode(Suggestion.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        /// A number with the shortest digits of the `Double`, as JavaScript writes it.
+        func number(_ value: Double) -> NSDecimalNumber {
+            NSDecimalNumber(string: value.description, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        func curve(_ name: String, _ change: (inout [Int]) -> Void) throws -> Suggestion {
+            try read {
+                var curves = try XCTUnwrap($0["predBGs"] as? [String: Any])
+                var values = try XCTUnwrap(curves[name] as? [Int])
+                change(&values)
+                curves[name] = values
+                $0["predBGs"] = curves
+            }
+        }
+
+        XCTAssertEqual(try paths(base), [])
+        XCTAssertEqual(try paths(read { _ in }), [])
+
+        for (key, value) in Self.suggestionNumbers {
+            XCTAssertEqual((baseObject[key] as? NSNumber)?.doubleValue, value, key)
+            XCTAssertEqual(try paths(read { $0[key] = number(value.nextUp) }), [key], key)
+            XCTAssertEqual(try paths(read { $0[key] = number(value.nextDown) }), [key], key)
+            XCTAssertEqual(try paths(read { $0[key] = nil }), [key], key)
+        }
+        for (key, value) in [("eventualBG", 128), ("duration", 30)] {
+            XCTAssertEqual((baseObject[key] as? NSNumber)?.intValue, value, key)
+            XCTAssertEqual(try paths(read { $0[key] = value + 1 }), [key], key)
+            XCTAssertEqual(try paths(read { $0[key] = value - 1 }), [key], key)
+            XCTAssertEqual(try paths(read { $0[key] = nil }), [key], key)
+        }
+
+        for name in ["IOB", "ZT", "COB", "UAM"] {
+            XCTAssertEqual(try paths(curve(name) { $0[1] += 1 }), ["predBGs.\(name)[1]"], name)
+            XCTAssertEqual(try paths(curve(name) { $0[3] -= 1 }), ["predBGs.\(name)[3]"], name)
+            XCTAssertEqual(try paths(curve(name) { $0.append(120) }), ["predBGs.\(name)"], name)
+            XCTAssertEqual(try paths(curve(name) { $0.removeLast() }), ["predBGs.\(name)"], name)
+        }
+        XCTAssertEqual(
+            try paths(read {
+                var curves = try XCTUnwrap($0["predBGs"] as? [String: Any])
+                curves["UAM"] = nil
+                $0["predBGs"] = curves
+            }),
+            ["predBGs.UAM"]
+        )
+
+        XCTAssertEqual(try paths(read { $0["reason"] = base.reason + " " }), ["reason"])
+        XCTAssertEqual(try paths(read { $0["reason"] = base.reason.replacingOccurrences(of: "0.25U", with: "0.2U") }), ["reason"])
+        XCTAssertEqual(try paths(read { $0["temp"] = "percent" }), ["temp"])
+        XCTAssertEqual(try paths(read { $0["error"] = "Error: CGM data is unchanged" }), ["error"])
+
+        var other = base
+        other.deliverAt = Self.time(501)
+        XCTAssertEqual(try paths(other), [])
+        other.deliverAt = Self.time(499)
+        XCTAssertEqual(try paths(other), [])
+        other.deliverAt = Self.time(502)
+        XCTAssertEqual(try paths(other), ["deliverAt"])
+        other.deliverAt = Self.time(498)
+        XCTAssertEqual(try paths(other), ["deliverAt"])
+        other.deliverAt = nil
+        XCTAssertEqual(try paths(other), ["deliverAt"])
+
+        other = base
+        other.timestamp = Self.time(500)
+        XCTAssertEqual(try paths(other), ["timestamp"])
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
@@ -1468,20 +1750,12 @@ final class OrefEngineRouterTests: XCTestCase {
                 profile: profileA, pumpProfile: profileA, pumpHistory: [], glucose: [], carbs: [],
                 categorizeUamAsBasal: false, tuneInsulinCurve: false, previousAutotuneResult: profileA
             )
-            _ = try await router.determineBasal(
-                profile: profileA, glucose: [], pumpHistory: [], currentTemp: temp, iob: [], autosens: nil,
-                meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
-            )
             _ = try await router.middleware(
                 middlewareFunction: "", glucose: [], currentTemp: temp, iob: [], profile: profileA, autosens: nil,
                 meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
             )
 
-            XCTAssertEqual(
-                javascript.calls.all,
-                ["autotune", "determineBasal", "middleware"],
-                mode ?? "nil"
-            )
+            XCTAssertEqual(javascript.calls.all, ["autotune", "middleware"], mode ?? "nil")
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
         }
         XCTAssertEqual(routeLines.all, [])
@@ -1585,7 +1859,9 @@ final class OrefEngineRouterTests: XCTestCase {
     /// the core: a wrapper may answer without it. Autosens gives ratio 1 below 72 glucose records, so its call
     /// must pass `Self.glucose(count: Self.autosensGlucoseCount)`, never `[]`; meal throws for an empty basal
     /// schedule before the core, so its call passes the profile's; Auto ISF answers "Auto ISF Disabled" without
-    /// the core when it is off in the profile, so its call turns it on (`autoISFInputs`).
+    /// the core when it is off in the profile, so its call turns it on (`autoISFInputs`); determine basal stops
+    /// before its predictions with fewer than 2 IOB entries, so its call passes the IOB stage's
+    /// (`determineBasalInputs`).
     func testRealSwiftImplementationImplementsEveryRoutableFunction() async throws {
         let engine: any OrefEngine = SwiftOrefEngine()
         let carbs = CarbsEntry(
@@ -1620,9 +1896,60 @@ final class OrefEngineRouterTests: XCTestCase {
                         profile: profile, glucose: glucose, glucoseFast: nil, iob: iob, autosens: autosens,
                         pumpHistory: [], clock: Self.clock
                     )
+                case .determineBasal:
+                    let inputs = try await determineBasalInputs()
+                    _ = try await engine.determineBasal(
+                        profile: inputs.profile, glucose: inputs.glucose, pumpHistory: [], currentTemp: Self.currentTemp,
+                        iob: inputs.iob, autosens: inputs.autosens, meal: inputs.meal, microBolusAllowed: true,
+                        reservoir: 100, clock: Self.clock
+                    )
                 }
             }
         }
+    }
+
+    /// Profile A, 2 h of readings, the IOB the Swift stage gives for a bolus an hour ago (the decision needs 2
+    /// entries or more), a meal result, autosens ratio 1: what takes the decision to its predictions and dosing.
+    private func determineBasalInputs() async throws
+        -> (profile: Profile, glucose: [OrefGlucoseRecord], iob: [IOBEntry], meal: RecentCarbs, autosens: Autosens)
+    {
+        let bolus = PumpHistoryEvent(
+            id: "bolus", type: .bolus, timestamp: Self.clock.addingTimeInterval(-3600), amount: 1, duration: 0
+        )
+        let iob = try await SwiftOrefEngine().iob(profile: profileA, pumpHistory: [bolus], autosens: nil, clock: Self.clock)
+        XCTAssertGreaterThanOrEqual(iob.count, 2)
+        return (profileA, Self.glucose(count: 24), iob, Self.mealResult(), Autosens(ratio: 1, newisf: nil))
+    }
+
+    func testRealSwiftImplementationDecidesBasal() async throws {
+        let inputs = try await determineBasalInputs()
+        func decide(_ engine: any OrefEngine) async throws -> Suggestion {
+            try await engine.determineBasal(
+                profile: inputs.profile, glucose: inputs.glucose, pumpHistory: [], currentTemp: Self.currentTemp,
+                iob: inputs.iob, autosens: inputs.autosens, meal: inputs.meal, microBolusAllowed: true,
+                reservoir: 100, clock: Self.clock
+            )
+        }
+        let result = try await decide(SwiftOrefEngine())
+
+        XCTAssertFalse(result.reason.isEmpty)
+        XCTAssertNotNil(result.predictions?.iob)
+        XCTAssertEqual(try XCTUnwrap(result.deliverAt).timeIntervalSince(Self.clock), 0, accuracy: 0.001)
+        XCTAssertNil(result.timestamp)
+
+        // and through the router, against a JavaScript that agrees as the app reads it
+        setDetermineBasalMode("both")
+        let read = try JSONCoding.decoder.decode(Suggestion.self, from: JSONCoding.encoder.encode(result))
+        let router = OrefEngineRouter(
+            javascript: determineBasalEngine { read },
+            swift: SwiftOrefEngine(),
+            defaults: defaults,
+            reporter: reports.reporter
+        )
+        let returned = try await decide(router)
+        XCTAssertEqual(returned, read)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
     }
 
     /// Profile A with Auto ISF on, 2 h of readings, an IOB entry and an autosens ratio: what takes the stage to

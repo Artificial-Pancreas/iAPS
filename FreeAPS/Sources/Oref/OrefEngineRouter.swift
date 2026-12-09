@@ -15,6 +15,7 @@ enum OrefFunction: String, Sendable, CaseIterable {
     case meal
     case autosens
     case autoISF
+    case determineBasal
 
     var defaultsKey: String { "oref.implementation.\(rawValue)" }
 }
@@ -466,6 +467,59 @@ final class OrefEngineRouter: OrefEngine {
         )
     }
 
+    /// Numbers, texts and every prediction exactly; `deliverAt`, the clock's millisecond in both, within 1 ms
+    /// (`dateTolerance`), as the other stages' times: a JSON round trip of JavaScript's answer can move it.
+    /// Neither engine sets `timestamp`: the caller stamps the result. Swift's answer holds what the app reads
+    /// from JavaScript's JSON (the same `Decimal` digits, whole numbers, nil for a number that is missing or
+    /// null), and is compared as it is.
+    static let determineBasalComparison = JSONComparison(tolerance: .absolute(0), dateTolerance: 0.001)
+
+    func determineBasal(
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        pumpHistory: [PumpHistoryEvent],
+        currentTemp: TempBasal,
+        iob: [IOBEntry],
+        autosens: Autosens?,
+        meal: RecentCarbs,
+        microBolusAllowed: Bool,
+        reservoir: Decimal,
+        clock: Date
+    ) async throws -> Suggestion {
+        try await route(
+            .determineBasal,
+            comparison: Self.determineBasalComparison,
+            javascript: {
+                try await javascript.determineBasal(
+                    profile: profile,
+                    glucose: glucose,
+                    pumpHistory: pumpHistory,
+                    currentTemp: currentTemp,
+                    iob: iob,
+                    autosens: autosens,
+                    meal: meal,
+                    microBolusAllowed: microBolusAllowed,
+                    reservoir: reservoir,
+                    clock: clock
+                )
+            },
+            swift: { [swift] in
+                try await swift.determineBasal(
+                    profile: profile,
+                    glucose: glucose,
+                    pumpHistory: pumpHistory,
+                    currentTemp: currentTemp,
+                    iob: iob,
+                    autosens: autosens,
+                    meal: meal,
+                    microBolusAllowed: microBolusAllowed,
+                    reservoir: reservoir,
+                    clock: clock
+                )
+            }
+        )
+    }
+
     // MARK: - JavaScript only
 
     func autotune(
@@ -487,32 +541,6 @@ final class OrefEngineRouter: OrefEngine {
             categorizeUamAsBasal: categorizeUamAsBasal,
             tuneInsulinCurve: tuneInsulinCurve,
             previousAutotuneResult: previousAutotuneResult
-        )
-    }
-
-    func determineBasal(
-        profile: Profile,
-        glucose: [OrefGlucoseRecord],
-        pumpHistory: [PumpHistoryEvent],
-        currentTemp: TempBasal,
-        iob: [IOBEntry],
-        autosens: Autosens?,
-        meal: RecentCarbs,
-        microBolusAllowed: Bool,
-        reservoir: Decimal,
-        clock: Date
-    ) async throws -> Suggestion {
-        try await javascript.determineBasal(
-            profile: profile,
-            glucose: glucose,
-            pumpHistory: pumpHistory,
-            currentTemp: currentTemp,
-            iob: iob,
-            autosens: autosens,
-            meal: meal,
-            microBolusAllowed: microBolusAllowed,
-            reservoir: reservoir,
-            clock: clock
         )
     }
 

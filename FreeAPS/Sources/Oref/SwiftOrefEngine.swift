@@ -120,6 +120,35 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
+    /// The dosing decision at the clock, in the device's time zone: the temp basal, the SMB, the predictions
+    /// and the reason, as the app reads the JSON answer; `deliverAt` the clock, `timestamp` not set.
+    func determineBasal(
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        pumpHistory: [PumpHistoryEvent],
+        currentTemp: TempBasal,
+        iob: [IOBEntry],
+        autosens: Autosens?,
+        meal: RecentCarbs,
+        microBolusAllowed: Bool,
+        reservoir: Decimal,
+        clock: Date
+    ) throws -> Suggestion {
+        try IAPSAlgorithm.determineBasal(
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            currentTemp: currentTemp,
+            iob: iob,
+            autosens: autosens,
+            meal: meal,
+            microBolusAllowed: microBolusAllowed,
+            reservoir: reservoir,
+            clock: clock,
+            timeZone: .current
+        )
+    }
+
     // MARK: - Not ported
 
     func autotune(
@@ -133,21 +162,6 @@ struct SwiftOrefEngine: OrefEngine {
         previousAutotuneResult _: Profile
     ) throws -> Profile {
         throw OrefCoreError.notImplemented(function: "autotune")
-    }
-
-    func determineBasal(
-        profile _: Profile,
-        glucose _: [OrefGlucoseRecord],
-        pumpHistory _: [PumpHistoryEvent],
-        currentTemp _: TempBasal,
-        iob _: [IOBEntry],
-        autosens _: Autosens?,
-        meal _: RecentCarbs,
-        microBolusAllowed _: Bool,
-        reservoir _: Decimal,
-        clock _: Date
-    ) throws -> Suggestion {
-        throw OrefCoreError.notImplemented(function: "determineBasal")
     }
 
     func middleware(
