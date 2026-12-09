@@ -44,6 +44,7 @@ private extension OrefFunction {
         case .iob: "IOB"
         case .meal: "Meal"
         case .autosens: "Autosens"
+        case .autoISF: "Auto ISF"
         }
     }
 }

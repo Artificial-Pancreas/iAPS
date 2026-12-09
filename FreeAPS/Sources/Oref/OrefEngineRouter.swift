@@ -14,6 +14,7 @@ enum OrefFunction: String, Sendable, CaseIterable {
     case iob
     case meal
     case autosens
+    case autoISF
 
     var defaultsKey: String { "oref.implementation.\(rawValue)" }
 }
@@ -118,10 +119,13 @@ final class OrefEngineRouter: OrefEngine {
 
     // MARK: - Routing
 
+    /// `swiftAsRead` gives Swift's result as the app holds a result it reads from JSON, as JavaScript's is; it is
+    /// applied to the compared result only, never to the one returned.
     private func route<Output: Encodable & Sendable>(
         _ function: OrefFunction,
         detail: String? = nil,
         comparison: JSONComparison = JSONComparison(),
+        swiftAsRead: @escaping @Sendable(Output) throws -> Output = { $0 },
         javascript: () async throws -> Output,
         swift: @escaping @Sendable() async throws -> Output
     ) async throws -> Output {
@@ -145,6 +149,7 @@ final class OrefEngineRouter: OrefEngine {
                 var report = await Self.shadow(
                     function,
                     comparison: comparison,
+                    swiftAsRead: swiftAsRead,
                     javascript: result,
                     javascriptDuration: duration,
                     swift: swift
@@ -159,6 +164,7 @@ final class OrefEngineRouter: OrefEngine {
     private static func shadow<Output: Encodable>(
         _ function: OrefFunction,
         comparison: JSONComparison,
+        swiftAsRead: (Output) throws -> Output,
         javascript: Result<Output, any Error>,
         javascriptDuration: Duration,
         swift: () async throws -> Output
@@ -175,6 +181,7 @@ final class OrefEngineRouter: OrefEngine {
         return compare(
             function,
             comparison: comparison,
+            swiftAsRead: swiftAsRead,
             javascript: javascript,
             javascriptDuration: javascriptDuration,
             swift: result,
@@ -185,6 +192,7 @@ final class OrefEngineRouter: OrefEngine {
     private static func compare<Output: Encodable>(
         _ function: OrefFunction,
         comparison: JSONComparison,
+        swiftAsRead: (Output) throws -> Output,
         javascript: Result<Output, any Error>,
         javascriptDuration: Duration,
         swift: Result<Output, any Error>,
@@ -202,7 +210,7 @@ final class OrefEngineRouter: OrefEngine {
         switch (javascript, swift) {
         case let (.success(expected), .success(actual)):
             do {
-                let differences = try comparison.differences(expected, actual, encoder: JSONCoding.encoder)
+                let differences = try comparison.differences(expected, swiftAsRead(actual), encoder: JSONCoding.encoder)
                 report = make(differences.isEmpty ? .match : .mismatch)
                 report.differences = differences
             } catch {
@@ -403,6 +411,61 @@ final class OrefEngineRouter: OrefEngine {
         )
     }
 
+    /// Numbers and texts exactly; dates (`created_at`, `dynamicVariables.date`) within the default 2 ms, as a
+    /// JSON round trip of JavaScript's answer can move one. Swift's basal rates are compared as the app reads
+    /// them from JSON (`autoISFAsRead`), as JavaScript's are.
+    static let autoISFComparison = JSONComparison(tolerance: .absolute(0))
+
+    /// The profile with its basal rates as the app reads them from JSON: `BasalProfileEntry` reads a rate
+    /// through a `Double`, so JavaScript's `1.005` is held as `1.0049999999999997952`. Both pass the basal
+    /// schedule through unchanged.
+    static func autoISFAsRead(_ profile: Profile) throws -> Profile {
+        var profile = profile
+        profile.basalProfile = try JSONCoding.decoder.decode(
+            [BasalProfileEntry].self,
+            from: JSONCoding.encoder.encode(profile.basalProfile)
+        )
+        return profile
+    }
+
+    func autosISF(
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        glucoseFast: [OrefGlucoseRecord]?,
+        iob: [IOBEntry],
+        autosens: Autosens?,
+        pumpHistory: [PumpHistoryEvent],
+        clock: Date
+    ) async throws -> Profile {
+        try await route(
+            .autoISF,
+            comparison: Self.autoISFComparison,
+            swiftAsRead: { try Self.autoISFAsRead($0) },
+            javascript: {
+                try await javascript.autosISF(
+                    profile: profile,
+                    glucose: glucose,
+                    glucoseFast: glucoseFast,
+                    iob: iob,
+                    autosens: autosens,
+                    pumpHistory: pumpHistory,
+                    clock: clock
+                )
+            },
+            swift: { [swift] in
+                try await swift.autosISF(
+                    profile: profile,
+                    glucose: glucose,
+                    glucoseFast: glucoseFast,
+                    iob: iob,
+                    autosens: autosens,
+                    pumpHistory: pumpHistory,
+                    clock: clock
+                )
+            }
+        )
+    }
+
     // MARK: - JavaScript only
 
     func autotune(
@@ -449,26 +512,6 @@ final class OrefEngineRouter: OrefEngine {
             meal: meal,
             microBolusAllowed: microBolusAllowed,
             reservoir: reservoir,
-            clock: clock
-        )
-    }
-
-    func autosISF(
-        profile: Profile,
-        glucose: [OrefGlucoseRecord],
-        glucoseFast: [OrefGlucoseRecord]?,
-        iob: [IOBEntry],
-        autosens: Autosens?,
-        pumpHistory: [PumpHistoryEvent],
-        clock: Date
-    ) async throws -> Profile {
-        try await javascript.autosISF(
-            profile: profile,
-            glucose: glucose,
-            glucoseFast: glucoseFast,
-            iob: iob,
-            autosens: autosens,
-            pumpHistory: pumpHistory,
             clock: clock
         )
     }

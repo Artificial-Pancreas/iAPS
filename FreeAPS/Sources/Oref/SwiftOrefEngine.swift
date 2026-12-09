@@ -98,6 +98,28 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
+    /// The profile with the Auto ISF stage applied at the clock: the ISF ratio, SMB delivery ratio, B30 basal
+    /// and SMB minutes, with the stage's texts; or marked disabled when Auto ISF is off or exercise turns it off.
+    func autosISF(
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        glucoseFast: [OrefGlucoseRecord]?,
+        iob: [IOBEntry],
+        autosens: Autosens?,
+        pumpHistory: [PumpHistoryEvent],
+        clock: Date
+    ) throws -> Profile {
+        try IAPSAlgorithm.autoISF(
+            profile: profile,
+            glucose: glucose,
+            glucoseFast: glucoseFast,
+            iob: iob,
+            autosens: autosens,
+            pumpHistory: pumpHistory,
+            clock: clock
+        )
+    }
+
     // MARK: - Not ported
 
     func autotune(
@@ -126,18 +148,6 @@ struct SwiftOrefEngine: OrefEngine {
         clock _: Date
     ) throws -> Suggestion {
         throw OrefCoreError.notImplemented(function: "determineBasal")
-    }
-
-    func autosISF(
-        profile _: Profile,
-        glucose _: [OrefGlucoseRecord],
-        glucoseFast _: [OrefGlucoseRecord]?,
-        iob _: [IOBEntry],
-        autosens _: Autosens?,
-        pumpHistory _: [PumpHistoryEvent],
-        clock _: Date
-    ) throws -> Profile {
-        throw OrefCoreError.notImplemented(function: "autosISF")
     }
 
     func middleware(

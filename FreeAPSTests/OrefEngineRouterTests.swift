@@ -44,6 +44,8 @@ final class OrefEngineRouterTests: XCTestCase {
         var iob: @Sendable() throws -> [IOBEntry] = { [] }
         var meal: @Sendable() throws -> RecentCarbs = { OrefEngineRouterTests.recentCarbs }
         var autosens: @Sendable() throws -> Autosens = { Autosens(ratio: 1, newisf: nil) }
+        /// nil: `otherProfile`
+        var autoISF: (@Sendable() throws -> Profile)?
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -105,7 +107,7 @@ final class OrefEngineRouterTests: XCTestCase {
             iob _: [IOBEntry], autosens _: Autosens?, pumpHistory _: [PumpHistoryEvent], clock _: Date
         ) async throws -> Profile {
             calls.add("autosISF")
-            return otherProfile
+            return try autoISF?() ?? otherProfile
         }
 
         func middleware(
@@ -383,6 +385,57 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(lhs.timestamp, rhs.timestamp, file: file, line: line)
     }
 
+    private func setAutoISFMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.autoISF")
+    }
+
+    /// Profile A with an Auto ISF answer written.
+    private func autoISFResult(ratio: Double = 1.15, reasons: String = "bg 1.15, pp 1, dura 1, acce 1") -> Profile {
+        var profile: Profile = profileA
+        profile.iaps.autoisf = true
+        profile.aisf = ratio
+        profile.oldISF = 50
+        profile.microbolusAllowed = true
+        profile.smbDeliveryRatio = 0.65
+        profile.maxSMBBasalMinutes = 45
+        profile.autoISFString = "Auto ISF ratio 1.15."
+        profile.autoISFReasons = reasons
+        return profile
+    }
+
+    private func autoISFEngine(_ autoISF: @escaping @Sendable() throws -> Profile) -> FakeEngine {
+        FakeEngine(
+            profile: { _ in throw FakeError(description: "not a profile call") }, otherProfile: profileB,
+            autoISF: autoISF
+        )
+    }
+
+    private func autoISF(from engine: any OrefEngine) async throws -> Profile {
+        try await engine.autosISF(
+            profile: profileA, glucose: [], glucoseFast: nil, iob: [], autosens: nil, pumpHistory: [],
+            clock: Self.clock
+        )
+    }
+
+    /// `Profile` is not `Equatable`: the two are compared as JSON, exactly.
+    private func assertSameProfile(
+        _ lhs: Profile,
+        _ rhs: Profile,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let comparison = JSONComparison(tolerance: .absolute(0), dateTolerance: 0)
+        XCTAssertEqual(try comparison.differences(lhs, rhs, encoder: JSONCoding.encoder), [], file: file, line: line)
+    }
+
+    /// A one-entry basal schedule as the app reads it from JSON holding `rate`'s digits.
+    private static func basalSchedule(readFrom rate: String) throws -> [BasalProfileEntry] {
+        let json = #"[{"start":"00:00:00","minutes":0,"rate":\#(rate)}]"#
+        return try JSONCoding.decoder.decode([BasalProfileEntry].self, from: Data(json.utf8))
+    }
+
+    private static func decimal(_ text: String) throws -> Decimal { try XCTUnwrap(Decimal(string: text)) }
+
     private func router(_ javascript: FakeEngine, _ swift: FakeEngine) -> OrefEngineRouter {
         let lines: Calls = routeLines
         return OrefEngineRouter(
@@ -412,7 +465,8 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(OrefFunction.iob.defaultsKey, "oref.implementation.iob")
         XCTAssertEqual(OrefFunction.meal.defaultsKey, "oref.implementation.meal")
         XCTAssertEqual(OrefFunction.autosens.defaultsKey, "oref.implementation.autosens")
-        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal, .autosens])
+        XCTAssertEqual(OrefFunction.autoISF.defaultsKey, "oref.implementation.autoISF")
+        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal, .autosens, .autoISF])
         XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
     }
 
@@ -1203,6 +1257,201 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(try paths(Autosens(ratio: 0.97, newisf: 52, timestamp: Self.clock)), ["timestamp"])
     }
 
+    // MARK: - Auto ISF
+
+    func testAutoISFDefaultModeCallsOnlyJavaScript() async throws {
+        let expected = autoISFResult()
+        let javascript = autoISFEngine { expected }
+        let other = autoISFResult(ratio: 1.2)
+        let swift = autoISFEngine { other }
+
+        let result = try await autoISF(from: router(javascript, swift))
+
+        try assertSameProfile(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["autosISF"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    /// Each function has its own stored choice.
+    func testAutoISFIsNotRoutedByTheOtherFunctionsChoices() async throws {
+        setMode("swift")
+        setIOBMode("both")
+        setMealMode("swift")
+        setAutosensMode("both")
+        let expected = autoISFResult()
+        let javascript = autoISFEngine { expected }
+        let other = autoISFResult(ratio: 1.2)
+        let swift = autoISFEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autoISF), .javascript)
+        _ = try await autoISF(from: router)
+
+        XCTAssertEqual(javascript.calls.all, ["autosISF"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    func testAutoISFSwiftModeCallsOnlySwiftAndLogsTheRoute() async throws {
+        setAutoISFMode("swift")
+        let expected = autoISFResult(ratio: 1.2)
+        let other = autoISFResult()
+        let javascript = autoISFEngine { other }
+        let swift = autoISFEngine { expected }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autoISF), .swift)
+        let result = try await autoISF(from: router)
+
+        try assertSameProfile(result, expected)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["autosISF"])
+        XCTAssertEqual(routeLines.all, ["oref autoISF: swift"])
+        try await assertNoShadow()
+    }
+
+    func testAutoISFBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setAutoISFMode("both")
+        let expected = autoISFResult()
+        let javascript = autoISFEngine { expected }
+        let same = autoISFResult()
+        let swift = autoISFEngine { same }
+
+        let result = try await autoISF(from: router(javascript, swift))
+
+        try assertSameProfile(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .autoISF)
+        XCTAssertEqual(report.outcome, .match)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertNil(report.detail)
+        XCTAssertTrue(report.message.hasPrefix("oref shadow autoISF: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
+        XCTAssertEqual(javascript.calls.all, ["autosISF"])
+        XCTAssertEqual(swift.calls.all, ["autosISF"])
+    }
+
+    func testAutoISFBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setAutoISFMode("both")
+        let expected = autoISFResult()
+        let javascript = autoISFEngine { expected }
+        let other = autoISFResult(ratio: 1.2)
+        let swift = autoISFEngine { other }
+
+        let result = try await autoISF(from: router(javascript, swift))
+
+        try assertSameProfile(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences, [JSONDifference(path: "aisf", lhs: "1.15", rhs: "1.2")])
+        XCTAssertTrue(report.message.contains("aisf: 1.15 ≠ 1.2"), report.message)
+        XCTAssertEqual(swift.calls.all, ["autosISF"])
+    }
+
+    /// JavaScript's `1.005` is held as `1.0049999999999997952`, read through a `Double`; Swift keeps the input's
+    /// `1.005`. Only Swift's result is changed for the comparison: the router still returns it as it is.
+    func testAutoISFBothMatchesABasalRateTheAppReadsThroughADouble() async throws {
+        setAutoISFMode("both")
+        var expected = autoISFResult()
+        expected.basalProfile = try Self.basalSchedule(readFrom: "1.005")
+        var other = autoISFResult()
+        other.basalProfile = try [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: Self.decimal("1.005"))]
+        XCTAssertNotEqual(expected.basalProfile, other.basalProfile)
+        let javascript = autoISFEngine { [expected] in expected }
+        let swift = autoISFEngine { [other] in other }
+
+        let result = try await autoISF(from: router(javascript, swift))
+        try assertSameProfile(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
+
+        setAutoISFMode("swift")
+        let swiftResult = try await autoISF(from: router(javascript, swift))
+        XCTAssertEqual(swiftResult.basalProfile, other.basalProfile)
+    }
+
+    func testAutoISFBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setAutoISFMode("both")
+        let expected = autoISFResult()
+        let javascript = autoISFEngine { expected }
+        let swift = autoISFEngine { throw IAPSAutoISFError.notANumber(field: "smb_delivery_ratio") }
+
+        let result = try await autoISF(from: router(javascript, swift))
+
+        try assertSameProfile(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, IAPSAutoISFError.notANumber(field: "smb_delivery_ratio").description)
+        XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["autosISF"])
+    }
+
+    /// JavaScript's result against Swift's as the router compares them: the smallest change of a number, in
+    /// either direction, and any change of a text or flag is a difference. A basal rate differs only where a
+    /// `Double` does.
+    func testAutoISFComparisonIsExact() throws {
+        let base = autoISFResult()
+        func changedPaths(_ javascript: Profile, _ change: (inout Profile) throws -> Void) throws -> [String] {
+            var swift = javascript
+            try change(&swift)
+            let compared = try OrefEngineRouter.autoISFAsRead(swift)
+            let comparison = OrefEngineRouter.autoISFComparison
+            let forward = try comparison.differences(javascript, compared, encoder: JSONCoding.encoder)
+            let backward = try comparison.differences(compared, javascript, encoder: JSONCoding.encoder)
+            XCTAssertEqual(forward.map(\.path), backward.map(\.path))
+            return forward.map(\.path)
+        }
+        func paths(_ change: (inout Profile) throws -> Void) throws -> [String] {
+            try changedPaths(base, change)
+        }
+
+        XCTAssertEqual(try paths { _ in }, [])
+        let numbers: [(path: String, keyPath: WritableKeyPath<Profile, Double>)] = [
+            ("smb_delivery_ratio", \.smbDeliveryRatio), ("maxSMBBasalMinutes", \.maxSMBBasalMinutes),
+            ("maxUAMSMBBasalMinutes", \.maxUAMSMBBasalMinutes), ("sens", \.sens), ("current_basal", \.currentBasal)
+        ]
+        for (path, keyPath) in numbers {
+            XCTAssertEqual(try paths { $0[keyPath: keyPath] = $0[keyPath: keyPath].nextUp }, [path], path)
+            XCTAssertEqual(try paths { $0[keyPath: keyPath] = $0[keyPath: keyPath].nextDown }, [path], path)
+        }
+        let ratio = try XCTUnwrap(base.aisf)
+        XCTAssertEqual(try paths { $0.aisf = ratio.nextUp }, ["aisf"])
+        XCTAssertEqual(try paths { $0.aisf = ratio.nextDown }, ["aisf"])
+        XCTAssertEqual(try paths { $0.aisf = nil }, ["aisf"])
+        let oldISF = try XCTUnwrap(base.oldISF)
+        XCTAssertEqual(try paths { $0.oldISF = oldISF.nextUp }, ["old_isf"])
+        XCTAssertEqual(try paths { $0.basalRate = 0.8 }, ["basal_rate"])
+        XCTAssertEqual(try paths { $0.setBasal = true }, ["set_basal"])
+        XCTAssertEqual(try paths { $0.microbolusAllowed = false }, ["microbolusAllowed"])
+        XCTAssertEqual(try paths { $0.iaps.autoisf = false }, ["iaps.autoisf"])
+
+        XCTAssertEqual(try paths { $0.autoISFReasons = "bg 1.15, pp 1, dura 1, acce 1.01" }, ["autoISFreasons"])
+        XCTAssertEqual(try paths { $0.autoISFReasons = nil }, ["autoISFreasons"])
+        XCTAssertEqual(try paths { $0.autoISFString = "Auto ISF ratio 1.15" }, ["autoISFstring"])
+
+        // a rate JavaScript's answer holds as read through a `Double`, against Swift's digits
+        var javascript = base
+        javascript.basalProfile = try Self.basalSchedule(readFrom: "1.005")
+        func rate(_ text: String) throws -> [BasalProfileEntry] {
+            try [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: Self.decimal(text))]
+        }
+        XCTAssertEqual(try changedPaths(javascript) { $0.basalProfile = try rate("1.005") }, [])
+        // the next `Double` up, and a pump step
+        XCTAssertEqual(
+            try changedPaths(javascript) { $0.basalProfile = try rate("1.0050000000000001") },
+            ["basalprofile[0].rate"]
+        )
+        XCTAssertEqual(try changedPaths(javascript) { $0.basalProfile = try rate("1.006") }, ["basalprofile[0].rate"])
+        // compared as they are, the two representations of 1.005 differ
+        var swift = javascript
+        swift.basalProfile = try rate("1.005")
+        let unread = try OrefEngineRouter.autoISFComparison.differences(javascript, swift, encoder: JSONCoding.encoder)
+        XCTAssertEqual(unread.map(\.path), ["basalprofile[0].rate"])
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
@@ -1223,10 +1472,6 @@ final class OrefEngineRouterTests: XCTestCase {
                 profile: profileA, glucose: [], pumpHistory: [], currentTemp: temp, iob: [], autosens: nil,
                 meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
             )
-            _ = try await router.autosISF(
-                profile: profileA, glucose: [], glucoseFast: nil, iob: [], autosens: nil, pumpHistory: [],
-                clock: Self.clock
-            )
             _ = try await router.middleware(
                 middlewareFunction: "", glucose: [], currentTemp: temp, iob: [], profile: profileA, autosens: nil,
                 meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
@@ -1234,7 +1479,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
             XCTAssertEqual(
                 javascript.calls.all,
-                ["autotune", "determineBasal", "autosISF", "middleware"],
+                ["autotune", "determineBasal", "middleware"],
                 mode ?? "nil"
             )
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
@@ -1339,7 +1584,8 @@ final class OrefEngineRouterTests: XCTestCase {
     /// Every routable function must be ported. A new `OrefFunction` case needs a call here whose inputs reach
     /// the core: a wrapper may answer without it. Autosens gives ratio 1 below 72 glucose records, so its call
     /// must pass `Self.glucose(count: Self.autosensGlucoseCount)`, never `[]`; meal throws for an empty basal
-    /// schedule before the core, so its call passes the profile's.
+    /// schedule before the core, so its call passes the profile's; Auto ISF answers "Auto ISF Disabled" without
+    /// the core when it is off in the profile, so its call turns it on (`autoISFInputs`).
     func testRealSwiftImplementationImplementsEveryRoutableFunction() async throws {
         let engine: any OrefEngine = SwiftOrefEngine()
         let carbs = CarbsEntry(
@@ -1368,9 +1614,52 @@ final class OrefEngineRouterTests: XCTestCase {
                         pumpHistory: [bolus], basalProfile: profileA.basalProfile, carbs: [carbs], tempTargets: [],
                         clock: Self.clock
                     )
+                case .autoISF:
+                    let (profile, glucose, iob, autosens) = autoISFInputs()
+                    _ = try await engine.autosISF(
+                        profile: profile, glucose: glucose, glucoseFast: nil, iob: iob, autosens: autosens,
+                        pumpHistory: [], clock: Self.clock
+                    )
                 }
             }
         }
+    }
+
+    /// Profile A with Auto ISF on, 2 h of readings, an IOB entry and an autosens ratio: what takes the stage to
+    /// its core.
+    private func autoISFInputs() -> (Profile, [OrefGlucoseRecord], [IOBEntry], Autosens) {
+        var profile: Profile = profileA
+        profile.iaps.autoisf = true
+        return (profile, Self.glucose(count: 24), [Self.iobEntry()], Autosens(ratio: 1, newisf: nil))
+    }
+
+    func testRealSwiftImplementationAppliesAutoISF() async throws {
+        let (profile, glucose, iob, autosens) = autoISFInputs()
+        let result = try await SwiftOrefEngine().autosISF(
+            profile: profile, glucose: glucose, glucoseFast: nil, iob: iob, autosens: autosens, pumpHistory: [],
+            clock: Self.clock
+        )
+
+        XCTAssertNotNil(result.aisf)
+        XCTAssertEqual(result.oldISF, 50)
+        XCTAssertNotNil(result.autoISFString)
+        XCTAssertNotEqual(result.autoISFReasons, "Auto ISF Disabled")
+
+        // and through the router, against a JavaScript that agrees as the app reads it
+        setAutoISFMode("both")
+        let read = try JSONCoding.decoder.decode(Profile.self, from: JSONCoding.encoder.encode(result))
+        let router = OrefEngineRouter(
+            javascript: autoISFEngine { read },
+            swift: SwiftOrefEngine(),
+            defaults: defaults,
+            reporter: reports.reporter
+        )
+        _ = try await router.autosISF(
+            profile: profile, glucose: glucose, glucoseFast: nil, iob: iob, autosens: autosens, pumpHistory: [],
+            clock: Self.clock
+        )
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
     }
 
     /// The guard above, over a core that is a stub: the synthetic glucose gets past the wrapper to it, and its
