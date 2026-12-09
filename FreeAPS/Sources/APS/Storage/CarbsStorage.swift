@@ -17,6 +17,9 @@ actor BaseCarbsStorage: CarbsStorage, AppService {
     private let appCoordinator: AppCoordinator
     private let coreDataStorage = CoreDataStorage()
 
+    /// Last "Carb entry stored" line written, so a repeated store of the same entry is logged once.
+    private var lastLoggedCarbEntry: String?
+
     init(
         storage: FileStorage,
         settingsManager: SettingsManager,
@@ -155,6 +158,22 @@ actor BaseCarbsStorage: CarbsStorage, AppService {
                         .sorted { $0.createdAt > $1.createdAt }
                 }
             } else {
+                // A noted entry gets its own log line. The oref "Carb entry" line carries only time
+                // and grams, so the note, who entered it and the fat/protein of the same meal would
+                // otherwise not be in the log. An entry without a note adds nothing and is skipped.
+                let note = (onlyCarbs.note ?? "")
+                    .components(separatedBy: .newlines).joined(separator: " ")
+                    .trimmingCharacters(in: .whitespaces)
+                if !note.isEmpty {
+                    let when = (onlyCarbs.actualDate ?? creationDate).formatted(.iso8601WithFractionalSeconds)
+                    let line = "Carb entry stored \(when), carbs: \(onlyCarbs.carbs), fat: \(fat), protein: \(protein), " +
+                        "entered by: \(onlyCarbs.enteredBy ?? ""), note: \(note)"
+                    // The Nightscout fetch hands a lone remote entry back every minute. Log it once.
+                    if line != lastLoggedCarbEntry {
+                        lastLoggedCarbEntry = line
+                        debug(.default, line)
+                    }
+                }
                 uniqEvents = await self.storage.appendAndModify([onlyCarbs], to: file, uniqBy: \.id) {
                     $0
                         .filter { $0.createdAt.addingTimeInterval(.hours(24)) > now }
