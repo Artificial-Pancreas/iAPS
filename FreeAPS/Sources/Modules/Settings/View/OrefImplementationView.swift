@@ -46,6 +46,7 @@ private extension OrefFunction {
         case .autosens: "Autosens"
         case .autoISF: "Auto ISF"
         case .determineBasal: "Determine basal"
+        case .autotune: "Autotune"
         }
     }
 }

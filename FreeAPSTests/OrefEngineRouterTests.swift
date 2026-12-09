@@ -34,8 +34,17 @@ final class OrefEngineRouterTests: XCTestCase {
         var all: [String] { names.withLock { $0 } }
     }
 
-    private struct FakeEngine: OrefEngine {
+    private final class Instants: Sendable {
+        private let dates = OSAllocatedUnfairLock(initialState: [Date]())
+
+        func add(_ date: Date) { dates.withLock { $0.append(date) } }
+        var all: [Date] { dates.withLock { $0 } }
+    }
+
+    private struct FakeEngine: OrefEngine, OrefAutotuneAtTime {
         let calls = Calls()
+        /// autotune: the time it is called at without one, the time it is given otherwise
+        let autotuneTimes = Instants()
         var profile: @Sendable(_ clock: Date) throws -> Profile
         /// what every other function that returns a profile gives
         var otherProfile: Profile
@@ -47,6 +56,8 @@ final class OrefEngineRouterTests: XCTestCase {
         /// nil: `otherProfile`
         var autoISF: (@Sendable() throws -> Profile)?
         var determineBasal: @Sendable() throws -> Suggestion = { OrefEngineRouterTests.suggestion() }
+        /// nil: `otherProfile`
+        var autotune: (@Sendable() throws -> Profile)?
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -80,7 +91,18 @@ final class OrefEngineRouterTests: XCTestCase {
             tuneInsulinCurve _: Bool, previousAutotuneResult _: Profile
         ) async throws -> Profile {
             calls.add("autotune")
-            return otherProfile
+            autotuneTimes.add(Date())
+            return try autotune?() ?? otherProfile
+        }
+
+        func autotune(
+            profile _: Profile, pumpProfile _: Profile, pumpHistory _: [PumpHistoryEvent],
+            glucose _: [OrefGlucoseRecord], carbs _: [CarbsEntry], categorizeUamAsBasal _: Bool,
+            tuneInsulinCurve _: Bool, previousAutotuneResult _: Profile, now: Date
+        ) async throws -> Profile {
+            calls.add("autotune")
+            autotuneTimes.add(now)
+            return try autotune?() ?? otherProfile
         }
 
         func determineBasal(
@@ -462,6 +484,54 @@ final class OrefEngineRouterTests: XCTestCase {
         )
     }
 
+    private func setAutotuneMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.autotune")
+    }
+
+    /// Hourly basals as the app reads them from JSON: each rate the `Decimal` of its `Double`.
+    private static func hourlyBasals(_ rates: [Double]) -> [BasalProfileEntry] {
+        rates.enumerated().map { hour, rate in
+            BasalProfileEntry(
+                start: String(format: "%02d:00:00", hour), minutes: hour * 60, rate: Decimal(floatLiteral: rate)
+            )
+        }
+    }
+
+    private static func sensitivities(_ sensitivity: Decimal) -> InsulinSensitivities {
+        InsulinSensitivities(
+            units: .mgdL, userPreferredUnits: .mgdL,
+            sensitivities: [InsulinSensitivityEntry(sensitivity: sensitivity, offset: 0, start: "00:00:00")]
+        )
+    }
+
+    /// Profile A as tuned: 24 hourly basals, the ISF and the carb ratio.
+    private func autotuneResult(
+        rates: [Double] = Array(repeating: 1.25, count: 24),
+        sensitivity: Double = 47.5,
+        carbRatio: Double = 9.25
+    ) -> Profile {
+        var profile: Profile = profileA
+        profile.basalProfile = Self.hourlyBasals(rates)
+        profile.isfProfile = Self.sensitivities(Decimal(sensitivity))
+        profile.sens = sensitivity
+        profile.carbRatio = carbRatio
+        return profile
+    }
+
+    private func autotuneEngine(_ autotune: @escaping @Sendable() throws -> Profile) -> FakeEngine {
+        FakeEngine(
+            profile: { _ in throw FakeError(description: "not a profile call") }, otherProfile: profileB,
+            autotune: autotune
+        )
+    }
+
+    private func autotune(from engine: any OrefEngine) async throws -> Profile {
+        try await engine.autotune(
+            profile: profileA, pumpProfile: profileA, pumpHistory: [], glucose: [], carbs: [],
+            categorizeUamAsBasal: false, tuneInsulinCurve: false, previousAutotuneResult: profileA
+        )
+    }
+
     /// `Profile` is not `Equatable`: the two are compared as JSON, exactly.
     private func assertSameProfile(
         _ lhs: Profile,
@@ -512,7 +582,11 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(OrefFunction.autosens.defaultsKey, "oref.implementation.autosens")
         XCTAssertEqual(OrefFunction.autoISF.defaultsKey, "oref.implementation.autoISF")
         XCTAssertEqual(OrefFunction.determineBasal.defaultsKey, "oref.implementation.determineBasal")
-        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal, .autosens, .autoISF, .determineBasal])
+        XCTAssertEqual(OrefFunction.autotune.defaultsKey, "oref.implementation.autotune")
+        XCTAssertEqual(
+            OrefFunction.allCases,
+            [.profile, .iob, .meal, .autosens, .autoISF, .determineBasal, .autotune]
+        )
         XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
     }
 
@@ -1734,6 +1808,253 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(try paths(other), ["timestamp"])
     }
 
+    // MARK: - Autotune
+
+    func testAutotuneDefaultModeCallsOnlyJavaScript() async throws {
+        let expected = autotuneResult()
+        let javascript = autotuneEngine { expected }
+        let other = autotuneResult(carbRatio: 9.5)
+        let swift = autotuneEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autotune), .javascript)
+        let result = try await autotune(from: router)
+
+        try assertSameProfile(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["autotune"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    /// Each function has its own stored choice.
+    func testAutotuneIsNotRoutedByTheOtherFunctionsChoices() async throws {
+        setMode("swift")
+        setIOBMode("both")
+        setMealMode("swift")
+        setAutosensMode("both")
+        setAutoISFMode("swift")
+        setDetermineBasalMode("both")
+        let expected = autotuneResult()
+        let javascript = autotuneEngine { expected }
+        let other = autotuneResult(carbRatio: 9.5)
+        let swift = autotuneEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autotune), .javascript)
+        let result = try await autotune(from: router)
+
+        try assertSameProfile(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["autotune"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    func testAutotuneSwiftModeCallsOnlySwiftAndLogsTheRoute() async throws {
+        setAutotuneMode("swift")
+        let expected = autotuneResult(carbRatio: 9.5)
+        let other = autotuneResult()
+        let javascript = autotuneEngine { other }
+        let swift = autotuneEngine { expected }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autotune), .swift)
+        let result = try await autotune(from: router)
+
+        try assertSameProfile(result, expected)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["autotune"])
+        XCTAssertEqual(routeLines.all, ["oref autotune: swift"])
+        try await assertNoShadow()
+    }
+
+    func testAutotuneBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setAutotuneMode("both")
+        let expected = autotuneResult()
+        let javascript = autotuneEngine { expected }
+        let same = autotuneResult()
+        let swift = autotuneEngine { same }
+
+        let result = try await autotune(from: router(javascript, swift))
+
+        try assertSameProfile(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .autotune)
+        XCTAssertEqual(report.outcome, .match, report.message)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertNil(report.detail)
+        XCTAssertTrue(report.message.hasPrefix("oref shadow autotune: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
+        XCTAssertEqual(javascript.calls.all, ["autotune"])
+        XCTAssertEqual(swift.calls.all, ["autotune"])
+    }
+
+    /// A differing basal rate, ISF or carb ratio is a mismatch at its paths; JavaScript's result is returned
+    /// each time.
+    func testAutotuneBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setAutotuneMode("both")
+        let expected = autotuneResult()
+        var rates = Array(repeating: 1.25, count: 24)
+        rates[3] = 1.5
+        let cases: [(label: String, swift: Profile, differences: [JSONDifference])] = [
+            (
+                "rate",
+                autotuneResult(rates: rates),
+                [JSONDifference(path: "basalprofile[3].rate", lhs: "1.25", rhs: "1.5")]
+            ),
+            (
+                "ISF",
+                autotuneResult(sensitivity: 45),
+                [
+                    JSONDifference(path: "isfProfile.sensitivities[0].sensitivity", lhs: "47.5", rhs: "45"),
+                    JSONDifference(path: "sens", lhs: "47.5", rhs: "45")
+                ]
+            ),
+            (
+                "carb ratio",
+                autotuneResult(carbRatio: 9.5),
+                [JSONDifference(path: "carb_ratio", lhs: "9.25", rhs: "9.5")]
+            )
+        ]
+        for (label, other, differences) in cases {
+            reports = Reports()
+            let javascript = autotuneEngine { expected }
+            let swift = autotuneEngine { other }
+
+            let result = try await autotune(from: router(javascript, swift))
+
+            try assertSameProfile(result, expected)
+            let report = try await shadowReport()
+            XCTAssertEqual(report.function, .autotune, label)
+            XCTAssertEqual(report.outcome, .mismatch, label)
+            XCTAssertEqual(report.differences, differences, label)
+            XCTAssertTrue(report.message.contains(differences[0].description), report.message)
+            XCTAssertEqual(swift.calls.all, ["autotune"], label)
+        }
+    }
+
+    func testAutotuneBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setAutotuneMode("both")
+        let expected = autotuneResult()
+        let javascript = autotuneEngine { expected }
+        let swift = autotuneEngine { throw IAPSAutotuneError.notANumber(field: "carb_ratio") }
+
+        let result = try await autotune(from: router(javascript, swift))
+
+        try assertSameProfile(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, IAPSAutotuneError.notANumber(field: "carb_ratio").description)
+        XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["autotune"])
+    }
+
+    func testAutotuneBothRethrowsTheJavaScriptError() async throws {
+        setAutotuneMode("both")
+        let javascript = autotuneEngine { throw FakeError(description: "script failed") }
+        let other = autotuneResult()
+        let swift = autotuneEngine { other }
+
+        do {
+            _ = try await autotune(from: router(javascript, swift))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? FakeError)?.description, "script failed")
+        }
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .javascriptFailed)
+        XCTAssertEqual(report.javascriptError, "script failed")
+        XCTAssertNil(report.swiftError)
+        XCTAssertEqual(swift.calls.all, ["autotune"])
+    }
+
+    /// Swift is given the instant the router takes before it calls JavaScript, not a time of its own read
+    /// after JavaScript has answered.
+    func testAutotuneBothGivesSwiftTheInstantTakenBeforeJavaScript() async throws {
+        setAutotuneMode("both")
+        let expected = autotuneResult()
+        let javascript = autotuneEngine {
+            // JavaScript takes a while: a time Swift read itself would be well after it was called
+            Thread.sleep(forTimeInterval: 0.05)
+            return expected
+        }
+        let same = autotuneResult()
+        let swift = autotuneEngine { same }
+
+        let before = Date()
+        _ = try await autotune(from: router(javascript, swift))
+        let report = try await shadowReport()
+
+        XCTAssertEqual(report.outcome, .match, report.message)
+        let called = javascript.autotuneTimes.all
+        let given = swift.autotuneTimes.all
+        XCTAssertEqual(called.count, 1)
+        XCTAssertEqual(given.count, 1)
+        let calledAt = try XCTUnwrap(called.first)
+        let givenNow = try XCTUnwrap(given.first)
+        XCTAssertLessThanOrEqual(before, givenNow)
+        XCTAssertLessThanOrEqual(givenNow, calledAt)
+
+        // Swift alone is given the instant too
+        setAutotuneMode("swift")
+        let beforeSwift = Date()
+        _ = try await autotune(from: router(javascript, swift))
+        let afterSwift = Date()
+        let swiftNow = try XCTUnwrap(swift.autotuneTimes.all.last)
+        XCTAssertEqual(swift.autotuneTimes.all.count, 2)
+        XCTAssertLessThanOrEqual(beforeSwift, swiftNow)
+        XCTAssertLessThanOrEqual(swiftNow, afterSwift)
+    }
+
+    /// JavaScript's result against Swift's as the router compares them: the smallest change of a tuned number,
+    /// in either direction, and a change of the curve flag or of the number of basals is a difference. A tuned
+    /// rate the app reads from JavaScript's digits is the one Swift holds for the same `Double`.
+    func testAutotuneComparisonIsExact() throws {
+        let base = autotuneResult()
+        func paths(_ change: (inout Profile) throws -> Void) throws -> [String] {
+            var swift = base
+            try change(&swift)
+            let comparison = OrefEngineRouter.autotuneComparison
+            let forward = try comparison.differences(base, swift, encoder: JSONCoding.encoder)
+            let backward = try comparison.differences(swift, base, encoder: JSONCoding.encoder)
+            XCTAssertEqual(forward.map(\.path), backward.map(\.path))
+            return forward.map(\.path)
+        }
+
+        XCTAssertEqual(try paths { _ in }, [])
+        let numbers: [(path: String, keyPath: WritableKeyPath<Profile, Double>)] = [
+            ("sens", \.sens), ("carb_ratio", \.carbRatio), ("dia", \.dia), ("insulinPeakTime", \.insulinPeakTime)
+        ]
+        for (path, keyPath) in numbers {
+            XCTAssertEqual(try paths { $0[keyPath: keyPath] = $0[keyPath: keyPath].nextUp }, [path], path)
+            XCTAssertEqual(try paths { $0[keyPath: keyPath] = $0[keyPath: keyPath].nextDown }, [path], path)
+        }
+        XCTAssertEqual(try paths { $0.useCustomPeakTime.toggle() }, ["useCustomPeakTime"])
+
+        // the digits of the next `Double` up and down
+        for rate in [Double(1.25).nextUp, Double(1.25).nextDown] {
+            let digits = try Self.decimal(rate.description)
+            XCTAssertEqual(
+                try paths { $0.basalProfile[5] = BasalProfileEntry(start: "05:00:00", minutes: 300, rate: digits) },
+                ["basalprofile[5].rate"],
+                rate.description
+            )
+        }
+        for sensitivity in [Double(47.5).nextUp, Double(47.5).nextDown] {
+            let digits = try Self.decimal(sensitivity.description)
+            XCTAssertEqual(
+                try paths { $0.isfProfile = Self.sensitivities(digits) },
+                ["isfProfile.sensitivities[0].sensitivity"],
+                sensitivity.description
+            )
+        }
+        XCTAssertEqual(try paths { $0.basalProfile.removeLast() }, ["basalprofile"])
+
+        // JavaScript's `1.005`, read through a `Double`, is what Swift holds for that `Double`
+        XCTAssertEqual(try Self.basalSchedule(readFrom: "1.005"), Self.hourlyBasals([1.005]))
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
@@ -1746,16 +2067,12 @@ final class OrefEngineRouterTests: XCTestCase {
             let swift = swiftEngine { [profileA] _ in profileA! }
             let router = router(javascript, swift)
 
-            _ = try await router.autotune(
-                profile: profileA, pumpProfile: profileA, pumpHistory: [], glucose: [], carbs: [],
-                categorizeUamAsBasal: false, tuneInsulinCurve: false, previousAutotuneResult: profileA
-            )
             _ = try await router.middleware(
                 middlewareFunction: "", glucose: [], currentTemp: temp, iob: [], profile: profileA, autosens: nil,
                 meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
             )
 
-            XCTAssertEqual(javascript.calls.all, ["autotune", "middleware"], mode ?? "nil")
+            XCTAssertEqual(javascript.calls.all, ["middleware"], mode ?? "nil")
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
         }
         XCTAssertEqual(routeLines.all, [])
@@ -1861,7 +2178,8 @@ final class OrefEngineRouterTests: XCTestCase {
     /// schedule before the core, so its call passes the profile's; Auto ISF answers "Auto ISF Disabled" without
     /// the core when it is off in the profile, so its call turns it on (`autoISFInputs`); determine basal stops
     /// before its predictions with fewer than 2 IOB entries, so its call passes the IOB stage's
-    /// (`determineBasalInputs`).
+    /// (`determineBasalInputs`); autotune throws without readings, so its call passes some, with pump history and
+    /// carbs to categorise them by (`autotuneInputs`).
     func testRealSwiftImplementationImplementsEveryRoutableFunction() async throws {
         let engine: any OrefEngine = SwiftOrefEngine()
         let carbs = CarbsEntry(
@@ -1903,9 +2221,66 @@ final class OrefEngineRouterTests: XCTestCase {
                         iob: inputs.iob, autosens: inputs.autosens, meal: inputs.meal, microBolusAllowed: true,
                         reservoir: 100, clock: Self.clock
                     )
+                case .autotune:
+                    let inputs = autotuneInputs()
+                    _ = try await engine.autotune(
+                        profile: inputs.profile, pumpProfile: inputs.profile, pumpHistory: inputs.pumpHistory,
+                        glucose: inputs.glucose, carbs: inputs.carbs, categorizeUamAsBasal: false,
+                        tuneInsulinCurve: false, previousAutotuneResult: inputs.profile
+                    )
                 }
             }
         }
+    }
+
+    /// Profile A as the loop's and the pump's profile and as the previous result, 6 h of readings, a bolus and a
+    /// temp basal before them, a carb entry an hour ago: what takes autotune to its core.
+    private func autotuneInputs()
+        -> (profile: Profile, pumpHistory: [PumpHistoryEvent], glucose: [OrefGlucoseRecord], carbs: [CarbsEntry])
+    {
+        let tempStart = Self.clock.addingTimeInterval(-5400)
+        let pumpHistory = [
+            PumpHistoryEvent(id: "tempDuration", type: .tempBasalDuration, timestamp: tempStart, durationMin: 30),
+            PumpHistoryEvent(id: "temp", type: .tempBasal, timestamp: tempStart, rate: 1.5, temp: .absolute),
+            PumpHistoryEvent(
+                id: "bolus", type: .bolus, timestamp: Self.clock.addingTimeInterval(-7200), amount: 1, duration: 0
+            )
+        ]
+        let carbs = CarbsEntry(
+            id: "carbs", createdAt: Self.clock.addingTimeInterval(-3600), actualDate: nil, carbs: 30, fat: nil,
+            protein: nil, fiber: nil, note: nil, enteredBy: nil, isFPU: nil
+        )
+        return (profileA, pumpHistory, Self.glucose(count: 72), [carbs])
+    }
+
+    func testRealSwiftImplementationTunes() async throws {
+        let inputs = autotuneInputs()
+        func tune(_ engine: any OrefEngine) async throws -> Profile {
+            try await engine.autotune(
+                profile: inputs.profile, pumpProfile: inputs.profile, pumpHistory: inputs.pumpHistory,
+                glucose: inputs.glucose, carbs: inputs.carbs, categorizeUamAsBasal: false, tuneInsulinCurve: false,
+                previousAutotuneResult: inputs.profile
+            )
+        }
+        let result = try await tune(SwiftOrefEngine())
+
+        XCTAssertEqual(result.basalProfile.map(\.minutes), (0 ..< 24).map { $0 * 60 })
+        XCTAssertGreaterThan(result.sens, 0)
+        XCTAssertGreaterThan(result.carbRatio, 0)
+        XCTAssertEqual(result.dia, inputs.profile.dia)
+
+        // and through the router, against a JavaScript that agrees
+        setAutotuneMode("both")
+        let router = OrefEngineRouter(
+            javascript: autotuneEngine { result },
+            swift: SwiftOrefEngine(),
+            defaults: defaults,
+            reporter: reports.reporter
+        )
+        let returned = try await tune(router)
+        try assertSameProfile(returned, result)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
     }
 
     /// Profile A, 2 h of readings, the IOB the Swift stage gives for a bolus an hour ago (the decision needs 2

@@ -16,8 +16,25 @@ enum OrefFunction: String, Sendable, CaseIterable {
     case autosens
     case autoISF
     case determineBasal
+    case autotune
 
     var defaultsKey: String { "oref.implementation.\(rawValue)" }
+}
+
+/// An engine whose autotune can be given the current time: the instant the insulin of each carb ratio period is
+/// counted up to.
+protocol OrefAutotuneAtTime: Sendable {
+    func autotune(
+        profile: Profile,
+        pumpProfile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        glucose: [OrefGlucoseRecord],
+        carbs: [CarbsEntry],
+        categorizeUamAsBasal: Bool,
+        tuneInsulinCurve: Bool,
+        previousAutotuneResult: Profile,
+        now: Date
+    ) async throws -> Profile
 }
 
 /// What running Swift next to JavaScript (`OrefImplementation.both`) found.
@@ -520,7 +537,18 @@ final class OrefEngineRouter: OrefEngine {
         )
     }
 
-    // MARK: - JavaScript only
+    /// Numbers, texts and flags exactly; dates (`created_at`, `dynamicVariables.date`) within the default 2 ms, as
+    /// a JSON round trip of JavaScript's answer can move one. Swift's answer holds what the app reads from
+    /// JavaScript's JSON: each tuned basal rate is the `Decimal` of its `Double`, as `BasalProfileEntry` reads it,
+    /// and the untuned fields come as they read back from JavaScript; it is compared as it is.
+    ///
+    /// The current time decides the insulin of each carb ratio period, and only that: a pump record later than it
+    /// is left out, a running temp basal ends a minute past it and, with `suspend_zeros_iob`, a running suspension
+    /// at it. Swift is given the instant taken just before JavaScript is called; JavaScript reads its own clock
+    /// later, after categorising the readings. A pump record stamped between the two, or a 0.05 U step of the
+    /// running temp basal that the later end adds, removes or moves across a period's end, changes that period's
+    /// insulin and can make `carb_ratio` a mismatch that is no error.
+    static let autotuneComparison = JSONComparison(tolerance: .absolute(0))
 
     func autotune(
         profile: Profile,
@@ -532,17 +560,52 @@ final class OrefEngineRouter: OrefEngine {
         tuneInsulinCurve: Bool,
         previousAutotuneResult: Profile
     ) async throws -> Profile {
-        try await javascript.autotune(
-            profile: profile,
-            pumpProfile: pumpProfile,
-            pumpHistory: pumpHistory,
-            glucose: glucose,
-            carbs: carbs,
-            categorizeUamAsBasal: categorizeUamAsBasal,
-            tuneInsulinCurve: tuneInsulinCurve,
-            previousAutotuneResult: previousAutotuneResult
+        // the instant Swift tunes at, taken before JavaScript reads its own
+        let now = Date()
+        return try await route(
+            .autotune,
+            comparison: Self.autotuneComparison,
+            javascript: {
+                try await javascript.autotune(
+                    profile: profile,
+                    pumpProfile: pumpProfile,
+                    pumpHistory: pumpHistory,
+                    glucose: glucose,
+                    carbs: carbs,
+                    categorizeUamAsBasal: categorizeUamAsBasal,
+                    tuneInsulinCurve: tuneInsulinCurve,
+                    previousAutotuneResult: previousAutotuneResult
+                )
+            },
+            swift: { [swift] in
+                guard let timed = swift as? any OrefAutotuneAtTime else {
+                    return try await swift.autotune(
+                        profile: profile,
+                        pumpProfile: pumpProfile,
+                        pumpHistory: pumpHistory,
+                        glucose: glucose,
+                        carbs: carbs,
+                        categorizeUamAsBasal: categorizeUamAsBasal,
+                        tuneInsulinCurve: tuneInsulinCurve,
+                        previousAutotuneResult: previousAutotuneResult
+                    )
+                }
+                return try await timed.autotune(
+                    profile: profile,
+                    pumpProfile: pumpProfile,
+                    pumpHistory: pumpHistory,
+                    glucose: glucose,
+                    carbs: carbs,
+                    categorizeUamAsBasal: categorizeUamAsBasal,
+                    tuneInsulinCurve: tuneInsulinCurve,
+                    previousAutotuneResult: previousAutotuneResult,
+                    now: now
+                )
+            }
         )
     }
+
+    // MARK: - JavaScript only
 
     func middleware(
         middlewareFunction: String,

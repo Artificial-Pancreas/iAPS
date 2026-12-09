@@ -2,8 +2,8 @@ import Foundation
 import OrefCore
 import OrefIAPS
 
-/// What is not ported throws `OrefCoreError.notImplemented`, here as in the package.
-struct SwiftOrefEngine: OrefEngine {
+/// Every stage is ported but the middleware, which throws `OrefCoreError.notImplemented`, here as in the package.
+struct SwiftOrefEngine: OrefEngine, OrefAutotuneAtTime {
     func makeProfile(
         preferences: Preferences,
         pumpSettings: PumpSettings,
@@ -149,20 +149,59 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
-    // MARK: - Not ported
-
+    /// `autotune(..., now:)` at the current time.
     func autotune(
-        profile _: Profile,
-        pumpProfile _: Profile,
-        pumpHistory _: [PumpHistoryEvent],
-        glucose _: [OrefGlucoseRecord],
-        carbs _: [CarbsEntry],
-        categorizeUamAsBasal _: Bool,
-        tuneInsulinCurve _: Bool,
-        previousAutotuneResult _: Profile
+        profile: Profile,
+        pumpProfile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        glucose: [OrefGlucoseRecord],
+        carbs: [CarbsEntry],
+        categorizeUamAsBasal: Bool,
+        tuneInsulinCurve: Bool,
+        previousAutotuneResult: Profile
     ) throws -> Profile {
-        throw OrefCoreError.notImplemented(function: "autotune")
+        try autotune(
+            profile: profile,
+            pumpProfile: pumpProfile,
+            pumpHistory: pumpHistory,
+            glucose: glucose,
+            carbs: carbs,
+            categorizeUamAsBasal: categorizeUamAsBasal,
+            tuneInsulinCurve: tuneInsulinCurve,
+            previousAutotuneResult: previousAutotuneResult,
+            now: Date()
+        )
     }
+
+    /// The previous result with its hourly basals, ISF, carb ratio and, when the insulin curve is tuned, insulin
+    /// end time and peak tuned over the readings, in the device's time zone; the rest of it as the app reads it
+    /// back from JavaScript. The insulin of each carb ratio period is counted up to `now`.
+    func autotune(
+        profile: Profile,
+        pumpProfile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        glucose: [OrefGlucoseRecord],
+        carbs: [CarbsEntry],
+        categorizeUamAsBasal: Bool,
+        tuneInsulinCurve: Bool,
+        previousAutotuneResult: Profile,
+        now: Date
+    ) throws -> Profile {
+        try IAPSAlgorithm.autotune(
+            profile: profile,
+            pumpProfile: pumpProfile,
+            pumpHistory: pumpHistory,
+            glucose: glucose,
+            carbs: carbs,
+            categorizeUamAsBasal: categorizeUamAsBasal,
+            tuneInsulinCurve: tuneInsulinCurve,
+            previousAutotuneResult: previousAutotuneResult,
+            now: now,
+            timeZone: .current
+        )
+    }
+
+    // MARK: - Not ported
 
     func middleware(
         middlewareFunction _: String,
