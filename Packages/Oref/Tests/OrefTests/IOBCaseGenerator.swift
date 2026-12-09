@@ -188,10 +188,15 @@ struct IOBCaseGenerator {
 
     private static let rates = "0 0 0 0.05 0.3 0.5 0.85 1 1.2 1.5 2 2.35 3.5 5"
 
-    static func pumpHistory(_ rng: inout SeededGenerator, clock: Date) -> [PumpHistoryEvent] {
+    /// `spans`: the minutes before the clock the history may start, one picked.
+    static func pumpHistory(
+        _ rng: inout SeededGenerator,
+        clock: Date,
+        spans: [Double] = [20, 60, 120, 240, 360, 480, 600]
+    ) -> [PumpHistoryEvent] {
         if rng.chance(0.03) { return [] }
         // seconds before the clock the history starts
-        let span = 60 * rng.pick([20.0, 60, 120, 240, 360, 480, 600])
+        let span = 60 * rng.pick(spans)
         var history = History(clock: clock)
 
         if rng.chance(0.9) { tempBasals(&rng, span: span, into: &history) }
