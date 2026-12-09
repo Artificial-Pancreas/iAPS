@@ -151,7 +151,11 @@ extension IAPSAlgorithm {
         var profile = try javaScriptRoundTrip(previous)
         profile.basalProfile = try result.hourlyRates.enumerated().map { hour, rate in
             let start = (hour < 10 ? "0" : "") + "\(hour):00:00"
-            return try BasalProfileEntry(start: start, minutes: hour * 60, rate: Decimal(floatLiteral: number(rate, "basalprofile")))
+            return try BasalProfileEntry(
+                start: start,
+                minutes: hour * 60,
+                rate: Decimal(floatLiteral: number(rate, "basalprofile"))
+            )
         }
         let sensitivity = try number(result.sensitivity, "sens")
         var sensitivities = profile.isfProfile.sensitivities

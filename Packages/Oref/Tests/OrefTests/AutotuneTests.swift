@@ -131,7 +131,11 @@ struct AutotuneTests {
 
     /// Each hour takes the last entry in the schedule's order starting at or before it, not the latest start.
     @Test func hoursTakeTheLastEntryInScheduleOrder() throws {
-        let previous: [Oref0.BasalScheduleEntry] = [.init(minutes: 0, rate: 1), .init(minutes: 720, rate: 0.5), .init(minutes: 360, rate: 2)]
+        let previous: [Oref0.BasalScheduleEntry] = [
+            .init(minutes: 0, rate: 1),
+            .init(minutes: 720, rate: 0.5),
+            .init(minutes: 360, rate: 2)
+        ]
         let hourly = try Oref0.hourly(previous, [.init(minutes: 0, rate: 1.23456)])
         #expect(hourly.previous == Array(repeating: 1, count: 6) + Array(repeating: 2, count: 18))
         #expect(hourly.pump == Array(repeating: 1.235, count: 24))
@@ -154,7 +158,11 @@ struct AutotuneTests {
 
     /// No data: the hours the pump's limit took down count as changed, the others move towards them.
     @Test func hoursWithoutDataMoveTowardsChangedHours() throws {
-        let previous: [Oref0.BasalScheduleEntry] = [.init(minutes: 0, rate: 1), .init(minutes: 720, rate: 0.5), .init(minutes: 360, rate: 2)]
+        let previous: [Oref0.BasalScheduleEntry] = [
+            .init(minutes: 0, rate: 1),
+            .init(minutes: 720, rate: 0.5),
+            .init(minutes: 360, rate: 2)
+        ]
         let result = try Oref0.autotune(Self.inputs(readings: 3, previousBasal: previous))
         #expect(result.hourlyRates == [1.02] + Array(repeating: 1.022, count: 5) + Array(repeating: 1.2, count: 18))
         #expect(result.untuned == Array(repeating: true, count: 6) + Array(repeating: false, count: 18))
