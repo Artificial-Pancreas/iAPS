@@ -89,7 +89,13 @@
         /// 1 U/h all day, ISF 50, carb ratio 10, a day of flat readings, nothing else; the first run.
         static func plainCase(glucose: [OrefGlucoseRecord] = readings(288)) throws -> AutotuneCase {
             let profile = try IOBCase.plainProfile(clock: midnight, timeZone: .gmt)
-            return AutotuneCase(profile: profile, pumpProfile: profile, glucose: glucose, previousAutotuneResult: profile, clock: midnight)
+            return AutotuneCase(
+                profile: profile,
+                pumpProfile: profile,
+                glucose: glucose,
+                previousAutotuneResult: profile,
+                clock: midnight
+            )
         }
 
         static func answer(_ input: AutotuneCase) throws -> (Profile, AutotuneRunLog) {
@@ -118,7 +124,10 @@
             // the model holds a rate as the `Decimal` of the double's 17 digits: 0.786 comes back 0.7860000000000003
             let rates = Self.rates(result).map { ($0 * 1000).rounded() / 1000 }
             #expect(rates.count == 24)
-            #expect(rates[0] == 1.11 && rates[1] == 1.106 && rates[11] == 1.106 && rates[12] == 0.786 && rates[23] == 0.786, "\(rates)")
+            #expect(
+                rates[0] == 1.11 && rates[1] == 1.106 && rates[11] == 1.106 && rates[12] == 0.786 && rates[23] == 0.786,
+                "\(rates)"
+            )
         }
 
         /// An `autosens_max` of 0 (the editor has no bounds) holds every hour at 0 U/h.
@@ -256,7 +265,10 @@
             let high = input.pumpProfile.autosensMax
             guard low > 0, low <= high, !input.pumpProfile.basalProfile.isEmpty else { return }
             if let pumpISF = input.pumpProfile.isfProfile.sensitivities.first?.sensitivity.double {
-                #expect(result.sens >= pumpISF / high - 0.0005 && result.sens <= pumpISF / low + 0.0005, "\(label): sens \(result.sens)")
+                #expect(
+                    result.sens >= pumpISF / high - 0.0005 && result.sens <= pumpISF / low + 0.0005,
+                    "\(label): sens \(result.sens)"
+                )
             }
             let pumpCR = input.pumpProfile.carbRatio
             let lowCR = max(3, pumpCR * low)
@@ -265,7 +277,10 @@
             // taken down to it and one below the lower limit up to it
             let previousCR = (input.previousAutotuneResult.carbRatio * 1000).roundHalfUp / 1000
             let limitsCR = (min(lowCR, highCR) - 0.0005) ... (max(lowCR, highCR) + 0.0005)
-            #expect(result.carbRatio == previousCR || limitsCR.contains(result.carbRatio), "\(label): carb ratio \(result.carbRatio)")
+            #expect(
+                result.carbRatio == previousCR || limitsCR.contains(result.carbRatio),
+                "\(label): carb ratio \(result.carbRatio)"
+            )
         }
 
         // MARK: Paths
@@ -320,9 +335,19 @@
             let previous = input.previousAutotuneResult
             let pumpRates = input.pumpProfile.basalProfile.map(\.rate)
             reach("first run", previous.createdAt == nil)
-            reach("previous equal to the pump profile", previous.createdAt != nil && previous.basalProfile.map(\.rate) == pumpRates)
-            reach("drifted previous in use", previous.basalProfile.count == 24 && input.profile.basalProfile.map(\.rate) == previous.basalProfile.map(\.rate))
-            reach("drifted previous not in use", previous.basalProfile.count == 24 && input.profile.basalProfile.map(\.rate) == pumpRates && previous.basalProfile.map(\.rate) != pumpRates)
+            reach(
+                "previous equal to the pump profile",
+                previous.createdAt != nil && previous.basalProfile.map(\.rate) == pumpRates
+            )
+            reach(
+                "drifted previous in use",
+                previous.basalProfile.count == 24 && input.profile.basalProfile.map(\.rate) == previous.basalProfile.map(\.rate)
+            )
+            reach(
+                "drifted previous not in use",
+                previous.basalProfile.count == 24 && input.profile.basalProfile.map(\.rate) == pumpRates && previous.basalProfile
+                    .map(\.rate) != pumpRates
+            )
             reach("previous with a custom peak time", previous.useCustomPeakTime)
             reach("categorize UAM as basal", input.categorizeUamAsBasal)
             reach("tune insulin curve", input.tuneInsulinCurve && input.pumpProfile.curve != .bilinear)

@@ -119,18 +119,20 @@ struct AutotuneCaseGenerator {
         var rises: [Date] = []
         switch scenario {
         case .curve:
-            rises = (0 ..< rng.pick([1, 2])).map { _ in clock.addingTimeInterval(-Double.random(in: 1800 ... curveHours * 3600, using: &rng)) }
+            rises = (0 ..< rng.pick([1, 2]))
+                .map { _ in clock.addingTimeInterval(-Double.random(in: 1800 ... curveHours * 3600, using: &rng)) }
             if rng.chance(0.5) {
                 carbs = Self.meals(&rng, clock: clock, count: 1)
             }
-        case .meals,
-             .edges:
+        case .edges,
+             .meals:
             carbs = Self.meals(&rng, clock: clock)
             if rng.chance(0.4) {
                 carbs = Self.newestCreatedFirst(carbs + MealCaseGenerator.carbHistory(&rng, clock: clock))
             }
         case .unannounced:
-            rises = (0 ..< rng.pick([2, 3, 4])).map { _ in clock.addingTimeInterval(-Double.random(in: 1800 ... 84000, using: &rng)) }
+            rises = (0 ..< rng.pick([2, 3, 4]))
+                .map { _ in clock.addingTimeInterval(-Double.random(in: 1800 ... 84000, using: &rng)) }
             if rng.chance(0.3) {
                 carbs = MealCaseGenerator.carbHistory(&rng, clock: clock)
             }
@@ -156,8 +158,8 @@ struct AutotuneCaseGenerator {
 
         var glucose = MealCaseGenerator.glucose(&rng, clock: clock, meals: carbs.map(MealCase.mealTime) + rises)
         switch scenario {
-        case .drift,
-             .corrections:
+        case .corrections,
+             .drift:
             glucose = AutosensCaseGenerator.drifting(glucose, by: rng.pick([-4.0, -2, -1, 1, 2, 4]), clock: clock)
         case .sparse:
             let keep = rng.pick([0, 3, 5, 6, 9, 14, 30, 60, 100])
@@ -191,7 +193,8 @@ struct AutotuneCaseGenerator {
         )
         if scenario == .curve {
             // only exponential curves are tuned
-            let curve: InsulinCurve = round % 4 == 3 ? .bilinear : pumpProfile.curve == .bilinear ? .rapidActing : pumpProfile.curve
+            let curve: InsulinCurve = round % 4 == 3 ? .bilinear : pumpProfile.curve == .bilinear ? .rapidActing : pumpProfile
+                .curve
             input.pumpProfile.curve = curve
         }
         if scenario == .sparse, round % 4 == 2 {
@@ -272,7 +275,9 @@ struct AutotuneCaseGenerator {
     /// Newest created first; those of one instant in the order given.
     static func newestCreatedFirst(_ entries: [CarbsEntry]) -> [CarbsEntry] {
         entries.enumerated()
-            .sorted { $0.element.createdAt != $1.element.createdAt ? $0.element.createdAt > $1.element.createdAt : $0.offset < $1.offset }
+            .sorted {
+                $0.element.createdAt != $1.element.createdAt ? $0.element.createdAt > $1.element.createdAt : $0.offset < $1
+                    .offset }
             .map(\.element)
     }
 

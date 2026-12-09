@@ -1,6 +1,8 @@
 #if canImport(JavaScriptCore)
     import Foundation
     import JavaScriptCore
+    import OrefCore
+    import OrefIAPS
     import OrefModels
     import Testing
 
@@ -55,6 +57,72 @@
         }
     }
 
+    extension JavaScriptOracle {
+        /// How `IAPSAlgorithm.autotune` in `timeZone` and the bundle's answer `javaScript` (with its log `log`)
+        /// differ; nil when the app's model holds the same profile from both, exactly, and the numbers Swift
+        /// worked out on the way are those the bundle wrote, or when both fail the same way (no result, an
+        /// answer the app cannot decode, or a script error).
+        static func autotuneMismatch(
+            _ input: AutotuneCase,
+            javaScript: AutotuneOutcome,
+            log: AutotuneRunLog,
+            timeZone: TimeZone
+        ) throws -> String? {
+            let swift = Result { try AutotuneComparison.swiftRun(input, timeZone: timeZone) }
+            switch (javaScript, swift) {
+            case let (.profile(expected, text), .success((actual, run))):
+                var found = try AutotuneComparison.exact
+                    .differences(OracleJSON.encoder.encode(actual), OracleJSON.encoder.encode(expected))
+                    .map { "profile \($0)" }
+                // the carb sensitivity is not in the model: from the bundle's text
+                let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+                let csf = (object?["csf"] as? NSNumber)?.doubleValue
+                if csf != (run.result.csf.isFinite ? run.result.csf : nil) {
+                    found.append("csf: swift \(run.result.csf) ≠ js \(csf.map { "\($0)" } ?? "null")")
+                }
+                found += AutotuneComparison.lineDifferences(AutotuneComparison.lines(run, timeZone: timeZone), log.lines)
+                let fallbacks = run.trace.prep.categorisation.fallbacks.map(\.rawValue)
+                if fallbacks != log.fallbacks {
+                    found.append("fallbacks: swift \(fallbacks) ≠ js \(log.fallbacks)")
+                }
+                if run.trace.limits != log.limits {
+                    found.append("limits: swift \(run.trace.limits) ≠ js \(log.limits)")
+                }
+                if run.trace.hoursLimited != log.hoursLimited {
+                    found.append("hours limited: swift \(run.trace.hoursLimited) ≠ js \(log.hoursLimited)")
+                }
+                if found.isEmpty { return nil }
+                return "\(found.count) difference(s), swift ≠ js: " + found.prefix(6).joined(separator: "; ")
+            case let (.noResult, .failure(error)):
+                return isNoResult(error) ? nil : "JavaScript gives no result but Swift throws \(error)"
+            case let (.undecodable(reason, _), .failure(error)):
+                return isUndecodable(error) ? nil
+                    : "the app cannot decode the JavaScript answer (\(reason)) but Swift throws \(error)"
+            case let (.scriptError(reason), .failure(error)):
+                return isNoResult(error) || isUndecodable(error) ? "JavaScript fails (\(reason)) but Swift throws \(error)" : nil
+            case let (.scriptError(reason), .success):
+                return "JavaScript fails (\(reason)) but Swift answers"
+            case (.noResult, .success):
+                return "JavaScript gives no result but Swift answers"
+            case let (.undecodable(reason, _), .success):
+                return "the app cannot decode the JavaScript answer (\(reason)) but Swift answers"
+            case let (.profile, .failure(error)):
+                return "JavaScript answers but Swift throws \(error)"
+            }
+        }
+
+        /// What Swift throws where the bundle's stage returns nothing: a basal rate under the minimum.
+        static func isNoResult(_ error: any Error) -> Bool {
+            [AutotuneError.previousBasalRateBelowMinimum, .pumpBasalRateBelowMinimum].contains { $0 == error as? AutotuneError }
+        }
+
+        /// What Swift throws where the app cannot decode the bundle's answer.
+        static func isUndecodable(_ error: any Error) -> Bool {
+            if case .notANumber = error as? IAPSAutotuneError { return true }
+            return false
+        }
+    }
+
     /// What one autotune run of the bundle wrote to the log. The readings are those of the first
     /// categorisation (the insulin curve passes write nothing of them).
     struct AutotuneRunLog: Equatable, Decodable, Sendable {
@@ -94,6 +162,11 @@
         var totalMealCarbs: String
         /// A basal schedule of the previous result or the pump with a rate under the minimum (no result).
         var badBasal: Bool
+        /// The lines of numbers, as written: each categorised reading's, the start and end of each carb ratio
+        /// period (its insulin on board and glucose), periods left out, insulin curves tried, the carb ratio
+        /// totals, each hour's deviations and basal needed, hours moved, carb sensitivity, carb ratio and ISF
+        /// (from the median ratio on).
+        var lines: [String]
 
         /// Replaces the bundle's log with one that reads each line into `__autotuneRun`.
         static let collector = #"""
@@ -101,7 +174,8 @@
           const run = { readings: {}, carbReadings: 0, crStarts: 0, crEnds: 0, crIgnored: 0, fallbacks: [],
                         diaCandidates: 0, peakCandidates: 0, curve: [], hoursRaised: 0, hoursLowered: 0,
                         hoursLimited: 0, hoursSmoothed: 0, limits: [], isfTooFew: false, totalCR: '', newCR: '',
-                        p50ratios: '', fullNewISF: '', newISF: '', totalMealCarbs: '', badBasal: false };
+                        p50ratios: '', fullNewISF: '', newISF: '', totalMealCarbs: '', badBasal: false,
+                        lines: [] };
           globalThis.__autotuneRun = run;
           const starts = [
             ['--categorize-uam-as-basal=true', r => r.fallbacks.push('uam as basal (option)')],
@@ -132,6 +206,15 @@
                 args[0] === 'Setting maximum Insulin Peak Time of 100m for' ||
                 args[0] === 'Setting minimum Insulin Peak Time of 50m for' ||
                 args[0] === 'Setting minimum Insulin Peak Time of 35m for') { return; }
+            const head = String(args[0]);
+            if (args[1] === 'mealCOB:' || ['Ignoring', 'insulinEndTime', 'insulinPeakTime', 'CRTotalCarbs:', 'Hour',
+                 'Adjusting hour', 'totalMealCarbs:', 'oldCR:'].includes(head)) {
+              run.lines.push(args.map(String).join(' '));
+            } else if (head === 'CRInitialIOB:' || head === 'CREndIOB:') {
+              run.lines.push(args.slice(0, 4).map(String).join(' '));
+            } else if (head === 'p50deviation:') {
+              run.lines.push(args.slice(4).map(String).join(' '));
+            }
             if (args[1] === 'mealCOB:') {
               const type = String(args[17]);
               run.readings[type] = (run.readings[type] || 0) + 1;
