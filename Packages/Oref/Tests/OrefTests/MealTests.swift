@@ -77,7 +77,8 @@ import Testing
             Oref0.SensitivityScheduleEntry(minutes: 600, sensitivity: 40)
         ])
         #expect(try late.sensitivity(atMinutesOfDay: 720) == -1)
-        #expect(throws: ProfileLookupError.emptyISFSchedule) { try ProfileLookup.Sensitivities([]).sensitivity(atMinutesOfDay: 0) }
+        #expect(throws: ProfileLookupError.emptyISFSchedule) { try ProfileLookup.Sensitivities([]).sensitivity(atMinutesOfDay: 0)
+        }
     }
 
     // MARK: Meals

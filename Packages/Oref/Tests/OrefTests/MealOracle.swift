@@ -1,8 +1,8 @@
 #if canImport(JavaScriptCore)
     import Foundation
     import JavaScriptCore
-    import OrefModels
     import OrefIAPS
+    import OrefModels
     import Testing
 
     extension JavaScriptOracle {

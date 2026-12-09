@@ -170,7 +170,7 @@ struct InsulinHistoryTests {
     }
 
     /// A finite rate far beyond the limit, below and above the schedule, with and without one.
-    @Test(arguments: [1e300, -1e300, .greatestFiniteMagnitude]) func hugeStepCountThrows(rate: Double) {
+    @Test(arguments: [1E300, -1E300, .greatestFiniteMagnitude]) func hugeStepCountThrows(rate: Double) {
         for schedule in [[(0, 1)], []] as [[(Int, Double)]] {
             let input = Case("", Setup(schedule: schedule), [.duration(-60, 60), .temp(-60, rate)], doses: [], temps: [])
             #expect(throws: InsulinHistoryError.endlessTempBasalSteps) { try input.history() }
@@ -181,9 +181,9 @@ struct InsulinHistoryTests {
     /// a suspension.
     @Test func pieceTooLongToSplitThrows() {
         let inputs = [
-            Case("", Setup(), [.duration(-1e8, 1e9), .temp(-1e8, 1)], doses: [], temps: []),
+            Case("", Setup(), [.duration(-1E8, 1E9), .temp(-1E8, 1)], doses: [], temps: []),
             Case("", Setup(zeroTempDuration: 43200.5), [], doses: [], temps: []),
-            Case("", Setup(suspendZerosIOB: true), [.suspend(-1e8)], doses: [], temps: [])
+            Case("", Setup(suspendZerosIOB: true), [.suspend(-1E8)], doses: [], temps: [])
         ]
         for input in inputs {
             #expect(throws: InsulinHistoryError.endlessTempBasalSteps) { try input.history() }
@@ -192,7 +192,7 @@ struct InsulinHistoryTests {
 
     /// Without a schedule nothing is cut: a piece of any length at the scheduled rate counts no insulin.
     @Test func longPieceWithoutScheduleIsNoError() throws {
-        let input = Case("", Setup(schedule: []), [.duration(-1e8, 1e9), .temp(-1e8, 1)], doses: [], temps: [])
+        let input = Case("", Setup(schedule: []), [.duration(-1E8, 1E9), .temp(-1E8, 1)], doses: [], temps: [])
         #expect(try input.history().doses.isEmpty)
     }
 

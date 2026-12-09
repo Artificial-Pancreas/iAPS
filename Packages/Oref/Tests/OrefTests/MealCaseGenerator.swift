@@ -132,7 +132,11 @@ struct MealCaseGenerator {
             if rng.chance(0.05) {
                 // another meal of the same instant, another amount
                 let other = rng.pick(entries)
-                entries.append(MealCase.carbs(rng.pick("2 8 21"), at: MealCase.mealTime(other), createdAt: other.createdAt, id: id()))
+                entries
+                    .append(
+                        MealCase
+                            .carbs(rng.pick("2 8 21"), at: MealCase.mealTime(other), createdAt: other.createdAt, id: id())
+                    )
             }
             if rng.chance(0.05) {
                 // another meal exactly 2 s from one: both count
@@ -144,7 +148,9 @@ struct MealCaseGenerator {
 
         // as stored: newest created first; the same instant in the order made
         entries = entries.enumerated()
-            .sorted { $0.element.createdAt != $1.element.createdAt ? $0.element.createdAt > $1.element.createdAt : $0.offset < $1.offset }
+            .sorted {
+                $0.element.createdAt != $1.element.createdAt ? $0.element.createdAt > $1.element.createdAt : $0.offset < $1
+                    .offset }
             .map(\.element)
         if rng.chance(0.1) {
             // out of order
@@ -191,7 +197,11 @@ struct MealCaseGenerator {
         }
         if rng.chance(0.04), let bolus = history.filter({ $0.type == .bolus }).randomElement(using: &rng) {
             // not from the app: a bolus wizard record, counted with a bolus under 2 s from it
-            add(.bolusWizard, at: bolus.timestamp.addingTimeInterval(rng.pick([0, 0, 1, -1, 3])), carbInput: rng.pick([0, 15, 30]))
+            add(
+                .bolusWizard,
+                at: bolus.timestamp.addingTimeInterval(rng.pick([0, 0, 1, -1, 3])),
+                carbInput: rng.pick([0, 15, 30])
+            )
         }
         if rng.chance(0.03) {
             // not from the app: a journal carb record
@@ -301,10 +311,14 @@ struct MealCaseGenerator {
             // not from the app: a reading under 2 minutes from the one before it
             let index = Int.random(in: 1 ..< readings.count, using: &rng)
             let reading = readings[index]
-            readings.insert((age: reading.age - Double(Int.random(in: 20 ... 110, using: &rng)), glucose: reading.glucose + 2, type: "sgv"), at: index)
+            readings.insert(
+                (age: reading.age - Double(Int.random(in: 20 ... 110, using: &rng)), glucose: reading.glucose + 2, type: "sgv"),
+                at: index
+            )
         }
 
         let noise: Int? = rng.chance(0.2) ? 1 : nil
-        return readings.map { MealCase.reading(at: clock.addingTimeInterval(-$0.age), glucose: $0.glucose, type: $0.type, noise: noise) }
+        return readings
+            .map { MealCase.reading(at: clock.addingTimeInterval(-$0.age), glucose: $0.glucose, type: $0.type, noise: noise) }
     }
 }

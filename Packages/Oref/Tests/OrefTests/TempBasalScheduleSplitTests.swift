@@ -47,7 +47,7 @@ struct TempBasalScheduleSplitTests {
     }
 
     /// Longer, up to no end: too long to cut.
-    @Test(arguments: [43200.001, 1e9, 1e300, .infinity]) func longerPieceThrows(duration: Double) {
+    @Test(arguments: [43200.001, 1E9, 1E300, .infinity]) func longerPieceThrows(duration: Double) {
         let piece = Oref0.TempBasalPiece(date: 1_781_092_800_000, rate: 1.5, duration: duration)
         #expect(throws: InsulinHistoryError.endlessTempBasalSteps) {
             try Oref0.splitTimespan(piece, atMinutes: [0], timeZone: .gmt)
@@ -56,7 +56,7 @@ struct TempBasalScheduleSplitTests {
 
     /// Without boundaries, or without a duration, nothing is cut, whatever the length.
     @Test func uncutPieceOfAnyLength() throws {
-        let inputs: [(duration: Double?, boundaries: [Int])] = [(nil, [0]), (1e300, []), (.infinity, [])]
+        let inputs: [(duration: Double?, boundaries: [Int])] = [(nil, [0]), (1E300, []), (.infinity, [])]
         for input in inputs {
             let piece = Oref0.TempBasalPiece(date: 1_781_092_800_000, rate: 1.5, duration: input.duration)
             #expect(try Oref0.splitTimespan(piece, atMinutes: input.boundaries, timeZone: .gmt) == [piece])

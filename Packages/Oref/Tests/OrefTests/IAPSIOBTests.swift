@@ -292,7 +292,7 @@ import Testing
         ))
     }
 
-    @Test(arguments: [(nil, false), (false, false), (true, true)] as [(Bool?, Bool)])  func tempTargetNotSaidIsNotSet(
+    @Test(arguments: [(nil, false), (false, false), (true, true)] as [(Bool?, Bool)]) func tempTargetNotSaidIsNotSet(
         given: Bool?,
         expected: Bool
     ) {
@@ -404,7 +404,7 @@ import Testing
         (TempType.percent, true),
         (.absolute, false),
         (nil, false)
-    ] as [(TempType?, Bool)])  func percentTemp(temp: TempType?, expected: Bool) {
+    ] as [(TempType?, Bool)]) func percentTemp(temp: TempType?, expected: Bool) {
         let event = PumpHistoryEvent(id: "id", type: .tempBasal, timestamp: Inputs.clock, rate: 150, temp: temp)
         #expect(IAPSAlgorithm.iobRecord(event).isPercentTemp == expected)
         #expect(IAPSAlgorithm.iobRecord(event).rate == 150)

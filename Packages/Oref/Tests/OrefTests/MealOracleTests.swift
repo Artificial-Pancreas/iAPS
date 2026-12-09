@@ -115,7 +115,7 @@
             var rng = SeededGenerator(seed: 0x70F1)
             for _ in 0 ..< 20000 {
                 values.append(Double.random(in: -500 ... 500, using: &rng))
-                values.append((Double.random(in: -50000 ... 50000, using: &rng)).rounded() / 1000)
+                values.append(Double.random(in: -50000 ... 50000, using: &rng).rounded() / 1000)
             }
             let oracle = try JavaScriptOracle()
             let text = String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
@@ -201,8 +201,10 @@
             var glucose = Self.readings(72)
             glucose[0] = MealCase.reading(at: Self.noon, glucose: 38)
             let (none, _) = try Self.recentCarbs(Self.plainCase(carbs: [], glucose: glucose))
-            let (ahead, _) = try Self.recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: -30, id: "ahead")], glucose: glucose))
-            let (one, _) = try Self.recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: 30, id: "one")], glucose: glucose))
+            let (ahead, _) = try Self
+                .recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: -30, id: "ahead")], glucose: glucose))
+            let (one, _) = try Self
+                .recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: 30, id: "one")], glucose: glucose))
             let (two, _) = try Self.recentCarbs(Self.plainCase(
                 carbs: [Self.meal(30, minutesAgo: 30, id: "one"), Self.meal(20, minutesAgo: 90, id: "two")], glucose: glucose
             ))
@@ -230,7 +232,8 @@
             #expect(throws: IAPSMealError.notANumber(field: "slopeFromMaxDeviation")) {
                 try Self.plainCase(carbs: [], glucose: glucose).swiftMeal(timeZone: .gmt)
             }
-            let (withMeal, _) = try Self.recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: 30, id: "meal")], glucose: glucose))
+            let (withMeal, _) = try Self
+                .recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: 30, id: "meal")], glucose: glucose))
             #expect(withMeal.currentDeviation != nil)
         }
 
@@ -438,12 +441,21 @@
             reach("carbs of 0 g", input.carbs.contains { $0.carbs == 0 })
             reach("fractional carbs", entries.contains { $0.carbs.double != $0.carbs.double.rounded() })
             reach("carb entry without actualDate", input.carbs.contains { $0.actualDate == nil })
-            reach("carb entry eaten before it was created", input.carbs.contains { ($0.actualDate ?? $0.createdAt) < $0.createdAt })
+            reach(
+                "carb entry eaten before it was created",
+                input.carbs.contains { ($0.actualDate ?? $0.createdAt) < $0.createdAt }
+            )
             reach("fat and protein equivalents", input.carbs.contains { $0.isFPU == true })
             reach("carb entries under 2 s apart", hasEntriesUnder2SecondsApart(input))
             reach("carb entries of one instant", Set(entries.map(\.time)).count < entries.count)
-            reach("carb entries exactly 2 s apart", entries.contains { entry in entries.contains { $0.time - entry.time == 2000 } })
-            reach("carb entries not in creation order", zip(input.carbs, input.carbs.dropFirst()).contains { $0.createdAt < $1.createdAt })
+            reach(
+                "carb entries exactly 2 s apart",
+                entries.contains { entry in entries.contains { $0.time - entry.time == 2000 } }
+            )
+            reach(
+                "carb entries not in creation order",
+                zip(input.carbs, input.carbs.dropFirst()).contains { $0.createdAt < $1.createdAt }
+            )
             reach("temporary carbs", (input.temporaryCarbs?.carbs ?? 0) >= 1)
             reach("temporary carbs of 0 g", input.temporaryCarbs?.carbs == 0)
 
@@ -480,7 +492,10 @@
             let history = input.pumpHistory
             reach("temp basals", history.contains { $0.type == .tempBasal })
             reach("meal boluses", history.contains { $0.id.hasPrefix("meal-Bolus") })
-            reach("suspensions, suspend_zeros_iob on", input.profile.suspendZerosIOB && history.contains { $0.type == .pumpSuspend })
+            reach(
+                "suspensions, suspend_zeros_iob on",
+                input.profile.suspendZerosIOB && history.contains { $0.type == .pumpSuspend }
+            )
             let profile = input.profile
             reach(
                 "exercise ratio",
