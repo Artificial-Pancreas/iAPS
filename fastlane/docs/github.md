@@ -50,7 +50,21 @@ To synchronize your forked repository with the original iAPS repository:
 2.  Select the **"5. Sync Upstream"** workflow.
 3.  Click **"Run Workflow,"** choose the branch you want to maintain, and then tap the green button.
 
-While most users will only need to sync one branch, you can repeat this process for any branch where these workflows are available. This action is currently scheduled to run daily at 03:00 UTC, but you can trigger it manually anytime. GitHub turns off scheduled workflows in a fork that has had no activity for 60 days: if "5. Sync Upstream" stops running, open it in the Actions tab and enable it again.
+While most users will only need to sync one branch, you can repeat this process for any branch where these workflows are available. The workflow also runs daily at 03:00 UTC, and that daily run syncs your repository's **default branch** only; other branches are synced only when you run it by hand. GitHub turns off scheduled workflows in a fork that has had no activity for 60 days: if "5. Sync Upstream" stops running, open it in the Actions tab and enable it again.
+
+If a sync finds changes in your branch that conflict with the iAPS branch, it stops without changing anything and the run fails with an explanation.
+
+#### Turn Off Automatic Syncing
+
+The `SCHEDULED_SYNC` variable (set it where you set `ENABLE_NUKE_CERTS`) controls automatic syncing:
+
+| `SCHEDULED_SYNC` | Daily "5. Sync Upstream" | "4. Build iAPS" syncs the branch before building |
+|---|---|---|
+| not set | yes | no |
+| `true` | yes | yes |
+| `false` | no | no |
+
+Set it to `false` if you keep your own changes in your default branch, or if your default branch does not exist in the iAPS repository. Running "5. Sync Upstream" by hand always syncs.
 
 ---
 
