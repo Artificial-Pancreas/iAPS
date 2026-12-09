@@ -100,7 +100,9 @@ struct OrefShadowReport: Sendable {
 /// Sends each oref function to the implementation chosen in `UserDefaults` (`OrefFunction.defaultsKey`, an
 /// `OrefImplementation` raw value, read on every call). Anything else there, and every function without a
 /// Swift implementation, goes to JavaScript. The stored value alone decides: no other setting is consulted.
-/// A call not served by JavaScript alone is logged, by function and implementation.
+/// A call not served by JavaScript alone is logged, by function and implementation. Every routed call's run
+/// time, and a shadow run's outcome, is recorded in `metrics`; a shadow run's mismatch or Swift failure is
+/// written to `failedCases` with the stage's input and both results.
 final class OrefEngineRouter: OrefEngine {
     typealias Reporter = @Sendable(OrefShadowReport) -> Void
     /// Takes the line of a call that Swift alone serves: `oref profile [pump]: swift`.
@@ -111,6 +113,8 @@ final class OrefEngineRouter: OrefEngine {
     private let defaults: Defaults
     private let reporter: Reporter
     private let routeLog: RouteLog
+    private let metrics: OrefEngineMetrics
+    private let failedCases: OrefFailedCases
 
     /// `UserDefaults` is thread-safe, but not marked `Sendable`
     private struct Defaults: @unchecked Sendable {
@@ -122,13 +126,17 @@ final class OrefEngineRouter: OrefEngine {
         swift: any OrefEngine = SwiftOrefEngine(),
         defaults: UserDefaults = .standard,
         reporter: @escaping Reporter = { $0.log() },
-        routeLog: @escaping RouteLog = { debug(.openAPS, $0) }
+        routeLog: @escaping RouteLog = { debug(.openAPS, $0) },
+        metrics: OrefEngineMetrics = .shared,
+        failedCases: OrefFailedCases = .shared
     ) {
         self.javascript = javascript
         self.swift = swift
         self.defaults = Defaults(store: defaults)
         self.reporter = reporter
         self.routeLog = routeLog
+        self.metrics = metrics
+        self.failedCases = failedCases
     }
 
     func implementation(for function: OrefFunction) -> OrefImplementation {
@@ -138,20 +146,30 @@ final class OrefEngineRouter: OrefEngine {
     // MARK: - Routing
 
     /// `swiftAsRead` gives Swift's result as the app holds a result it reads from JSON, as JavaScript's is; it is
-    /// applied to the compared result only, never to the one returned.
+    /// applied to the compared result only, never to the one returned. `input` gives the stage's input as the
+    /// script receives it; it is called only to record a failed comparison. `autotuneNow` is the instant
+    /// autotune's Swift run is given, recorded with it.
     private func route<Output: Encodable & Sendable>(
         _ function: OrefFunction,
         detail: String? = nil,
         comparison: JSONComparison = JSONComparison(),
-        swiftAsRead: @escaping @Sendable(Output) throws -> Output = { $0 },
+        swiftAsRead: (@Sendable(Output) throws -> Output)? = nil,
+        autotuneNow: Date? = nil,
+        input: @escaping @Sendable() throws -> any Encodable,
         javascript: () async throws -> Output,
         swift: @escaping @Sendable() async throws -> Output
     ) async throws -> Output {
+        let metrics = metrics
+        let appState = metrics.appState()
         switch implementation(for: function) {
         case .javascript:
+            let start = ContinuousClock.now
+            defer { metrics.record(function, .javascript, duration: ContinuousClock.now - start, appState: appState) }
             return try await javascript()
         case .swift:
             routeLog("oref \(function.rawValue)\(detail.map { " [\($0)]" } ?? ""): swift")
+            let start = ContinuousClock.now
+            defer { metrics.record(function, .swift, duration: ContinuousClock.now - start, appState: appState) }
             return try await swift()
         case .both:
             let start = ContinuousClock.now
@@ -163,16 +181,27 @@ final class OrefEngineRouter: OrefEngine {
             }
             let duration = ContinuousClock.now - start
             let reporter = reporter
+            let failedCases = failedCases
             Task.detached(priority: .utility) {
-                var report = await Self.shadow(
+                let shadow = await Self.shadow(
                     function,
                     comparison: comparison,
-                    swiftAsRead: swiftAsRead,
+                    swiftAsRead: swiftAsRead ?? { $0 },
                     javascript: result,
                     javascriptDuration: duration,
                     swift: swift
                 )
+                var report = shadow.report
                 report.detail = detail
+                metrics.record(report, appState: appState)
+                failedCases.record(
+                    report,
+                    input: input,
+                    javascript: try? result.get(),
+                    swift: try? shadow.swift.get(),
+                    swiftComparedAsRead: swiftAsRead != nil,
+                    autotuneNow: autotuneNow
+                )
                 reporter(report)
             }
             return try result.get()
@@ -186,7 +215,7 @@ final class OrefEngineRouter: OrefEngine {
         javascript: Result<Output, any Error>,
         javascriptDuration: Duration,
         swift: () async throws -> Output
-    ) async -> OrefShadowReport {
+    ) async -> (report: OrefShadowReport, swift: Result<Output, any Error>) {
         let start = ContinuousClock.now
         let result: Result<Output, any Error>
         do {
@@ -196,7 +225,7 @@ final class OrefEngineRouter: OrefEngine {
         }
         let swiftDuration = ContinuousClock.now - start
 
-        return compare(
+        let report = compare(
             function,
             comparison: comparison,
             swiftAsRead: swiftAsRead,
@@ -205,6 +234,7 @@ final class OrefEngineRouter: OrefEngine {
             swift: result,
             swiftDuration: swiftDuration
         )
+        return (report, result)
     }
 
     private static func compare<Output: Encodable>(
@@ -278,6 +308,23 @@ final class OrefEngineRouter: OrefEngine {
             // OpenAPS.makeProfiles: the pump profile without autotune, then the profile with it
             detail: autotune == nil ? "pump" : "autotune",
             comparison: Self.profileComparison,
+            input: {
+                PrepareProfileInput(
+                    preferences: preferences,
+                    pump_settings: pumpSettings,
+                    bg_targets: bgTargets,
+                    basal_profile: basalProfile,
+                    isf: isf,
+                    carb_ratio: carbRatio,
+                    temp_targets: tempTargets,
+                    model: model,
+                    autotune: autotune,
+                    freeaps: freeaps,
+                    dynamic_variables: dynamicVariables,
+                    settings: settings,
+                    clock: clock
+                )
+            },
             javascript: {
                 try await javascript.makeProfile(
                     preferences: preferences,
@@ -336,6 +383,7 @@ final class OrefEngineRouter: OrefEngine {
         try await route(
             .iob,
             comparison: Self.iobComparison,
+            input: { IobInput(pump_history: pumpHistory, profile: profile, clock: clock, autosens: autosens) },
             javascript: {
                 try await javascript.iob(profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock)
             },
@@ -364,6 +412,17 @@ final class OrefEngineRouter: OrefEngine {
         try await route(
             .meal,
             comparison: Self.mealComparison,
+            input: {
+                MealInput(
+                    pump_history: pumpHistory,
+                    profile: profile,
+                    basal_profile: basalProfile,
+                    clock: clock,
+                    carbs: carbs,
+                    glucose: glucose,
+                    temporaryCarbs: temporaryCarbs
+                )
+            },
             javascript: {
                 try await javascript.meal(
                     profile: profile,
@@ -404,6 +463,17 @@ final class OrefEngineRouter: OrefEngine {
         try await route(
             .autosens,
             comparison: Self.autosensComparison,
+            input: {
+                AutosensInput(
+                    glucose: glucose,
+                    pump_history: pumpHistory,
+                    basal_profile: basalProfile,
+                    profile: profile,
+                    carbs: carbs,
+                    temp_targets: tempTargets,
+                    clock: clock
+                )
+            },
             javascript: {
                 try await javascript.autosens(
                     profile: profile,
@@ -459,6 +529,17 @@ final class OrefEngineRouter: OrefEngine {
             .autoISF,
             comparison: Self.autoISFComparison,
             swiftAsRead: { try Self.autoISFAsRead($0) },
+            input: {
+                AutoIsfInput(
+                    glucose: glucose,
+                    glucose_fast: glucoseFast,
+                    iob: iob,
+                    profile: profile,
+                    autosens: autosens,
+                    pump_history: pumpHistory,
+                    clock: clock
+                )
+            },
             javascript: {
                 try await javascript.autosISF(
                     profile: profile,
@@ -506,6 +587,20 @@ final class OrefEngineRouter: OrefEngine {
         try await route(
             .determineBasal,
             comparison: Self.determineBasalComparison,
+            input: {
+                DetermineBasalInput(
+                    glucose: glucose,
+                    current_temp: currentTemp,
+                    iob: iob,
+                    profile: profile,
+                    autosens: autosens,
+                    meal: meal,
+                    microbolus_allowed: microBolusAllowed,
+                    reservoir: reservoir,
+                    pump_history: pumpHistory,
+                    clock: clock
+                )
+            },
             javascript: {
                 try await javascript.determineBasal(
                     profile: profile,
@@ -565,6 +660,19 @@ final class OrefEngineRouter: OrefEngine {
         return try await route(
             .autotune,
             comparison: Self.autotuneComparison,
+            autotuneNow: now,
+            input: {
+                AutotuneInput(
+                    pump_history: pumpHistory,
+                    profile: profile,
+                    glucose: glucose,
+                    pump_profile: pumpProfile,
+                    carbs: carbs,
+                    categorize_uam_as_basal: categorizeUamAsBasal,
+                    tune_insulin_curve: tuneInsulinCurve,
+                    previous_autotune_result: previousAutotuneResult
+                )
+            },
             javascript: {
                 try await javascript.autotune(
                     profile: profile,

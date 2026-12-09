@@ -176,6 +176,14 @@ final class OrefEngineRouterTests: XCTestCase {
         }
     }
 
+    /// A clock that moves only when told.
+    private final class TestClock: Sendable {
+        private let date = OSAllocatedUnfairLock(initialState: OrefEngineRouterTests.clock)
+
+        var now: Date { date.withLock { $0 } }
+        func advance(_ interval: TimeInterval) { date.withLock { $0 = $0.addingTimeInterval(interval) } }
+    }
+
     // MARK: - Synthetic data
 
     private static let clock = Date(timeIntervalSince1970: 1_781_092_800) // 2026-06-10 12:00 UTC
@@ -338,6 +346,15 @@ final class OrefEngineRouterTests: XCTestCase {
     private var reports: Reports!
     /// the lines of the calls Swift alone served
     private var routeLines: Calls!
+    /// the router's run metrics
+    private var metrics: OrefEngineMetrics!
+    /// a temporary folder for the router's failed cases and their archive
+    private var failedCasesFolder: URL!
+    private var failedCasesClock: TestClock!
+    /// the failed-case store's log lines
+    private var failedCaseLog: Calls!
+    /// the router's failed cases
+    private var failedCases: OrefFailedCases!
 
     override func setUp() async throws {
         profileA = try await Inputs().profile(from: SwiftOrefEngine())
@@ -346,10 +363,17 @@ final class OrefEngineRouterTests: XCTestCase {
         defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         reports = Reports()
         routeLines = Calls()
+        metrics = OrefEngineMetrics(appState: { .foreground }, dump: { _ in })
+        failedCasesFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OrefEngineRouterTests-\(UUID().uuidString)", isDirectory: true)
+        failedCasesClock = TestClock()
+        failedCaseLog = Calls()
+        failedCases = makeFailedCases()
     }
 
     override func tearDown() {
         defaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: failedCasesFolder)
     }
 
     private func setMode(_ value: String?) {
@@ -555,7 +579,7 @@ final class OrefEngineRouterTests: XCTestCase {
         let lines: Calls = routeLines
         return OrefEngineRouter(
             javascript: javascript, swift: swift, defaults: defaults, reporter: reports.reporter,
-            routeLog: { lines.add($0) }
+            routeLog: { lines.add($0) }, metrics: metrics, failedCases: failedCases
         )
     }
 
@@ -2055,6 +2079,848 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(try Self.basalSchedule(readFrom: "1.005"), Self.hourlyBasals([1.005]))
     }
 
+    // MARK: - Run metrics
+
+    private func makeMetrics(_ clock: TestClock, dumps: Calls = Calls()) -> OrefEngineMetrics {
+        OrefEngineMetrics(now: { clock.now }, appState: { .foreground }, dump: { dumps.add($0) })
+    }
+
+    private static func shadow(
+        _ outcome: OrefShadowReport.Outcome,
+        function: OrefFunction = .profile,
+        paths: [String] = [],
+        swiftError: String? = nil
+    ) -> OrefShadowReport {
+        OrefShadowReport(
+            function: function, outcome: outcome,
+            differences: paths.map { JSONDifference(path: $0, lhs: "1", rhs: "2") },
+            swiftError: swiftError, javascriptDuration: .milliseconds(5), swiftDuration: .microseconds(400)
+        )
+    }
+
+    func testMetricsCountMinAndMaxPerStageImplementationAndAppState() throws {
+        let metrics = makeMetrics(TestClock())
+        metrics.record(.profile, .javascript, duration: .milliseconds(2), appState: .foreground)
+        metrics.record(.profile, .javascript, duration: .milliseconds(4), appState: .foreground)
+        metrics.record(.profile, .javascript, duration: .milliseconds(10), appState: .background)
+        metrics.record(.profile, .swift, duration: .microseconds(500), appState: .foreground)
+        metrics.record(.iob, .javascript, duration: .milliseconds(1), appState: .background)
+
+        let summary = metrics.summary()
+        let profile = try XCTUnwrap(summary.stages[.profile])
+        XCTAssertEqual(profile.javascript.foreground.count, 2)
+        XCTAssertEqual(profile.javascript.foreground.min, 2)
+        XCTAssertEqual(profile.javascript.foreground.max, 4)
+        XCTAssertEqual(profile.javascript.background.count, 1)
+        XCTAssertEqual(profile.javascript.background.max, 10)
+        XCTAssertEqual(profile.javascript.all.count, 3)
+        XCTAssertEqual(profile.javascript.all.min, 2)
+        XCTAssertEqual(profile.javascript.all.max, 10)
+        XCTAssertEqual(profile.swift.foreground.count, 1)
+        XCTAssertEqual(profile.swift.foreground.max, 0.5)
+        XCTAssertEqual(profile.swift.background.count, 0)
+        XCTAssertNil(profile.swift.background.median)
+        XCTAssertNil(profile.swift.background.max)
+        XCTAssertEqual(profile.outcomes, [:])
+        XCTAssertEqual(summary.stages[.iob]?.javascript.background.count, 1)
+        XCTAssertEqual(summary.stages[.iob]?.javascript.foreground.count, 0)
+        XCTAssertEqual(summary.stages[.iob]?.swift.all.count, 0)
+        XCTAssertEqual(Set(summary.stages.keys), [.profile, .iob])
+    }
+
+    func testMetricsMedianAndP95AreEstimatedFromTheHistogram() throws {
+        let edges = OrefEngineMetrics.binEdges
+        XCTAssertEqual(edges.count, 13)
+        XCTAssertEqual(edges[0], 0.1, accuracy: 1E-12)
+        XCTAssertEqual(edges[12], 10000, accuracy: 1E-6)
+        XCTAssertEqual(OrefEngineMetrics.bin(forMilliseconds: 0.001), 0)
+        XCTAssertEqual(OrefEngineMetrics.bin(forMilliseconds: 1), 2)
+        XCTAssertEqual(OrefEngineMetrics.bin(forMilliseconds: 1000), 9)
+        XCTAssertEqual(OrefEngineMetrics.bin(forMilliseconds: 60000), 11)
+
+        let metrics = makeMetrics(TestClock())
+        for _ in 0 ..< 18 {
+            metrics.record(.determineBasal, .javascript, duration: .milliseconds(1), appState: .foreground)
+        }
+        for _ in 0 ..< 2 {
+            metrics.record(.determineBasal, .javascript, duration: .seconds(1), appState: .foreground)
+        }
+        let stats = try XCTUnwrap(metrics.summary().stages[.determineBasal]).javascript.all
+        XCTAssertEqual(stats.count, 20)
+        XCTAssertEqual(stats.min, 1)
+        XCTAssertEqual(stats.max, 1000)
+        // the 10th of 20 is in 1 ms's bin, the 19th in 1 s's: each estimated by its bin's geometric midpoint
+        let median = try XCTUnwrap(stats.median)
+        let p95 = try XCTUnwrap(stats.p95)
+        XCTAssertEqual(median, OrefEngineMetrics.midpoint(ofBin: 2), accuracy: 1E-9)
+        XCTAssertEqual(p95, OrefEngineMetrics.midpoint(ofBin: 9), accuracy: 1E-9)
+        XCTAssertTrue((edges[2] ..< edges[3]).contains(median))
+        XCTAssertTrue((edges[9] ..< edges[10]).contains(p95))
+
+        // the midpoint is clamped to what was observed
+        metrics.record(.iob, .swift, duration: .milliseconds(3), appState: .foreground)
+        let single = try XCTUnwrap(metrics.summary().stages[.iob]).swift.all
+        XCTAssertLessThan(OrefEngineMetrics.midpoint(ofBin: OrefEngineMetrics.bin(forMilliseconds: 3)), 3)
+        XCTAssertEqual(single.median, 3)
+        XCTAssertEqual(single.p95, 3)
+    }
+
+    func testMetricsDropBucketsOlderThanTwelveHoursAndMoveTheWindowStart() throws {
+        let clock = TestClock()
+        let metrics = makeMetrics(clock)
+        metrics.record(.iob, .swift, duration: .milliseconds(1), appState: .foreground)
+        var summary = metrics.summary()
+        XCTAssertEqual(summary.windowStart, Self.clock)
+        XCTAssertTrue(summary.startsAtAppStart)
+
+        clock.advance(.hours(6))
+        metrics.record(.iob, .swift, duration: .milliseconds(2), appState: .foreground)
+        XCTAssertEqual(metrics.bucketCount, 2)
+
+        clock.advance(.hours(6))
+        clock.advance(.minutes(2))
+        metrics.record(.iob, .swift, duration: .milliseconds(3), appState: .foreground)
+        XCTAssertEqual(metrics.bucketCount, 2)
+        summary = metrics.summary()
+        XCTAssertFalse(summary.startsAtAppStart)
+        XCTAssertEqual(summary.windowStart, clock.now.addingTimeInterval(-TimeInterval.hours(12)))
+        XCTAssertEqual(summary.stages[.iob]?.swift.all.count, 2)
+        XCTAssertEqual(summary.stages[.iob]?.swift.all.min, 2)
+
+        // a query leaves out what aged past the window since the last write
+        clock.advance(.hours(7))
+        summary = metrics.summary()
+        XCTAssertEqual(summary.stages[.iob]?.swift.all.count, 1)
+        XCTAssertEqual(summary.stages[.iob]?.swift.all.max, 3)
+
+        clock.advance(.hours(6))
+        XCTAssertNil(metrics.summary().stages[.iob])
+    }
+
+    func testMetricsCountOutcomesPerStageWithBothDurations() throws {
+        let metrics = makeMetrics(TestClock())
+        metrics.record(Self.shadow(.match), appState: .background)
+        metrics.record(Self.shadow(.match), appState: .background)
+        metrics.record(Self.shadow(.mismatch, paths: ["a"]), appState: .foreground)
+        metrics.record(Self.shadow(.swiftFailed, swiftError: "failed"), appState: .foreground)
+        metrics.record(Self.shadow(.match, function: .iob), appState: .foreground)
+
+        let summary = metrics.summary()
+        let profile = try XCTUnwrap(summary.stages[.profile])
+        XCTAssertEqual(profile.outcomes, [.match: 2, .mismatch: 1, .swiftFailed: 1])
+        XCTAssertEqual(profile.javascript.all.count, 4)
+        XCTAssertEqual(profile.javascript.background.count, 2)
+        XCTAssertEqual(profile.swift.all.count, 4)
+        XCTAssertEqual(profile.swift.foreground.count, 2)
+        XCTAssertEqual(profile.javascript.all.max, 5)
+        let swiftMax = try XCTUnwrap(profile.swift.all.max)
+        XCTAssertEqual(swiftMax, 0.4, accuracy: 1E-12)
+        XCTAssertEqual(summary.stages[.iob]?.outcomes, [.match: 1])
+    }
+
+    func testMetricsKeepTheNewestTenMismatchesAndSwiftFailures() {
+        let clock = TestClock()
+        let metrics = makeMetrics(clock)
+        for index in 0 ..< 12 {
+            clock.advance(.minutes(1))
+            metrics.record(Self.shadow(.mismatch, paths: ["p\(index)"]), appState: .foreground)
+            metrics.record(Self.shadow(.swiftFailed, function: .autosens, swiftError: "e\(index)"), appState: .foreground)
+        }
+
+        let mismatches = metrics.recentMismatches()
+        XCTAssertEqual(mismatches.map(\.paths), (2 ..< 12).reversed().map { ["p\($0)"] })
+        XCTAssertEqual(mismatches.first?.time, clock.now)
+        XCTAssertEqual(mismatches.first?.function, .profile)
+        XCTAssertEqual(metrics.recentSwiftFailures().map(\.error), (2 ..< 12).reversed().map { "e\($0)" })
+        XCTAssertEqual(metrics.recentSwiftFailures(for: .autosens).count, 10)
+        XCTAssertEqual(metrics.recentSwiftFailures(for: .profile), [])
+        XCTAssertEqual(metrics.recentMismatches(for: .autosens), [])
+    }
+
+    func testMetricsKeepAFewShortPathsAndAShortError() throws {
+        let metrics = makeMetrics(TestClock())
+        let long = String(repeating: "x", count: 500)
+        metrics.record(Self.shadow(.mismatch, paths: [long] + (1 ..< 9).map { "p\($0)" }), appState: .foreground)
+        metrics.record(Self.shadow(.swiftFailed, swiftError: long), appState: .foreground)
+
+        let mismatch = try XCTUnwrap(metrics.recentMismatches().first)
+        XCTAssertEqual(mismatch.differenceCount, 9)
+        XCTAssertEqual(mismatch.paths.count, OrefEngineMetrics.maxPaths)
+        XCTAssertEqual(mismatch.paths.first?.count, OrefEngineMetrics.maxPathLength + 1)
+        XCTAssertEqual(Array(mismatch.paths.dropFirst()), ["p1", "p2", "p3", "p4"])
+        XCTAssertEqual(metrics.recentSwiftFailures().first?.error.count, OrefEngineMetrics.maxErrorLength + 1)
+    }
+
+    func testMetricsDumpTheTableOncePerHour() {
+        let clock = TestClock()
+        let dumps = Calls()
+        let metrics = makeMetrics(clock, dumps: dumps)
+        metrics.record(.iob, .javascript, duration: .milliseconds(1), appState: .foreground)
+        clock.advance(.minutes(59))
+        metrics.record(.iob, .javascript, duration: .milliseconds(1), appState: .foreground)
+        XCTAssertEqual(dumps.all.count, 0)
+
+        clock.advance(.minutes(1))
+        metrics.record(.iob, .javascript, duration: .milliseconds(1), appState: .foreground)
+        metrics.record(Self.shadow(.match), appState: .foreground)
+        XCTAssertEqual(dumps.all.count, 1)
+        XCTAssertTrue(dumps.all.first?.contains("iob") == true, dumps.all.first ?? "")
+
+        clock.advance(.minutes(59))
+        metrics.record(.iob, .javascript, duration: .milliseconds(1), appState: .foreground)
+        XCTAssertEqual(dumps.all.count, 1)
+        clock.advance(.minutes(1))
+        metrics.record(Self.shadow(.match), appState: .foreground)
+        XCTAssertEqual(dumps.all.count, 2)
+    }
+
+    func testMetricsDumpOnceUnderConcurrentCalls() async {
+        let clock = TestClock()
+        let dumps = Calls()
+        let metrics = makeMetrics(clock, dumps: dumps)
+        clock.advance(.minutes(60))
+
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0 ..< 50 {
+                group.addTask {
+                    metrics.record(.iob, .swift, duration: .milliseconds(1), appState: .foreground)
+                }
+            }
+        }
+
+        XCTAssertEqual(dumps.all.count, 1)
+        XCTAssertEqual(metrics.summary().stages[.iob]?.swift.all.count, 50)
+    }
+
+    func testMetricsTableListsEveryStageWithSamples() {
+        let metrics = makeMetrics(TestClock())
+        metrics.record(.profile, .javascript, duration: .milliseconds(7), appState: .foreground)
+        metrics.record(.determineBasal, .swift, duration: .microseconds(300), appState: .background)
+        metrics.record(Self.shadow(.mismatch, function: .iob, paths: ["[0].iob"]), appState: .foreground)
+
+        let table = metrics.table()
+        let lines = table.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("profile ") && $0.contains("javascript") }, table)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("determineBasal ") && $0.contains("swift") }, table)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("iob ") && $0.contains("javascript") }, table)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("iob ") && $0.contains("swift") }, table)
+        XCTAssertTrue(table.contains("iob outcomes: match 0, mismatch 1"), table)
+        XCTAssertFalse(table.contains("profile outcomes"), table)
+        XCTAssertFalse(table.contains("autotune"), table)
+        XCTAssertFalse(table.contains("[0].iob"), table)
+    }
+
+    func testMetricsJavaScriptModeRecordsOneJavaScriptSample() async throws {
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swiftEngine { [profileB] _ in profileB! }))
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.all.count, 1)
+        XCTAssertEqual(stage.swift.all.count, 0)
+        XCTAssertEqual(stage.outcomes, [:])
+    }
+
+    func testMetricsSwiftModeRecordsOneSwiftSample() async throws {
+        setMode("swift")
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swiftEngine { [profileB] _ in profileB! }))
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.all.count, 0)
+        XCTAssertEqual(stage.swift.all.count, 1)
+        XCTAssertEqual(stage.outcomes, [:])
+    }
+
+    func testMetricsSwiftModeRecordsAFailedRunWithoutAnOutcome() async throws {
+        setMode("swift")
+        let router = router(javascript(.success(profileA)), swiftEngine { _ in throw ProfileError.emptyBasalSchedule })
+
+        _ = try? await Inputs().profile(from: router)
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.swift.all.count, 1)
+        XCTAssertEqual(stage.outcomes, [:])
+        XCTAssertEqual(metrics.recentSwiftFailures(), [])
+    }
+
+    func testMetricsBothRecordsTwoSamplesAndTheMatch() async throws {
+        setMode("both")
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swiftEngine { [profileA] _ in profileA! }))
+        _ = try await shadowReport()
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.all.count, 1)
+        XCTAssertEqual(stage.swift.all.count, 1)
+        XCTAssertEqual(stage.outcomes, [.match: 1])
+        XCTAssertEqual(metrics.recentMismatches(), [])
+        XCTAssertEqual(metrics.recentSwiftFailures(), [])
+    }
+
+    func testMetricsBothRecordsTheMismatchWithItsPaths() async throws {
+        setMode("both")
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swiftEngine { [profileB] _ in profileB! }))
+        _ = try await shadowReport()
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.all.count, 1)
+        XCTAssertEqual(stage.swift.all.count, 1)
+        XCTAssertEqual(stage.outcomes, [.mismatch: 1])
+        let mismatch = try XCTUnwrap(metrics.recentMismatches().first)
+        XCTAssertEqual(mismatch.function, .profile)
+        XCTAssertEqual(mismatch.detail, "pump")
+        XCTAssertEqual(mismatch.paths, ["basalprofile[0].rate", "current_basal", "max_daily_basal"])
+        XCTAssertEqual(mismatch.differenceCount, 3)
+    }
+
+    func testMetricsBothRecordsTheSwiftFailure() async throws {
+        setMode("both")
+        let swift = swiftEngine { _ in throw ProfileError.carbRatiosInExchanges }
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swift))
+        _ = try await shadowReport()
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.all.count, 1)
+        XCTAssertEqual(stage.swift.all.count, 1)
+        XCTAssertEqual(stage.outcomes, [.swiftFailed: 1])
+        let failure = try XCTUnwrap(metrics.recentSwiftFailures().first)
+        XCTAssertEqual(failure.function, .profile)
+        XCTAssertEqual(failure.error, ProfileError.carbRatiosInExchanges.description)
+    }
+
+    func testMetricsBothRecordsWhatTheRouterReportsWhenJavaScriptThrows() async throws {
+        setMode("both")
+        let javascript = javascript(.failure(FakeError(description: "script failed")))
+        let router = router(javascript, swiftEngine { [profileA] _ in profileA! })
+
+        _ = try? await Inputs().profile(from: router)
+        let report = try await shadowReport()
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.all.count, 1)
+        XCTAssertEqual(stage.swift.all.count, 1)
+        XCTAssertEqual(stage.outcomes, [report.outcome: 1])
+        XCTAssertEqual(report.outcome, .javascriptFailed)
+        XCTAssertEqual(metrics.recentMismatches(), [])
+        XCTAssertEqual(metrics.recentSwiftFailures(), [])
+    }
+
+    func testMetricsRecordTheAppStateAtTheStartOfTheCall() async throws {
+        metrics = OrefEngineMetrics(appState: { .background }, dump: { _ in })
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swiftEngine { [profileA] _ in profileA! }))
+        setMode("both")
+        _ = try await Inputs().profile(from: router(javascript(.success(profileA)), swiftEngine { [profileA] _ in profileA! }))
+        _ = try await shadowReport()
+
+        let stage = try XCTUnwrap(metrics.summary().stages[.profile])
+        XCTAssertEqual(stage.javascript.background.count, 2)
+        XCTAssertEqual(stage.javascript.foreground.count, 0)
+        XCTAssertEqual(stage.swift.background.count, 1)
+        XCTAssertEqual(stage.swift.foreground.count, 0)
+    }
+
+    // MARK: - Failed cases
+
+    private func makeFailedCases(limits: OrefFailedCases.Limits = OrefFailedCases.Limits()) -> OrefFailedCases {
+        let clock: TestClock = failedCasesClock
+        let log: Calls = failedCaseLog
+        return OrefFailedCases(
+            folder: failedCasesFolder.appendingPathComponent("cases", isDirectory: true),
+            archiveDirectory: failedCasesFolder.appendingPathComponent("archive", isDirectory: true),
+            limits: limits,
+            now: { clock.now },
+            timeZone: { TimeZone(identifier: "Europe/Berlin")! },
+            appVersion: "1.2.3",
+            appBuild: "45",
+            log: { log.add($0) }
+        )
+    }
+
+    /// A failed case file as written, read back with the app's decoder; `Output` is the stage's result.
+    private struct RecordedCase<Output: Decodable>: Decodable {
+        struct Zone: Decodable {
+            let identifier: String
+            let secondsFromGMT: Int
+        }
+
+        struct Difference: Decodable {
+            let path: String
+            let javascript: String
+            let swift: String
+        }
+
+        let formatVersion: Int
+        let stage: String
+        let label: String?
+        let time: Date
+        let appVersion: String
+        let appBuild: String
+        let timeZone: Zone
+        let autotuneNow: Date?
+        let outcome: String
+        let differenceCount: Int?
+        let differences: [Difference]?
+        let swiftError: String?
+        let swiftComparedAsRead: Bool?
+        let javascript: Output?
+        let swift: Output?
+    }
+
+    private func recordedCase<Output: Decodable>(
+        _: Output.Type,
+        _ entry: OrefFailedCases.Case,
+        in store: OrefFailedCases? = nil
+    ) throws -> RecordedCase<Output> {
+        let url = (store ?? failedCases).folder.appendingPathComponent(entry.name)
+        return try JSONCoding.decoder.decode(RecordedCase<Output>.self, from: Data(contentsOf: url))
+    }
+
+    private func recordedObject(_ entry: OrefFailedCases.Case) throws -> [String: Any] {
+        let data = try Data(contentsOf: failedCases.folder.appendingPathComponent(entry.name))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    private func recordedInputKeys(_ entry: OrefFailedCases.Case) throws -> Set<String> {
+        try Set(XCTUnwrap(recordedObject(entry)["input"] as? [String: Any]).keys)
+    }
+
+    /// The one recorded case of `stage`.
+    private func failedCase(
+        _ stage: OrefFunction,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> OrefFailedCases.Case {
+        let entries = failedCases.cases().filter { $0.stage == stage.rawValue }
+        XCTAssertEqual(entries.count, 1, stage.rawValue, file: file, line: line)
+        return try XCTUnwrap(entries.first, stage.rawValue, file: file, line: line)
+    }
+
+    /// Records `report` in the store directly, with a small input and two autosens results.
+    private func recordCase(
+        _ report: OrefShadowReport,
+        in store: OrefFailedCases? = nil,
+        input: () throws -> any Encodable = { ["clock": OrefEngineRouterTests.clock] }
+    ) {
+        (store ?? failedCases).record(
+            report,
+            input: input,
+            javascript: Self.autosensResult(),
+            swift: report.outcome == .mismatch ? Self.autosensResult(ratio: 1.5) : nil
+        )
+    }
+
+    func testFailedCaseOfAMismatchHoldsTheInputAndBothResults() async throws {
+        setIOBMode("both")
+        let entries = [Self.iobEntry()]
+        let other = [Self.iobEntry(iob: 2)]
+        let javascript = iobEngine { entries }
+        let swift = iobEngine { other }
+
+        let result = try await router(javascript, swift).iob(
+            profile: profileA, pumpHistory: [], autosens: Self.autosensResult(), clock: Self.clock
+        )
+        XCTAssertEqual(result, entries)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+
+        let recordedEntries = failedCases.cases()
+        XCTAssertEqual(recordedEntries.count, 1)
+        let entry = try XCTUnwrap(recordedEntries.first)
+        XCTAssertEqual(entry.name, "20260610T120000.000Z-iob-mismatch.json")
+        XCTAssertEqual(entry.stage, "iob")
+        XCTAssertNil(entry.label)
+        XCTAssertEqual(entry.outcome, "mismatch")
+        XCTAssertEqual(entry.time, Self.clock)
+        XCTAssertGreaterThan(entry.size, 0)
+
+        let recorded = try recordedCase([IOBEntry].self, entry)
+        XCTAssertEqual(recorded.formatVersion, OrefFailedCases.formatVersion)
+        XCTAssertEqual(recorded.stage, "iob")
+        XCTAssertNil(recorded.label)
+        XCTAssertEqual(recorded.outcome, "mismatch")
+        XCTAssertEqual(recorded.time, Self.clock)
+        XCTAssertEqual(recorded.appVersion, "1.2.3")
+        XCTAssertEqual(recorded.appBuild, "45")
+        XCTAssertEqual(recorded.timeZone.identifier, "Europe/Berlin")
+        XCTAssertEqual(recorded.timeZone.secondsFromGMT, 7200)
+        XCTAssertNil(recorded.autotuneNow)
+        XCTAssertEqual(recorded.differenceCount, report.differences.count)
+        XCTAssertEqual(recorded.differences?.map(\.path), report.differences.map(\.path))
+        XCTAssertEqual(recorded.differences?.first?.path, "[0].iob")
+        XCTAssertNil(recorded.swiftError)
+        XCTAssertNil(recorded.swiftComparedAsRead)
+        XCTAssertEqual(recorded.javascript?.count, 1)
+        XCTAssertEqual(recorded.javascript?.first?.iob, 1.25)
+        XCTAssertEqual(recorded.swift?.count, 1)
+        XCTAssertEqual(recorded.swift?.first?.iob, 2)
+        // IOBCase's input (IobInput)
+        XCTAssertEqual(try recordedInputKeys(entry), ["pump_history", "profile", "clock", "autosens"])
+        let input = try XCTUnwrap(recordedObject(entry)["input"] as? [String: Any])
+        let inputData = try JSONSerialization.data(withJSONObject: XCTUnwrap(input["profile"]))
+        let inputProfile = try JSONCoding.decoder.decode(Profile.self, from: inputData)
+        XCTAssertEqual(inputProfile.basalProfile, profileA.basalProfile)
+
+        XCTAssertEqual(failedCaseLog.all, ["oref failed case written: \(entry.name) (\(entry.size) bytes)"])
+    }
+
+    func testFailedCaseOfASwiftFailureHoldsTheErrorAndNoSwiftResult() async throws {
+        setMode("both")
+        let swift = swiftEngine { _ in throw ProfileError.carbRatiosInExchanges }
+
+        let result = try await Inputs().profile(from: router(javascript(.success(profileA)), swift))
+        XCTAssertEqual(result.basalProfile, profileA.basalProfile)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+
+        let entry = try failedCase(.profile)
+        XCTAssertEqual(entry.name, "20260610T120000.000Z-profile-pump-swiftFailed.json")
+        XCTAssertEqual(entry.label, "pump")
+        XCTAssertEqual(entry.outcome, "swiftFailed")
+        let recorded = try recordedCase(Profile.self, entry)
+        XCTAssertEqual(recorded.label, "pump")
+        XCTAssertEqual(recorded.outcome, "swiftFailed")
+        XCTAssertEqual(recorded.swiftError, ProfileError.carbRatiosInExchanges.description)
+        XCTAssertEqual(recorded.javascript?.basalProfile, profileA.basalProfile)
+        XCTAssertNil(recorded.swift)
+        XCTAssertNil(recorded.differences)
+        XCTAssertNil(recorded.differenceCount)
+        let object = try recordedObject(entry)
+        XCTAssertNil(object["swift"])
+        XCTAssertNil(object["swiftComparedAsRead"])
+        XCTAssertNotNil(object["javascript"])
+        XCTAssertNotNil(object["input"])
+    }
+
+    /// The recorded input has the keys of the package's case type of each stage (its `javaScriptInput()`),
+    /// every optional one given.
+    func testFailedCaseInputsHaveTheKeysOfThePackagesCaseTypes() async throws {
+        for function in OrefFunction.allCases {
+            defaults.set("both", forKey: function.defaultsKey)
+        }
+        let jsIOB = [Self.iobEntry()]
+        let swiftIOB = [Self.iobEntry(iob: 2)]
+        let jsMeal = Self.mealResult()
+        let swiftMeal = Self.mealResult(mealCOB: 30)
+        let jsAutosens = Self.autosensResult()
+        let swiftAutosens = Self.autosensResult(ratio: 1.5)
+        let jsAutoISF = autoISFResult()
+        let swiftAutoISF = autoISFResult(ratio: 1.2)
+        let jsSuggestion = Self.suggestion()
+        let swiftSuggestion = Self.suggestion(units: 0.5)
+        let jsAutotune = autotuneResult()
+        let swiftAutotune = autotuneResult(carbRatio: 9.5)
+        let javascript = FakeEngine(
+            profile: { [profileA] _ in profileA! }, otherProfile: profileB, iob: { jsIOB }, meal: { jsMeal },
+            autosens: { jsAutosens }, autoISF: { jsAutoISF }, determineBasal: { jsSuggestion }, autotune: { jsAutotune }
+        )
+        let swift = FakeEngine(
+            profile: { [profileB] _ in profileB! }, otherProfile: profileB, iob: { swiftIOB }, meal: { swiftMeal },
+            autosens: { swiftAutosens }, autoISF: { swiftAutoISF }, determineBasal: { swiftSuggestion },
+            autotune: { swiftAutotune }
+        )
+        let autosens = Self.autosensResult()
+        let glucose = Self.glucose(count: 3)
+        let carbs = CarbsEntry(
+            id: "carbs", createdAt: Self.clock, actualDate: nil, carbs: 10, fat: nil, protein: nil, fiber: nil,
+            note: nil, enteredBy: nil, isFPU: nil
+        )
+        /// Runs `call` through a fresh router and waits for its mismatch.
+        func run(_ call: (OrefEngineRouter) async throws -> Void) async throws {
+            reports = Reports()
+            try await call(router(javascript, swift))
+            let report = try await shadowReport()
+            XCTAssertEqual(report.outcome, .mismatch, report.message)
+        }
+
+        try await run { _ = try await Inputs(autotune: profileB).profile(from: $0) }
+        try await run { [profileA] in
+            _ = try await $0.iob(profile: profileA!, pumpHistory: [], autosens: autosens, clock: Self.clock)
+        }
+        try await run { [profileA] in
+            _ = try await $0.meal(
+                profile: profileA!, pumpHistory: [], basalProfile: profileA!.basalProfile, carbs: [carbs],
+                glucose: glucose, temporaryCarbs: carbs, clock: Self.clock
+            )
+        }
+        try await run { [profileA] in
+            _ = try await $0.autosens(
+                profile: profileA!, glucose: glucose, pumpHistory: [], basalProfile: profileA!.basalProfile,
+                carbs: [carbs], tempTargets: [], clock: Self.clock
+            )
+        }
+        try await run { [profileA] in
+            _ = try await $0.autosISF(
+                profile: profileA!, glucose: glucose, glucoseFast: glucose, iob: [Self.iobEntry()], autosens: autosens,
+                pumpHistory: [], clock: Self.clock
+            )
+        }
+        try await run { [profileA] in
+            _ = try await $0.determineBasal(
+                profile: profileA!, glucose: glucose, pumpHistory: [], currentTemp: Self.currentTemp,
+                iob: [Self.iobEntry()], autosens: autosens, meal: Self.mealResult(), microBolusAllowed: true,
+                reservoir: 100, clock: Self.clock
+            )
+        }
+        let beforeAutotune = Date()
+        try await run { _ = try await autotune(from: $0) }
+
+        // ProfileCase (PrepareProfileInput; the app sends all of its settings as `freeaps`)
+        let profileCase = try failedCase(.profile)
+        XCTAssertEqual(profileCase.label, "autotune")
+        XCTAssertEqual(
+            try recordedInputKeys(profileCase),
+            [
+                "preferences", "pump_settings", "bg_targets", "basal_profile", "isf", "carb_ratio", "temp_targets",
+                "model", "autotune", "freeaps", "dynamic_variables", "settings", "clock"
+            ]
+        )
+        // IOBCase (IobInput)
+        XCTAssertEqual(try recordedInputKeys(failedCase(.iob)), ["pump_history", "profile", "clock", "autosens"])
+        // MealCase (MealInput)
+        XCTAssertEqual(
+            try recordedInputKeys(failedCase(.meal)),
+            ["pump_history", "profile", "basal_profile", "clock", "carbs", "glucose", "temporaryCarbs"]
+        )
+        // AutosensCase (AutosensInput)
+        XCTAssertEqual(
+            try recordedInputKeys(failedCase(.autosens)),
+            ["glucose", "pump_history", "basal_profile", "profile", "carbs", "temp_targets", "clock"]
+        )
+        // AutoISFCase (AutoIsfInput)
+        let autoISFCase = try failedCase(.autoISF)
+        XCTAssertEqual(
+            try recordedInputKeys(autoISFCase),
+            ["glucose", "glucose_fast", "iob", "profile", "autosens", "pump_history", "clock"]
+        )
+        XCTAssertEqual(try recordedCase(Profile.self, autoISFCase).swiftComparedAsRead, true)
+        // DetermineBasalCase (DetermineBasalInput)
+        let determineBasalCase = try failedCase(.determineBasal)
+        XCTAssertEqual(
+            try recordedInputKeys(determineBasalCase),
+            [
+                "glucose", "current_temp", "iob", "profile", "autosens", "meal", "microbolus_allowed", "reservoir",
+                "pump_history", "clock"
+            ]
+        )
+        XCTAssertEqual(try recordedCase(Suggestion.self, determineBasalCase).javascript?.units, 0.25)
+        XCTAssertEqual(try recordedCase(Suggestion.self, determineBasalCase).swift?.units, 0.5)
+        XCTAssertNil(try recordedCase(Suggestion.self, determineBasalCase).swiftComparedAsRead)
+        // AutotuneCase (AutotuneInput); its `clock` is the recorded `autotuneNow`
+        let autotuneCase = try failedCase(.autotune)
+        XCTAssertEqual(
+            try recordedInputKeys(autotuneCase),
+            [
+                "pump_history", "profile", "glucose", "pump_profile", "carbs", "categorize_uam_as_basal",
+                "tune_insulin_curve", "previous_autotune_result"
+            ]
+        )
+        let autotuneNow = try XCTUnwrap(recordedCase(Profile.self, autotuneCase).autotuneNow)
+        let given = try XCTUnwrap(swift.autotuneTimes.all.first)
+        XCTAssertEqual(autotuneNow.timeIntervalSince(given), 0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(beforeAutotune.timeIntervalSince(autotuneNow), 0.001)
+        XCTAssertNil(try recordedCase(Profile.self, autoISFCase).autotuneNow)
+
+        XCTAssertEqual(failedCases.count, OrefFunction.allCases.count)
+    }
+
+    func testNoFailedCaseForAMatchAJavaScriptFailureOrASingleImplementation() async throws {
+        let failing = swiftEngine { _ in throw ProfileError.emptyISFSchedule }
+        let differing = swiftEngine { [profileB] _ in profileB! }
+        let same = swiftEngine { [profileA] _ in profileA! }
+
+        setMode("both")
+        let cases: [(FakeEngine, FakeEngine, OrefShadowReport.Outcome)] = [
+            (javascript(.success(profileA)), same, .match),
+            (javascript(.failure(FakeError(description: "script failed"))), same, .javascriptFailed),
+            (javascript(.failure(FakeError(description: "script failed"))), failing, .bothFailed)
+        ]
+        for (javascript, swift, outcome) in cases {
+            reports = Reports()
+            _ = try? await Inputs().profile(from: router(javascript, swift))
+            let report = try await shadowReport()
+            XCTAssertEqual(report.outcome, outcome)
+        }
+
+        reports = Reports()
+        for mode in ["javascript", "swift"] {
+            setMode(mode)
+            _ = try await Inputs().profile(from: router(javascript(.success(profileA)), differing))
+            _ = try? await Inputs().profile(from: router(javascript(.success(profileA)), failing))
+        }
+        try await assertNoShadow()
+
+        XCTAssertEqual(failedCases.cases(), [])
+        XCTAssertTrue(failedCases.isEmpty)
+        XCTAssertEqual(failedCaseLog.all, [])
+    }
+
+    /// Only a mismatch and a Swift failure are recorded, and the input is asked for only then.
+    func testFailedCasesRecordOnlyAMismatchOrASwiftFailure() {
+        let inputs = Calls()
+        func input() -> any Encodable {
+            inputs.add("input")
+            return ["clock": Self.clock]
+        }
+        for outcome in [OrefShadowReport.Outcome.match, .javascriptFailed, .bothFailed, .notCompared] {
+            recordCase(Self.shadow(outcome, swiftError: "failed"), input: input)
+        }
+        XCTAssertEqual(failedCases.count, 0)
+        XCTAssertEqual(inputs.all, [])
+
+        recordCase(Self.shadow(.mismatch, paths: ["a"]), input: input)
+        recordCase(Self.shadow(.swiftFailed, function: .iob, swiftError: "failed"), input: input)
+        // newest first, then by name: `iob` before `profile`, reversed
+        XCTAssertEqual(failedCases.cases().map(\.outcome), ["mismatch", "swiftFailed"])
+        XCTAssertEqual(inputs.all, ["input", "input"])
+    }
+
+    func testFailedCasesKeepTheNewestTwenty() {
+        XCTAssertEqual(failedCases.limits.maxFiles, 20)
+        for index in 0 ..< 22 {
+            recordCase(Self.shadow(.mismatch, paths: ["p\(index)"]))
+            failedCasesClock.advance(.minutes(5))
+        }
+
+        let entries = failedCases.cases()
+        XCTAssertEqual(entries.count, 20)
+        XCTAssertEqual(entries.first?.time, Self.clock.addingTimeInterval(.minutes(21 * 5)))
+        XCTAssertEqual(entries.last?.time, Self.clock.addingTimeInterval(.minutes(2 * 5)))
+        let names = Set(entries.map(\.name))
+        XCTAssertFalse(names.contains("20260610T120000.000Z-profile-mismatch.json"))
+        XCTAssertFalse(names.contains("20260610T120500.000Z-profile-mismatch.json"))
+        XCTAssertTrue(names.contains("20260610T121000.000Z-profile-mismatch.json"))
+        let files = try? FileManager.default.contentsOfDirectory(atPath: failedCases.folder.path)
+        XCTAssertEqual(files?.count, 20)
+    }
+
+    func testFailedCasesWriteOnePerStageAndLabelEveryFiveMinutes() throws {
+        XCTAssertEqual(failedCases.limits.interval, .minutes(5))
+        recordCase(Self.shadow(.mismatch, paths: ["a"]))
+        failedCasesClock.advance(.minutes(4))
+        // the same stage within 5 minutes: skipped, whatever the outcome
+        recordCase(Self.shadow(.mismatch, paths: ["a"]))
+        recordCase(Self.shadow(.swiftFailed, swiftError: "failed"))
+        // another stage, and the same stage with another label
+        recordCase(Self.shadow(.mismatch, function: .iob, paths: ["a"]))
+        var labelled = Self.shadow(.mismatch, paths: ["a"])
+        labelled.detail = "autotune"
+        recordCase(labelled)
+        failedCasesClock.advance(.minutes(1))
+        // the same stage 5 minutes later
+        recordCase(Self.shadow(.swiftFailed, swiftError: "failed"))
+
+        XCTAssertEqual(
+            failedCases.cases().map(\.name),
+            [
+                "20260610T120500.000Z-profile-swiftFailed.json",
+                "20260610T120400.000Z-profile-autotune-mismatch.json",
+                "20260610T120400.000Z-iob-mismatch.json",
+                "20260610T120000.000Z-profile-mismatch.json"
+            ]
+        )
+        let labelledCase = try XCTUnwrap(failedCases.cases().first { $0.label == "autotune" })
+        XCTAssertEqual(labelledCase.stage, "profile")
+        XCTAssertEqual(labelledCase.outcome, "mismatch")
+        XCTAssertEqual(labelledCase.time, Self.clock.addingTimeInterval(.minutes(4)))
+    }
+
+    func testFailedCaseKeepsAtMostTwoHundredDifferences() throws {
+        recordCase(Self.shadow(.mismatch, paths: (0 ..< 250).map { "p\($0)" }))
+
+        let entry = try failedCase(.profile)
+        let recorded = try recordedCase(Autosens.self, entry)
+        XCTAssertEqual(recorded.differenceCount, 250)
+        XCTAssertEqual(recorded.differences?.count, 200)
+        XCTAssertEqual(recorded.differences?.last?.path, "p199")
+        XCTAssertEqual(recorded.differences?.first?.javascript, "1")
+        XCTAssertEqual(recorded.differences?.first?.swift, "2")
+        XCTAssertNotNil(recorded.javascript)
+        XCTAssertNotNil(recorded.swift)
+    }
+
+    func testFailedCaseLargerThanTheLimitIsSkipped() {
+        var limits = OrefFailedCases.Limits()
+        limits.maxFileSize = 100
+        let store = makeFailedCases(limits: limits)
+
+        recordCase(Self.shadow(.mismatch, paths: ["a"]), in: store)
+
+        XCTAssertEqual(store.count, 0)
+        XCTAssertEqual(failedCaseLog.all.count, 1)
+        XCTAssertTrue(failedCaseLog.all.first?.hasPrefix("oref failed case profile skipped: ") == true, "\(failedCaseLog.all)")
+        XCTAssertTrue(failedCaseLog.all.first?.hasSuffix(" bytes") == true, "\(failedCaseLog.all)")
+    }
+
+    func testDeleteAllFailedCasesEmptiesTheFolder() throws {
+        recordCase(Self.shadow(.mismatch, paths: ["a"]))
+        recordCase(Self.shadow(.swiftFailed, function: .meal, swiftError: "failed"))
+        XCTAssertEqual(failedCases.count, 2)
+
+        failedCases.deleteAll()
+
+        XCTAssertEqual(failedCases.count, 0)
+        XCTAssertTrue(failedCases.isEmpty)
+        XCTAssertEqual(failedCases.cases(), [])
+        let files = try FileManager.default.contentsOfDirectory(atPath: failedCases.folder.path)
+        XCTAssertEqual(files.filter { $0.hasSuffix(".json") }, [])
+        // the stage can be recorded again at once
+        recordCase(Self.shadow(.mismatch, paths: ["a"]))
+        XCTAssertEqual(failedCases.count, 1)
+    }
+
+    func testFailedCasesArchiveIsAZipOfTheFolder() throws {
+        XCTAssertThrowsError(try failedCases.makeArchive()) {
+            XCTAssertEqual(($0 as? OrefFailedCases.ArchiveError)?.description, OrefFailedCases.ArchiveError.noCases.description)
+        }
+        recordCase(Self.shadow(.mismatch, paths: ["a"]))
+        recordCase(Self.shadow(.swiftFailed, function: .iob, swiftError: "failed"))
+
+        let url = try failedCases.makeArchive()
+        XCTAssertEqual(url, failedCases.archiveURL)
+        XCTAssertEqual(url.pathExtension, "zip")
+        let data = try Data(contentsOf: url)
+        XCTAssertGreaterThan(data.count, 0)
+        // a zip's local file header
+        XCTAssertEqual(Array(data.prefix(2)), Array("PK".utf8))
+
+        // made again: the previous one is replaced
+        let again = try failedCases.makeArchive()
+        XCTAssertEqual(again, url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: again.path))
+    }
+
+    /// An input that cannot be encoded skips the case, logged by stage and coding path, and leaves the stage
+    /// free for the next case.
+    func testFailedCaseWithAnInputThatCannotBeEncodedIsSkipped() {
+        recordCase(Self.shadow(.mismatch, paths: ["a"])) { throw FakeError(description: "no input") }
+
+        XCTAssertEqual(failedCases.count, 0)
+        XCTAssertEqual(failedCaseLog.all, ["oref failed case profile skipped: not encodable (FakeError)"])
+
+        recordCase(Self.shadow(.mismatch, paths: ["a"]))
+        XCTAssertEqual(failedCases.count, 1)
+    }
+
+    /// Through the router: the case is skipped, the router's answer is JavaScript's and the report is made.
+    func testRouterAnswerIsUnaffectedByAFailedCaseThatCannotBeEncoded() async throws {
+        setIOBMode("both")
+        var profile: Profile = profileA
+        profile.sens = .nan
+        let javascript = iobEngine { [Self.iobEntry()] }
+        let swift = iobEngine { [Self.iobEntry(iob: 2)] }
+
+        let result = try await router(javascript, swift).iob(
+            profile: profile, pumpHistory: [], autosens: nil, clock: Self.clock
+        )
+
+        XCTAssertEqual(result, [Self.iobEntry()])
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(failedCases.count, 0)
+        XCTAssertEqual(failedCaseLog.all.count, 1)
+        XCTAssertTrue(
+            failedCaseLog.all.first?.hasPrefix("oref failed case iob skipped: not encodable at input.profile") == true,
+            "\(failedCaseLog.all)"
+        )
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
@@ -2101,7 +2967,8 @@ final class OrefEngineRouterTests: XCTestCase {
             javascript: javascript(.success(profile)),
             swift: SwiftOrefEngine(),
             defaults: defaults,
-            reporter: reports.reporter
+            reporter: reports.reporter,
+            failedCases: failedCases
         )
         _ = try await Inputs(basalRate: 0.85).profile(from: router)
         let report = try await shadowReport()
@@ -2114,7 +2981,8 @@ final class OrefEngineRouterTests: XCTestCase {
             javascript: javascript(.success(profileA)),
             swift: SwiftOrefEngine(),
             defaults: defaults,
-            reporter: reports.reporter
+            reporter: reports.reporter,
+            failedCases: failedCases
         )
         do {
             _ = try await Inputs(carbUnits: .exchanges).profile(from: router)
@@ -2275,7 +3143,8 @@ final class OrefEngineRouterTests: XCTestCase {
             javascript: autotuneEngine { result },
             swift: SwiftOrefEngine(),
             defaults: defaults,
-            reporter: reports.reporter
+            reporter: reports.reporter,
+            failedCases: failedCases
         )
         let returned = try await tune(router)
         try assertSameProfile(returned, result)
@@ -2319,7 +3188,8 @@ final class OrefEngineRouterTests: XCTestCase {
             javascript: determineBasalEngine { read },
             swift: SwiftOrefEngine(),
             defaults: defaults,
-            reporter: reports.reporter
+            reporter: reports.reporter,
+            failedCases: failedCases
         )
         let returned = try await decide(router)
         XCTAssertEqual(returned, read)
@@ -2354,7 +3224,8 @@ final class OrefEngineRouterTests: XCTestCase {
             javascript: autoISFEngine { read },
             swift: SwiftOrefEngine(),
             defaults: defaults,
-            reporter: reports.reporter
+            reporter: reports.reporter,
+            failedCases: failedCases
         )
         _ = try await router.autosISF(
             profile: profile, glucose: glucose, glucoseFast: nil, iob: iob, autosens: autosens, pumpHistory: [],
