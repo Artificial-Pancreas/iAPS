@@ -73,7 +73,7 @@ public extension Oref0 {
         }
     }
 
-    /// A record of the pump history: what `iob` reads of it.
+    /// A record of the pump history: what `iob` and `meal` read of it.
     struct PumpHistoryRecord: Equatable, Sendable {
         public enum Kind: Equatable, Sendable {
             case bolus
@@ -82,6 +82,10 @@ public extension Oref0 {
             case tempBasalDuration
             case pumpSuspend
             case pumpResume
+            /// Carbs of a bolus wizard: read by `meal` only.
+            case bolusWizard
+            /// Carbs of a journal meal marker: read by `meal` only.
+            case journalCarbs
             /// Not read; it still has its place in the history.
             case other
         }
@@ -98,6 +102,8 @@ public extension Oref0 {
         public var isPercentTemp: Bool
         /// Minutes, of a temp basal duration.
         public var duration: Double?
+        /// Grams, of a bolus wizard or a journal meal marker.
+        public var carbInput: Double?
 
         public init(
             kind: Kind,
@@ -106,7 +112,8 @@ public extension Oref0 {
             amount: Double? = nil,
             rate: Double? = nil,
             isPercentTemp: Bool = false,
-            duration: Double? = nil
+            duration: Double? = nil,
+            carbInput: Double? = nil
         ) {
             self.kind = kind
             self.id = id
@@ -115,6 +122,7 @@ public extension Oref0 {
             self.rate = rate
             self.isPercentTemp = isPercentTemp
             self.duration = duration
+            self.carbInput = carbInput
         }
     }
 

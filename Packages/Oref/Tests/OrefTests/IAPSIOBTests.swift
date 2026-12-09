@@ -362,7 +362,8 @@ import Testing
         (.nsTempBasal, .other),
         (.rewind, .other),
         (.pumpAlarm, .other),
-        (.journalCarbs, .other)
+        (.journalCarbs, .journalCarbs),
+        (.bolusWizard, .bolusWizard)
     ]) func recordOfEachType(type: EventType, kind: Oref0.PumpHistoryRecord.Kind) {
         let event = PumpHistoryEvent(
             id: "id", type: type, timestamp: Inputs.clock, amount: dec("2.35"), duration: 7, durationMin: dec("29.9"),

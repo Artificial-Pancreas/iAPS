@@ -1,4 +1,5 @@
 import Foundation
+import OrefIAPS
 import OrefModels
 
 /// Everything a meal calculation takes; the input of both sides of the comparison.
@@ -28,6 +29,19 @@ struct MealCase {
             temporaryCarbs: temporaryCarbs
         )
         return try String(decoding: OracleJSON.encoder.encode(input), as: UTF8.self)
+    }
+
+    func swiftMeal(timeZone: TimeZone) throws -> RecentCarbs {
+        try IAPSAlgorithm.meal(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            glucose: glucose,
+            temporaryCarbs: temporaryCarbs,
+            clock: clock,
+            timeZone: timeZone
+        )
     }
 
     private struct Input: Encodable {

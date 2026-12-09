@@ -39,8 +39,13 @@ extension IAPSAlgorithm {
         let override = profile.dynamicVariables
         let percentage = override.overridePercentage.double
         let factor = override.useOverride && percentage != 100 && override.basal ? percentage / 100 : nil
+        return insulinSettings(profile: profile, overrideFactor: factor, autosensRatio: autosens?.ratio.double)
+    }
 
-        return Oref0.IOBSettings(
+    /// What the insulin calculation reads of the profile, every rate of the basal schedule scaled by
+    /// `overrideFactor` (`overrideScaled`; nil: as set).
+    static func insulinSettings(profile: Profile, overrideFactor factor: Double?, autosensRatio: Double?) -> Oref0.IOBSettings {
+        Oref0.IOBSettings(
             dia: profile.dia,
             curve: profile.curve,
             useCustomPeakTime: profile.useCustomPeakTime,
@@ -61,11 +66,11 @@ extension IAPSAlgorithm {
             maxBG: profile.maxBG,
             halfBasalExerciseTarget: profile.halfBasalExerciseTarget,
             autosensMax: profile.autosensMax,
-            autosensRatio: autosens?.ratio.double
+            autosensRatio: autosensRatio
         )
     }
 
-    /// What the calculation reads of a pump history record: of the numbers, the one its type has.
+    /// What the calculations read of a pump history record: of the numbers, the one its type has.
     /// A number the record lacks stays missing; one that is not a number is NaN.
     static func iobRecord(_ event: PumpHistoryEvent) -> Oref0.PumpHistoryRecord {
         switch event.type {
@@ -84,6 +89,14 @@ extension IAPSAlgorithm {
             Oref0.PumpHistoryRecord(kind: .pumpSuspend, id: event.id, timestamp: event.timestamp)
         case .pumpResume:
             Oref0.PumpHistoryRecord(kind: .pumpResume, id: event.id, timestamp: event.timestamp)
+        case .bolusWizard:
+            Oref0.PumpHistoryRecord(
+                kind: .bolusWizard, id: event.id, timestamp: event.timestamp, carbInput: event.carbInput.map(Double.init)
+            )
+        case .journalCarbs:
+            Oref0.PumpHistoryRecord(
+                kind: .journalCarbs, id: event.id, timestamp: event.timestamp, carbInput: event.carbInput.map(Double.init)
+            )
         default:
             Oref0.PumpHistoryRecord(kind: .other, id: event.id, timestamp: event.timestamp)
         }

@@ -107,6 +107,35 @@ public enum ProfileLookup {
         )
     }
 
+    /// An ISF schedule read once for any number of lookups (oref0 `isfLookup`, numbers only): sorted by
+    /// offset, entries of one offset in the schedule's order.
+    struct Sensitivities {
+        /// Start of each entry, minutes of the day, sorted.
+        private let offsets: [Int]
+        private let sensitivities: [Double]
+
+        init(_ schedule: [Oref0.SensitivityScheduleEntry]) {
+            let sorted = schedule.enumerated()
+                .sorted { ($0.element.minutes, $0.offset) < ($1.element.minutes, $1.offset) }
+                .map(\.element)
+            offsets = sorted.map(\.minutes)
+            sensitivities = sorted.map(\.sensitivity)
+        }
+
+        /// The ISF at the wall-clock minutes of the day: of the first entry whose span holds them, else the last.
+        /// oref0: -1 for a schedule whose first entry does not start at 0.
+        ///
+        /// Throws `ProfileLookupError.emptyISFSchedule`.
+        func sensitivity(atMinutesOfDay now: Int) throws -> Double {
+            guard let first = offsets.first else { throw ProfileLookupError.emptyISFSchedule }
+            guard first == 0 else { return -1 }
+            for index in 0 ..< offsets.count - 1 where now >= offsets[index] && now < offsets[index + 1] {
+                return sensitivities[index]
+            }
+            return sensitivities[sensitivities.count - 1]
+        }
+    }
+
     // MARK: BG targets
 
     public struct TargetRange: Equatable, Sendable {

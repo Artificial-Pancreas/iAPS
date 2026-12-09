@@ -2,12 +2,13 @@
     import Foundation
     import JavaScriptCore
     @testable import OrefCore
-    import OrefIAPS
+    @testable import OrefIAPS
     import OrefModels
     import Testing
 
-    /// The shipped JavaScript's `meal` through the oracle, and what the app's model makes of its answer.
-    /// Serialized: the JavaScript reads the process's time zone, which these tests switch.
+    /// The shipped JavaScript's `meal` through the oracle, what the app's model makes of its answer, and
+    /// `IAPSAlgorithm.meal` against it. Serialized: the JavaScript reads the process's time zone, which these
+    /// tests switch.
     @Suite(.serialized) struct MealOracleTests {
         static let zones = IOBOracleTests.zones
 
@@ -58,12 +59,22 @@
             )
         }
 
-        static func answer(_ input: MealCase, zone: String = "UTC") throws -> JavaScriptOracle.MealOutcome {
-            try JavaScriptOracle.withLocalTimeZone(zone) { try $0.meal(for: input) }
+        /// The bundle's answer; an issue is recorded unless `IAPSAlgorithm.meal` gives the same.
+        static func answer(
+            _ input: MealCase,
+            zone: String = "UTC",
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) throws -> JavaScriptOracle.MealOutcome {
+            expectMealMatchesJavaScript(input, zone: zone, sourceLocation: sourceLocation)
+            return try JavaScriptOracle.withLocalTimeZone(zone) { try $0.meal(for: input) }
         }
 
-        static func recentCarbs(_ input: MealCase, zone: String = "UTC") throws -> (RecentCarbs, String) {
-            let outcome = try answer(input, zone: zone)
+        static func recentCarbs(
+            _ input: MealCase,
+            zone: String = "UTC",
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) throws -> (RecentCarbs, String) {
+            let outcome = try answer(input, zone: zone, sourceLocation: sourceLocation)
             guard case let .recentCarbs(recentCarbs, text) = outcome else {
                 throw JavaScriptOracle.OracleError(message: "no answer: \(outcome)")
             }
@@ -72,7 +83,9 @@
 
         /// One meal of 40 g half an hour ago.
         @Test func oneMeal() throws {
-            let (result, _) = try Self.recentCarbs(Self.plainCase(carbs: [Self.meal(40, minutesAgo: 30, id: "meal")]))
+            let input = try Self.plainCase(carbs: [Self.meal(40, minutesAgo: 30, id: "meal")])
+            let (result, _) = try Self.recentCarbs(input)
+            #expect(try input.swiftMeal(timeZone: .gmt).mealCOB == result.mealCOB)
             #expect(result.carbs == 40)
             #expect(result.nsCarbs == 40)
             #expect(result.bwCarbs == 0 && result.journalCarbs == 0 && !result.bwFound)
@@ -81,6 +94,43 @@
             #expect(result.currentDeviation != nil)
             #expect(!result.allDeviations.isEmpty)
             #expect(result.allDeviations.allSatisfy { $0 == $0.rounded() })
+        }
+
+        // MARK: Numbers
+
+        /// `toFixed2` gives what the bundle's engine writes with 2 decimals and reads back, for exact ties
+        /// (eighths), values a few units of the last place from a tie (an eighth less a rounded hundredth), thirds
+        /// of eighths and other numbers, signed.
+        @Test func toFixed2MatchesTheEngine() throws {
+            var values: [Double] = []
+            for eighths in -4000 ... 4000 {
+                let eighth = Double(eighths) / 8
+                values.append(eighth)
+                values.append(eighth / 3)
+                for hundredths in [1, 3, 7, 13, 51, 99] {
+                    values.append(eighth - Double(hundredths) / 100)
+                    values.append(eighth + Double(hundredths) / 100)
+                }
+            }
+            var rng = SeededGenerator(seed: 0x70F1)
+            for _ in 0 ..< 20000 {
+                values.append(Double.random(in: -500 ... 500, using: &rng))
+                values.append((Double.random(in: -50000 ... 50000, using: &rng)).rounded() / 1000)
+            }
+            let oracle = try JavaScriptOracle()
+            let text = String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
+            let written = try oracle.string("JSON.stringify(\(text).map(x => x.toFixed(2)))")
+            let expected = try JSONDecoder().decode([String].self, from: Data(written.utf8))
+            try #require(expected.count == values.count)
+            var differing = 0
+            for (value, text) in zip(values, expected) {
+                let number = try #require(Double(text))
+                if value.toFixed2 != number || value.toFixed2.sign != number.sign {
+                    differing += 1
+                    if differing <= 5 { Issue.record("\(value): \(value.toFixed2) ≠ \(text)") }
+                }
+            }
+            #expect(differing == 0)
         }
 
         // MARK: Carb order
@@ -95,6 +145,7 @@
             let (laterFirst, _) = try Self.recentCarbs(Self.plainCase(carbs: [later, earlier]))
             #expect(earlierFirst.carbs == 40)
             #expect(laterFirst.carbs == 15)
+            #expect(try Self.plainCase(carbs: [later, earlier]).swiftMeal(timeZone: .gmt).carbs == 15)
             #expect(earlierFirst.lastCarbTime == Self.noon.addingTimeInterval(-30 * 60).timeIntervalSince1970 * 1000)
         }
 
@@ -125,6 +176,10 @@
                             var reordered = input
                             reordered.carbs = carbs
                             let other = try oracle.meal(for: reordered).text
+                            let timeZone = try #require(TimeZone(identifier: Self.zones[zoneIndex]))
+                            if let mismatch = try oracle.mealMismatch(reordered, timeZone: timeZone, comparison: Self.exact) {
+                                Issue.record("seed \(seed), reordered: \(mismatch)")
+                            }
                             if close {
                                 differing += other == text ? 0 : 1
                             } else {
@@ -172,6 +227,9 @@
             }
             #expect(text.contains("\"slopeFromMaxDeviation\":null"))
             #expect(text.contains("\"currentDeviation\":null"))
+            #expect(throws: IAPSMealError.notANumber(field: "slopeFromMaxDeviation")) {
+                try Self.plainCase(carbs: [], glucose: glucose).swiftMeal(timeZone: .gmt)
+            }
             let (withMeal, _) = try Self.recentCarbs(Self.plainCase(carbs: [Self.meal(30, minutesAgo: 30, id: "meal")], glucose: glucose))
             #expect(withMeal.currentDeviation != nil)
         }
@@ -184,6 +242,9 @@
             #expect(result.mealCOB == 0)
             #expect(result.carbs == 40)
             #expect(text.contains("\"reason\":\"not enough glucose data to calculate carb absorption\""))
+            let swift = try Self.plainCase(carbs: [Self.meal(40, minutesAgo: 30, id: "meal")], glucose: Self.readings(3))
+                .swiftMeal(timeZone: .gmt)
+            #expect(swift.mealCOB == 0 && swift.carbs == 40)
         }
 
         /// The newest reading more than 45 minutes old: no deviations, so no carbs on board.
@@ -214,6 +275,7 @@
             input.profile.dynamicVariables.overridePercentage = 50
             input.profile.dynamicVariables.basal = true
             #expect(try Self.recentCarbs(input).1 == plain)
+            #expect(IAPSAlgorithm.mealSettings(profile: input.profile).insulin.basalSchedule.map(\.rate) == [1])
         }
 
         // MARK: Generated cases
@@ -254,6 +316,24 @@
 
         /// Numbers exactly; the `reason` the model has no place for is left out.
         static let fidelity = JSONComparison(tolerance: .absolute(0), ignoredPaths: ["reason"], dateTolerance: 0)
+
+        /// Numbers exactly; the `reason` the model has no place for is left out.
+        static let exact = fidelity
+
+        /// Every field: `IAPSAlgorithm.meal` gives the bundle's JSON, and fails exactly where the bundle fails or
+        /// gives what the app cannot decode.
+        @Test(arguments: zones.indices) func generatedCasesMatchTheBundle(zoneIndex: Int) throws {
+            let zone = Self.zones[zoneIndex]
+            let timeZone = try #require(TimeZone(identifier: zone))
+            let cases = try Self.generated(zoneIndex: zoneIndex)
+            try JavaScriptOracle.withLocalTimeZone(zone) { oracle in
+                for (seed, input) in cases {
+                    if let mismatch = try oracle.mealMismatch(input, timeZone: timeZone, comparison: Self.exact) {
+                        Issue.record("seed \(seed), \(zone), clock \(input.clock): \(mismatch)")
+                    }
+                }
+            }
+        }
 
         /// The bundle answers every generated case with a `RecentCarbs` the model holds whole, or fails as
         /// `expectedScriptError` / `mayBeUndecodable` say.

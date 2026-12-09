@@ -47,6 +47,55 @@ extension Double {
         return (self * scale).roundHalfUp / scale
     }
 
+    /// `roundHalfUp` keeping the sign of a zero: `-0.4`, `-0.5` and `-0` give `-0`.
+    package var roundHalfUpSigned: Double {
+        let rounded = roundHalfUp
+        return rounded == 0 && sign == .minus ? -0.0 : rounded
+    }
+
+    /// To 2 decimals written out and read back: the double's exact value rounded, halves away from zero
+    /// (`1.005` → `1`, `-0.125` → `-0.13`). A negative that rounds to 0 is `-0`; `-0` itself is `0`.
+    /// A magnitude of 1e21 or more, and what is not finite, stays as it is.
+    package var toFixed2: Double {
+        guard isFinite, abs(self) < 1E21 else { return self }
+        let magnitude = abs(self)
+        let result: Double
+        if magnitude < 0x1P44 {
+            let product = magnitude * 100
+            // product + error is the exact value
+            let error = (-product).addingProduct(magnitude, 100)
+            var hundredths = product.rounded(.down)
+            // exact: both differences are between numbers within a factor of 2 of each other
+            let fraction = product - hundredths
+            if fraction >= 0.25, error >= 0.5 - fraction {
+                hundredths += 1
+            }
+            // the nearest double to the decimal, as reading its text gives
+            result = hundredths / 100
+        } else {
+            // at most 8 decimals at this magnitude: the text is the exact value
+            var exact = Decimal(string: String(format: "%.8f", magnitude), locale: posix) ?? 0
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &exact, 2, .plain)
+            result = Double(rounded.description) ?? .nan
+        }
+        return self < 0 ? -result : result
+    }
+
+    /// The larger of two numbers: NaN when either is NaN, `0` rather than `-0`.
+    package static func propagatingMax(_ lhs: Double, _ rhs: Double) -> Double {
+        if lhs.isNaN || rhs.isNaN { return .nan }
+        if lhs == rhs { return lhs.sign == .plus ? lhs : rhs }
+        return lhs > rhs ? lhs : rhs
+    }
+
+    /// The smaller of two numbers: NaN when either is NaN, `-0` rather than `0`.
+    package static func propagatingMin(_ lhs: Double, _ rhs: Double) -> Double {
+        if lhs.isNaN || rhs.isNaN { return .nan }
+        if lhs == rhs { return lhs.sign == .minus ? lhs : rhs }
+        return lhs < rhs ? lhs : rhs
+    }
+
     /// The double's shortest digits (`0.07`, not `0.07000000000000001024`).
     /// 0 for what a `Decimal` cannot hold: a non-finite value, a magnitude of 1e128 or more, a non-zero one
     /// below 1e-112.
