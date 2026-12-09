@@ -58,15 +58,9 @@ If a sync finds changes in your branch that conflict with the iAPS branch, it st
 
 #### Turn Off Automatic Syncing
 
-The `SCHEDULED_SYNC` variable (set it where you set `ENABLE_NUKE_CERTS`) controls automatic syncing:
+To turn off the daily sync, create a variable named `SCHEDULED_SYNC` with the value `false` (set it where you set `ENABLE_NUKE_CERTS`). Do this if you keep your own changes in your default branch, or if your default branch does not exist in the iAPS repository. Running "5. Sync Upstream" by hand always syncs.
 
-| `SCHEDULED_SYNC` | Daily "5. Sync Upstream" | "4. Build iAPS" syncs the branch before building |
-|---|---|---|
-| not set | yes | no |
-| `true` | yes | yes |
-| `false` | no | no |
-
-Set it to `false` if you keep your own changes in your default branch, or if your default branch does not exist in the iAPS repository. Running "5. Sync Upstream" by hand always syncs.
+"4. Build iAPS" builds your branch as it is and does not sync it first. To build the latest iAPS by hand, run "5. Sync Upstream" first; if the branch is listed in `AUTO_BUILD_BRANCHES`, the sync starts the build for you when it brings in new commits.
 
 ---
 
