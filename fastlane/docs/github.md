@@ -9,9 +9,11 @@ To generate a new PAT:
 
 * Give your token a recognizable name, like "FastLane Access Token."
 * Change the expiration time from the default 30 days to **No Expiration**.
-* Select the **`repo`** permission scope.
+* Select the **`repo`** and **`workflow`** permission scopes. Without `workflow`, "5. Sync Upstream" cannot bring in iAPS updates that change the build workflows.
 * Click **"Generate token."**
 * **Copy the generated token immediately and save it somewhere safe.** You'll need this value as `GH_PAT` later.
+
+If you reuse a token that only has `repo`, open it at https://github.com/settings/tokens, tick `workflow` and click **"Update token."** The token keeps its value, so the `GH_PAT` secret does not need to change.
 
 ---
 
