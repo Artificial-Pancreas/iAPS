@@ -44,6 +44,8 @@
               FixedDate.parse = RealDate.parse;
               FixedDate.UTC = RealDate.UTC;
               globalThis.Date = FixedDate;
+              // the app defines it, and with it the bundle defines `console` and `process.stderr`
+              globalThis._consoleLog = function () {};
             })();
             """)
             context.evaluateScript(try Self.bundleSource.get(), withSourceURL: Self.bundleURL)
