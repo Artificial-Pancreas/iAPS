@@ -304,7 +304,12 @@
                 for (seed, input) in cases {
                     let label = "seed \(seed), \(zone), clock \(input.clock)"
                     let (outcome, runs) = try oracle.autosensWithLog(for: input)
-                    if let mismatch = try oracle.autosensMismatch(input, javaScript: outcome, timeZone: timeZone, comparison: Self.exact) {
+                    if let mismatch = try oracle.autosensMismatch(
+                        input,
+                        javaScript: outcome,
+                        timeZone: timeZone,
+                        comparison: Self.exact
+                    ) {
                         Issue.record("\(label): \(mismatch)")
                     }
                     guard outcome.autosens != nil, input.glucose.count >= 72 else { continue }
@@ -409,8 +414,12 @@
             }
         }
 
-        static func paths(of input: AutosensCase, outcome: JavaScriptOracle.AutosensOutcome, runs: [AutosensRunLog],
-                          timeZone: TimeZone) -> Set<String>
+        static func paths(
+            of input: AutosensCase,
+            outcome: JavaScriptOracle.AutosensOutcome,
+            runs: [AutosensRunLog],
+            timeZone: TimeZone
+        ) -> Set<String>
         {
             var paths: Set<String> = []
             func reach(_ path: String, _ reached: Bool) {
@@ -486,7 +495,8 @@
                 enacted.indices.dropFirst().contains { index in
                     let start = enacted[index].createdAt
                     let running = enacted[..<index].contains { $0.createdAt.addingTimeInterval($0.duration.double * 60) > start }
-                    let cancelled = targets.contains { $0.duration == 0 && $0.createdAt < start && start.timeIntervalSince($0.createdAt) < 2 }
+                    let cancelled = targets
+                        .contains { $0.duration == 0 && $0.createdAt < start && start.timeIntervalSince($0.createdAt) < 2 }
                     return running && !cancelled
                 }
             )

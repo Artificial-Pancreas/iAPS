@@ -189,8 +189,12 @@ import Testing
         #expect(read.timeZone == Inputs.timeZone)
     }
 
-    @Test(arguments: [(false, false, false), (true, false, true), (false, true, true), (true, true, true)])
-    func tempTargetsCountWithHighTempTargetOrExerciseMode(highTarget: Bool, exercise: Bool, counts: Bool) throws {
+    @Test(arguments: [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true)
+    ])  func tempTargetsCountWithHighTempTargetOrExerciseMode(highTarget: Bool, exercise: Bool, counts: Bool) throws {
         var inputs = Inputs()
         inputs.profile.highTemptargetRaisesSensitivity = highTarget
         inputs.profile.exerciseMode = exercise

@@ -190,7 +190,8 @@ struct AutosensCaseGenerator {
                 // from Nightscout: a temp target without targets
                 entries.append(AutosensCase.tempTarget(nil, at: start, minutes: minutes, id: id()))
             } else if rng.chance(0.12) {
-                entries.append(AutosensCase.tempTarget(nil, at: start, minutes: minutes, id: id(), top: target + 20, bottom: target))
+                entries
+                    .append(AutosensCase.tempTarget(nil, at: start, minutes: minutes, id: id(), top: target + 20, bottom: target))
             } else {
                 entries.append(AutosensCase.tempTarget(target, at: start, minutes: minutes, id: id()))
             }

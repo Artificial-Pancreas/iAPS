@@ -152,14 +152,20 @@ import Testing
         #expect(popped == [nil, nil, nil, nil, 15, 20, nil])
 
         var old = Oref0.AutosensMealQueue(
-            [Treatment(time: Self.at(-500), carbs: 10, source: .entered), Treatment(time: Self.at(-600), carbs: 5, source: .entered)],
+            [
+                Treatment(time: Self.at(-500), carbs: 10, source: .entered),
+                Treatment(time: Self.at(-600), carbs: 5, source: .entered)
+            ],
             firstBucketDate: Self.at(-200)
         )
         #expect(old.meals.count == 1)
         #expect(old.pop(before: Self.at(-100)) == 10)
 
         let noBucket = Oref0.AutosensMealQueue(
-            [Treatment(time: Self.at(-500), carbs: 10, source: .entered), Treatment(time: Self.at(-600), carbs: 5, source: .entered)],
+            [
+                Treatment(time: Self.at(-500), carbs: 10, source: .entered),
+                Treatment(time: Self.at(-600), carbs: 5, source: .entered)
+            ],
             firstBucketDate: nil
         )
         #expect(noBucket.meals.count == 2)
@@ -234,8 +240,22 @@ import Testing
         expect(Self.ratio((0 ..< 100).map { Double($0 % 7 - 4) }), 0.84, 60, -1, false, zeros: 0)
         expect(Self.ratio((0 ..< 97).map { Double($0 % 5) - 1.5 } + [-0.75]), 1.08, 46, 0.5, false, zeros: 0)
         expect(Self.ratio(Array(repeating: 5, count: 11)), 1, 50, 0, false, zeros: 16)
-        expect(Self.ratio(Array(repeating: -9, count: 11), Self.settings(autosensMin: 1.3, autosensMax: 1.2)), 1.2, 42, 0, true, zeros: 16)
-        expect(Self.ratio(Array(repeating: -9, count: 11), Self.settings(autosensMin: 0, autosensMax: 0)), 0, .infinity, 0, true, zeros: 16)
+        expect(
+            Self.ratio(Array(repeating: -9, count: 11), Self.settings(autosensMin: 1.3, autosensMax: 1.2)),
+            1.2,
+            42,
+            0,
+            true,
+            zeros: 16
+        )
+        expect(
+            Self.ratio(Array(repeating: -9, count: 11), Self.settings(autosensMin: 0, autosensMax: 0)),
+            0,
+            .infinity,
+            0,
+            true,
+            zeros: 16
+        )
         expect(Self.ratio([-9], Self.settings(maxDailyBasal: 0)), .nan, .nan, 0, true, zeros: 18)
         expect(Self.ratio(Array(repeating: -1, count: 95)), 0.84, 60, -1, false, zeros: 0)
         expect(Self.ratio(Array(repeating: -1, count: 90)), 0.84, 60, -1, false, zeros: 1)
