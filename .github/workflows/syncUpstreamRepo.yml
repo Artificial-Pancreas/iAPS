@@ -3,20 +3,11 @@ name: 5. Sync Upstream
 run-name: Sync Upstream (${{ github.ref_name }})
 
 env:
-  UPSTREAM_URL: "https://github.com/Artificial-Pancreas/iAPS.git"
-  WORKFLOW_TOKEN: ${{ secrets.GH_PAT }}
-  UPSTREAM_BRANCH: "${{ github.ref_name }}"
-  DOWNSTREAM_BRANCH: "${{ github.ref_name }}"
-  # Optional fetch arguments
-  FETCH_ARGS: ""
-  # Optional merge arguments
-  MERGE_ARGS: ""
-  # Optional push arguments
-  PUSH_ARGS: ""
-  # Optional toggle to spawn time logs (keeps action active)
-  SPAWN_LOGS: "false" # "true" or "false"
+  UPSTREAM_REPO: Artificial-Pancreas/iAPS
+  UPSTREAM_BRANCH: "${{ github.ref_name }}" # branch on the upstream repository to sync from
+  DOWNSTREAM_BRANCH: "${{ github.ref_name }}" # branch of this repository that receives the updates
 
-on: 
+on:
 
   schedule:
     - cron: '0 3 * * *'             # scheduled to run daily, unless SCHEDULED_SYNC is false
@@ -24,7 +15,8 @@ on:
   workflow_dispatch:                # trigger manually
 
 jobs:
-  build:
+  sync:
+    name: Sync with upstream
     runs-on: ubuntu-latest
     # Never in the upstream repository itself. The daily schedule can be turned
     # off by setting the repository or organization variable SCHEDULED_SYNC to
@@ -33,14 +25,59 @@ jobs:
       github.repository_owner != 'Artificial-Pancreas' &&
       (github.event_name != 'schedule' || vars.SCHEDULED_SYNC != 'false')
     steps:
-      - name: GitHub Sync to Upstream Repository
-        uses: Artificial-Pancreas/sync-upstream-repo@master
+      - name: Check GH_PAT
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_PAT" ]; then
+            echo "::error::The GH_PAT secret is unset or empty. Set it and try again. See \"Generate a Personal Access Token (PAT)\" in fastlane/docs/github.md."
+            exit 1
+          fi
+
+      # GH_PAT rather than GITHUB_TOKEN: it can read a private repository, and
+      # its push starts "4. Build iAPS" for branches listed in AUTO_BUILD_BRANCHES
+      # (a push made with GITHUB_TOKEN starts no workflows).
+      - name: Checkout ${{ env.DOWNSTREAM_BRANCH }}
+        uses: actions/checkout@v5
         with:
-          upstream_repo: ${{ env.UPSTREAM_URL }}
-          upstream_branch: ${{ env.UPSTREAM_BRANCH }}
-          downstream_branch: ${{ env.DOWNSTREAM_BRANCH }}
-          token: ${{ env.WORKFLOW_TOKEN }}
-          fetch_args: ${{ env.FETCH_ARGS }}
-          merge_args: ${{ env.MERGE_ARGS }}
-          push_args: ${{ env.PUSH_ARGS }}
-          spawn_logs: ${{ env.SPAWN_LOGS }}
+          token: ${{ secrets.GH_PAT }}
+          ref: ${{ env.DOWNSTREAM_BRANCH }}
+          fetch-depth: 0
+
+      - name: Merge upstream changes
+        run: |
+          set -euo pipefail
+
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+          git remote add upstream "https://github.com/$UPSTREAM_REPO.git"
+
+          status=0
+          git ls-remote --exit-code --heads upstream "$UPSTREAM_BRANCH" > /dev/null || status=$?
+          if [ $status -eq 2 ]; then
+            echo "::error::$UPSTREAM_REPO has no branch named '$UPSTREAM_BRANCH' to sync from. Run this workflow on a branch that exists there. If '$UPSTREAM_BRANCH' is your default branch and the daily sync should leave it alone, set the variable SCHEDULED_SYNC to false."
+            exit 1
+          elif [ $status -ne 0 ]; then
+            echo "::error::Unable to reach $UPSTREAM_REPO. This is usually a temporary network or GitHub problem. Check https://www.githubstatus.com and try again."
+            exit 1
+          fi
+          git fetch --no-tags upstream "refs/heads/$UPSTREAM_BRANCH"
+
+          before=$(git rev-parse HEAD)
+          if ! git merge --no-edit -m "Merge $UPSTREAM_REPO $UPSTREAM_BRANCH" FETCH_HEAD; then
+            git merge --abort || true
+            echo "::error::'$DOWNSTREAM_BRANCH' has changes that conflict with $UPSTREAM_REPO $UPSTREAM_BRANCH, so it was not synced. Merge $UPSTREAM_REPO $UPSTREAM_BRANCH into it yourself and resolve the conflicts, or reset it to the upstream branch if you do not need your changes."
+            exit 1
+          fi
+
+          if [ "$(git rev-parse HEAD)" = "$before" ]; then
+            echo "'$DOWNSTREAM_BRANCH' is already up to date with $UPSTREAM_REPO $UPSTREAM_BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            git push origin "HEAD:refs/heads/$DOWNSTREAM_BRANCH"
+            {
+              echo "Synced '$DOWNSTREAM_BRANCH' with $UPSTREAM_REPO $UPSTREAM_BRANCH. New commits:"
+              echo '```'
+              git log --oneline --no-merges -n 50 "$before..HEAD"
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
