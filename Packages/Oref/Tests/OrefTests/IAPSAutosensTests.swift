@@ -194,7 +194,7 @@ import Testing
         (true, false, true),
         (false, true, true),
         (true, true, true)
-    ])  func tempTargetsCountWithHighTempTargetOrExerciseMode(highTarget: Bool, exercise: Bool, counts: Bool) throws {
+    ]) func tempTargetsCountWithHighTempTargetOrExerciseMode(highTarget: Bool, exercise: Bool, counts: Bool) throws {
         var inputs = Inputs()
         inputs.profile.highTemptargetRaisesSensitivity = highTarget
         inputs.profile.exerciseMode = exercise

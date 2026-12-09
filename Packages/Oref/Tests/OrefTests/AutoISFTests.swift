@@ -66,14 +66,26 @@ import Testing
 
     /// A flat trace: no deltas, 115 minutes at the level, a fit of correlation 0.64 (no spread).
     @Test func aFlatTraceHasAParabolaOfCorrelation064() throws {
-        #expect(try Self.statusLine(Self.inputs()) == "glucose: 150, noise: 0 , delta: 0, short_avgdelta:  0, long_avgdelta: 0, cgmFlatMinutes: 60, date: 1781092800000, dura_ISF_minutes: 115, dura_ISF_average: 150, slope05 : 0, slope15: 0, slope40: 0, parabola_fit_correlation: 0.64, parabola_fit_minutes: 45, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 150, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0")
+        #expect(
+            try Self
+                .statusLine(Self.inputs()) ==
+                "glucose: 150, noise: 0 , delta: 0, short_avgdelta:  0, long_avgdelta: 0, cgmFlatMinutes: 60, date: 1781092800000, dura_ISF_minutes: 115, dura_ISF_average: 150, slope05 : 0, slope15: 0, slope40: 0, parabola_fit_correlation: 0.64, parabola_fit_minutes: 45, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 150, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0"
+        )
     }
 
     @Test func aParabolaIsFittedExactly() throws {
         let rising = Self.inputs(Self.series(24) { 200 - 3 * $0 })
-        #expect(try Self.statusLine(rising) == "glucose: 200, noise: 0 , delta: 3, short_avgdelta:  3, long_avgdelta: 3, cgmFlatMinutes: 0, date: 1781092800000, dura_ISF_minutes: 30, dura_ISF_average: 191, slope05 : 3, slope15: 3, slope40: 3, parabola_fit_correlation: 1, parabola_fit_minutes: 45, parabola_fit_last_delta: 3, parabola_fit_next_delta: 3, parabola_fit_a0: 200, parabola_fit_a1: 3, parabola_fit_a2: 0, bg_acceleration: 0")
+        #expect(
+            try Self
+                .statusLine(rising) ==
+                "glucose: 200, noise: 0 , delta: 3, short_avgdelta:  3, long_avgdelta: 3, cgmFlatMinutes: 0, date: 1781092800000, dura_ISF_minutes: 30, dura_ISF_average: 191, slope05 : 3, slope15: 3, slope40: 3, parabola_fit_correlation: 1, parabola_fit_minutes: 45, parabola_fit_last_delta: 3, parabola_fit_next_delta: 3, parabola_fit_a0: 200, parabola_fit_a1: 3, parabola_fit_a2: 0, bg_acceleration: 0"
+        )
         let minimum = Self.inputs(Self.series(24) { 150 - 4 * $0 + $0 * $0 })
-        #expect(try Self.statusLine(minimum) == "glucose: 150, noise: 0 , delta: 3, short_avgdelta:  2, long_avgdelta: -2, cgmFlatMinutes: 0, date: 1781092800000, dura_ISF_minutes: 25, dura_ISF_average: 149.17, slope05 : 3, slope15: 1, slope40: -4, parabola_fit_correlation: 1, parabola_fit_minutes: 45, parabola_fit_last_delta: 3, parabola_fit_next_delta: 5, parabola_fit_a0: 150, parabola_fit_a1: 4, parabola_fit_a2: 1, bg_acceleration: 2")
+        #expect(
+            try Self
+                .statusLine(minimum) ==
+                "glucose: 150, noise: 0 , delta: 3, short_avgdelta:  2, long_avgdelta: -2, cgmFlatMinutes: 0, date: 1781092800000, dura_ISF_minutes: 25, dura_ISF_average: 149.17, slope05 : 3, slope15: 1, slope40: -4, parabola_fit_correlation: 1, parabola_fit_minutes: 45, parabola_fit_last_delta: 3, parabola_fit_next_delta: 5, parabola_fit_a0: 150, parabola_fit_a1: 4, parabola_fit_a2: 1, bg_acceleration: 2"
+        )
         let status = try Oref0.autoISFGlucoseStatus(glucose: minimum.glucose, fastGlucose: nil).rounded
         #expect(status.rSquared == 1 && status.a2 == 1 && status.duraP == 45 && status.duraISFAverage == 149.1667)
     }
@@ -83,11 +95,29 @@ import Testing
     @Test func oneMinuteReadingsAreFittedWhenThereAreMoreThan3() throws {
         var fast = Self.inputs()
         fast.fastGlucose = Self.series(30, step: 1) { 150 - 1.5 * $0 + 0.05 * $0 * $0 }
-        #expect(try Self.statusLine(fast)?.hasSuffix("parabola_fit_correlation: 1, parabola_fit_minutes: 29, parabola_fit_last_delta: 6.25, parabola_fit_next_delta: 8.75, parabola_fit_a0: 150, parabola_fit_a1: 7.5, parabola_fit_a2: 1.25, bg_acceleration: 2.5") == true)
+        #expect(
+            try Self.statusLine(fast)?
+                .hasSuffix(
+                    "parabola_fit_correlation: 1, parabola_fit_minutes: 29, parabola_fit_last_delta: 6.25, parabola_fit_next_delta: 8.75, parabola_fit_a0: 150, parabola_fit_a1: 7.5, parabola_fit_a2: 1.25, bg_acceleration: 2.5"
+                ) ==
+                true
+        )
         fast.fastGlucose = Self.series(8, step: 1) { 150 - 1.5 * $0 }
-        #expect(try Self.statusLine(fast)?.hasSuffix("parabola_fit_correlation: 0, parabola_fit_minutes: 0, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 0, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0") == true)
+        #expect(
+            try Self.statusLine(fast)?
+                .hasSuffix(
+                    "parabola_fit_correlation: 0, parabola_fit_minutes: 0, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 0, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0"
+                ) ==
+                true
+        )
         fast.fastGlucose = Self.series(3, step: 1) { 150 - 1.5 * $0 }
-        #expect(try Self.statusLine(fast)?.hasSuffix("parabola_fit_correlation: 0.64, parabola_fit_minutes: 45, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 150, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0") == true)
+        #expect(
+            try Self.statusLine(fast)?
+                .hasSuffix(
+                    "parabola_fit_correlation: 0.64, parabola_fit_minutes: 45, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 150, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0"
+                ) ==
+                true
+        )
     }
 
     /// A calibration stops the deltas (0 when it is the second reading) but is fitted.
@@ -99,7 +129,11 @@ import Testing
         glucose += Self.series(22) { 130 - $0 }.map {
             Oref0.GlucoseReading(date: $0.date - 600_000, glucose: $0.glucose, sgv: $0.sgv)
         }
-        #expect(try Self.statusLine(Self.inputs(glucose)) == "glucose: 150, noise: 0 , delta: 0, short_avgdelta:  0, long_avgdelta: 0, cgmFlatMinutes: 0, date: 1781092800000, dura_ISF_minutes: 5, dura_ISF_average: 145, slope05 : 10, slope15: 7.3, slope40: 2.65, parabola_fit_correlation: 0.9871, parabola_fit_minutes: 20, parabola_fit_last_delta: 11.29, parabola_fit_next_delta: 15.14, parabola_fit_a0: 150.26, parabola_fit_a1: 13.21, parabola_fit_a2: 1.93, bg_acceleration: 3.86")
+        #expect(
+            try Self
+                .statusLine(Self.inputs(glucose)) ==
+                "glucose: 150, noise: 0 , delta: 0, short_avgdelta:  0, long_avgdelta: 0, cgmFlatMinutes: 0, date: 1781092800000, dura_ISF_minutes: 5, dura_ISF_average: 145, slope05 : 10, slope15: 7.3, slope40: 2.65, parabola_fit_correlation: 0.9871, parabola_fit_minutes: 20, parabola_fit_last_delta: 11.29, parabola_fit_next_delta: 15.14, parabola_fit_a0: 150.26, parabola_fit_a1: 13.21, parabola_fit_a2: 1.93, bg_acceleration: 3.86"
+        )
     }
 
     /// An error code is left out of the deltas but fitted, and counts towards the duration.
@@ -107,21 +141,33 @@ import Testing
         var glucose = Self.series(24) { 150 + 2 * $0 }
         glucose[3].glucose = 38
         glucose[3].sgv = 38
-        #expect(try Self.statusLine(Self.inputs(glucose)) == "glucose: 150, noise: 0 , delta: -2, short_avgdelta:  -2, long_avgdelta: -2, cgmFlatMinutes: 5, date: 1781092800000, dura_ISF_minutes: 10, dura_ISF_average: 152, slope05 : -2, slope15: 33.4, slope40: -3.97, parabola_fit_correlation: 0.9286, parabola_fit_minutes: 15, parabola_fit_last_delta: -25.6, parabola_fit_next_delta: -84.6, parabola_fit_a0: 144.1, parabola_fit_a1: -55.1, parabola_fit_a2: -29.5, bg_acceleration: -59")
+        #expect(
+            try Self
+                .statusLine(Self.inputs(glucose)) ==
+                "glucose: 150, noise: 0 , delta: -2, short_avgdelta:  -2, long_avgdelta: -2, cgmFlatMinutes: 5, date: 1781092800000, dura_ISF_minutes: 10, dura_ISF_average: 152, slope05 : -2, slope15: 33.4, slope40: -3.97, parabola_fit_correlation: 0.9286, parabola_fit_minutes: 15, parabola_fit_last_delta: -25.6, parabola_fit_next_delta: -84.6, parabola_fit_a0: 144.1, parabola_fit_a1: -55.1, parabola_fit_a2: -29.5, bg_acceleration: -59"
+        )
     }
 
     /// A gap over 11 minutes within the first 3 readings leaves no fit: its minutes are those before the gap.
     @Test func aGapEarlyLeavesNoFit() throws {
         var glucose = Self.series(24) { 150 + 2 * $0 }
         glucose.removeSubrange(2 ..< 4)
-        #expect(try Self.statusLine(Self.inputs(glucose)) == "glucose: 150, noise: 0 , delta: -2, short_avgdelta:  -2, long_avgdelta: -2, cgmFlatMinutes: 5, date: 1781092800000, dura_ISF_minutes: 5, dura_ISF_average: 151, slope05 : -2, slope15: -2, slope40: -2, parabola_fit_correlation: 0, parabola_fit_minutes: 5, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 0, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0")
+        #expect(
+            try Self
+                .statusLine(Self.inputs(glucose)) ==
+                "glucose: 150, noise: 0 , delta: -2, short_avgdelta:  -2, long_avgdelta: -2, cgmFlatMinutes: 5, date: 1781092800000, dura_ISF_minutes: 5, dura_ISF_average: 151, slope05 : -2, slope15: -2, slope40: -2, parabola_fit_correlation: 0, parabola_fit_minutes: 5, parabola_fit_last_delta: 0, parabola_fit_next_delta: 0, parabola_fit_a0: 0, parabola_fit_a1: 0, parabola_fit_a2: 0, bg_acceleration: 0"
+        )
     }
 
     /// A reading's `sgv` stands in for a `glucose` of 0.
     @Test func sgvStandsInForAMissingValue() throws {
         var glucose = Self.series(24) { 150 + $0 }
         glucose[0].glucose = 0
-        #expect(try Self.statusLine(Self.inputs(glucose)) == "glucose: 150, noise: 0 , delta: -1, short_avgdelta:  -1, long_avgdelta: -1, cgmFlatMinutes: 10, date: 1781092800000, dura_ISF_minutes: 75, dura_ISF_average: 157.5, slope05 : -1, slope15: -1, slope40: -1, parabola_fit_correlation: 1, parabola_fit_minutes: 45, parabola_fit_last_delta: -1, parabola_fit_next_delta: -1, parabola_fit_a0: 150, parabola_fit_a1: -1, parabola_fit_a2: 0, bg_acceleration: 0")
+        #expect(
+            try Self
+                .statusLine(Self.inputs(glucose)) ==
+                "glucose: 150, noise: 0 , delta: -1, short_avgdelta:  -1, long_avgdelta: -1, cgmFlatMinutes: 10, date: 1781092800000, dura_ISF_minutes: 75, dura_ISF_average: 157.5, slope05 : -1, slope15: -1, slope40: -1, parabola_fit_correlation: 1, parabola_fit_minutes: 45, parabola_fit_last_delta: -1, parabola_fit_next_delta: -1, parabola_fit_a0: 150, parabola_fit_a1: -1, parabola_fit_a2: 0, bg_acceleration: 0"
+        )
     }
 
     /// No readings: all 0; one: its value; of two or more, none with a value: an error.
@@ -137,10 +183,18 @@ import Testing
 
         var empty = Self.inputs([])
         var run = try Self.run(empty)
-        #expect(run.ratio == 1 && run.messages.joined(separator: ". ") == "bg_acce: 0. Acce_ISF bypassed: correlation 0 is too low. Post Prandial ISF adaptation bypassed: average glucose < 100+10. Dura ISF bypassed: BG is only 0 min at level 0. Auto ISF does not modify. Auto ISF = Autosens")
+        #expect(
+            run.ratio == 1 && run.messages
+                .joined(separator: ". ") ==
+                "bg_acce: 0. Acce_ISF bypassed: correlation 0 is too low. Post Prandial ISF adaptation bypassed: average glucose < 100+10. Dura ISF bypassed: BG is only 0 min at level 0. Auto ISF does not modify. Auto ISF = Autosens"
+        )
         empty.glucose = Self.series(1) { _ in 150 }
         run = try Self.run(empty)
-        #expect(run.messages.joined(separator: ". ") == "bg_acce: 0. Acce_ISF bypassed: correlation 0 is too low. Post Prandial ISF adaptation: 1. Dura ISF bypassed: BG is only 0 min at level 150. Auto ISF does not modify. Auto ISF = Autosens")
+        #expect(
+            run.messages
+                .joined(separator: ". ") ==
+                "bg_acce: 0. Acce_ISF bypassed: correlation 0 is too low. Post Prandial ISF adaptation: 1. Dura ISF bypassed: BG is only 0 min at level 150. Auto ISF does not modify. Auto ISF = Autosens"
+        )
     }
 
     // MARK: Ratio
@@ -151,7 +205,11 @@ import Testing
         inputs.settings.higherISFrangeWeight = 0.3
         let run = try Self.run(inputs)
         #expect(run.bg == 1.1125 && run.final == 1.2 && run.ratio == 1.2)
-        #expect(run.messages.joined(separator: ". ") == "bg_acce: 0. Acce_ISF bypassed: correlation 0.64 is too low. Post Prandial ISF adaptation: 1. Dura ISF adaptation: 1.96 because ISF 50 did not do it for 115 min. Strongest autoISF factor 1.96 limited by autoISF_max 1.2")
+        #expect(
+            run.messages
+                .joined(separator: ". ") ==
+                "bg_acce: 0. Acce_ISF bypassed: correlation 0.64 is too low. Post Prandial ISF adaptation: 1. Dura ISF adaptation: 1.96 because ISF 50 did not do it for 115 min. Strongest autoISF factor 1.96 limited by autoISF_max 1.2"
+        )
         #expect(run.reasons == ["acce: 1", "bg: 1.11", "dura: 1.96", "pp: 1"])
         #expect(run.decisions.contains(.highBG) && run.decisions.contains(.limitedByMax))
 
@@ -200,7 +258,11 @@ import Testing
         falling.settings.bgBrakeISFweight = 0.35
         let down = try Self.run(falling)
         #expect(down.ratio == 0.8 && down.final == 0.8)
-        #expect(down.messages.joined(separator: ". ") == "bg_acce: -2. Parabolic fit, acce-ISF: 0.3. Post Prandial ISF adaptation bypassed: no rise or too short lived. Dura ISF adaptation: 1.21 because ISF 50 did not do it for 25 min. Strongest autoISF factor 1.21 weakened to 0.36 as bg decelerates already. Weakest autoISF factor 0.36 limited by autoISF_min 0.8")
+        #expect(
+            down.messages
+                .joined(separator: ". ") ==
+                "bg_acce: -2. Parabolic fit, acce-ISF: 0.3. Post Prandial ISF adaptation bypassed: no rise or too short lived. Dura ISF adaptation: 1.21 because ISF 50 did not do it for 25 min. Strongest autoISF factor 1.21 weakened to 0.36 as bg decelerates already. Weakest autoISF factor 0.36 limited by autoISF_min 0.8"
+        )
     }
 
     /// A fit predicting a minimum below the target within 30 minutes brakes.
@@ -211,7 +273,11 @@ import Testing
         inputs.settings.bgAccelISFweight = 0.1
         let run = try Self.run(inputs)
         #expect(run.ratio == 0.8 && run.decisions.contains(.brake))
-        #expect(run.messages.joined(separator: ". ") == "bg_acce: 0.6. Parabolic fit prediction of min 103 in about 25 min. Parabolic fit: BG below target soon, BG brake of 0.4. Parabolic fit, acce-ISF: 0.76. Post Prandial ISF adaptation bypassed: average glucose < 110+10. Dura ISF bypassed: avg. glucose 114 below target 116. Strongest autoISF factor 1 weakened to 0.76 as bg decelerates already. Weakest autoISF factor 0.76 limited by autoISF_min 0.8")
+        #expect(
+            run.messages
+                .joined(separator: ". ") ==
+                "bg_acce: 0.6. Parabolic fit prediction of min 103 in about 25 min. Parabolic fit: BG below target soon, BG brake of 0.4. Parabolic fit, acce-ISF: 0.76. Post Prandial ISF adaptation bypassed: average glucose < 110+10. Dura ISF bypassed: avg. glucose 114 below target 116. Strongest autoISF factor 1 weakened to 0.76 as bg decelerates already. Weakest autoISF factor 0.76 limited by autoISF_min 0.8"
+        )
     }
 
     /// The duration at a high level, unlimited, and the final factor unrounded.
@@ -231,7 +297,12 @@ import Testing
         inputs.minBG = 80
         inputs.overrideTarget = 140
         let run = try Self.run(inputs)
-        #expect(run.ratio == 0.85 && run.messages == ["bg_acce: 0", "Acce_ISF bypassed: correlation 0.64 is too low", "BG-ISF < 1", "liftISF: 0.85(minimal)"])
+        #expect(run.ratio == 0.85 && run.messages == [
+            "bg_acce: 0",
+            "Acce_ISF bypassed: correlation 0.64 is too low",
+            "BG-ISF < 1",
+            "liftISF: 0.85(minimal)"
+        ])
     }
 
     /// Nothing adapts the ratio: 1, and equal to autosens.
@@ -255,7 +326,10 @@ import Testing
         inputs.minBG = 117
         #expect(try Self.run(inputs).ratio == 1.2)
         inputs.overrideTarget = 118
-        #expect(try Oref0.autoISF(inputs) == .disabledByExercise(Oref0.autoISFGlucoseStatus(glucose: inputs.glucose, fastGlucose: nil)))
+        #expect(
+            try Oref0
+                .autoISF(inputs) == .disabledByExercise(Oref0.autoISFGlucoseStatus(glucose: inputs.glucose, fastGlucose: nil))
+        )
 
         inputs = Self.inputs()
         inputs.autosensRatio = nil

@@ -91,4 +91,3 @@ struct AutoISFCase {
         return variables.useOverride && variables.overrideTarget > 6 ? variables.overrideTarget.double : profile.minBG
     }
 }
-

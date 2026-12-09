@@ -364,7 +364,11 @@ struct AutoISFCaseGenerator {
         }
 
         func record(_ reading: (age: Double, glucose: Int, type: String)) -> OrefGlucoseRecord {
-            MealCase.reading(at: clock.addingTimeInterval(-newest - reading.age * 60), glucose: reading.glucose, type: reading.type)
+            MealCase.reading(
+                at: clock.addingTimeInterval(-newest - reading.age * 60),
+                glucose: reading.glucose,
+                type: reading.type
+            )
         }
 
         // as the app thins them: the newest, then each at least 4.5 minutes older than the last kept

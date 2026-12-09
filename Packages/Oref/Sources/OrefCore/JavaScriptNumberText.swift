@@ -48,10 +48,10 @@ extension Double {
         if k <= n, n <= 21 {
             return String(digits) + String(repeating: "0", count: n - k)
         }
-        if 0 < n, n <= 21 {
+        if n > 0, n <= 21 {
             return String(digits[..<n]) + "." + String(digits[n...])
         }
-        if -6 < n, n <= 0 {
+        if n > -6, n <= 0 {
             return "0." + String(repeating: "0", count: -n) + String(digits)
         }
         let power = n - 1

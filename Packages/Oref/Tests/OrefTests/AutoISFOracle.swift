@@ -132,7 +132,12 @@
             case .struct:
                 return children.flatMap { l, r, d in
                     let label = l.label ?? "?"
-                    return profileDifferences(l.value, r.value, asDecoded: d.value, path: path.isEmpty ? label : "\(path).\(label)")
+                    return profileDifferences(
+                        l.value,
+                        r.value,
+                        asDecoded: d.value,
+                        path: path.isEmpty ? label : "\(path).\(label)"
+                    )
                 }
             case .enum where left.children.isEmpty:
                 return leaf(String(describing: lhs) == String(describing: rhs))
@@ -238,9 +243,9 @@
             /// Matched anywhere in a line rather than at its start.
             var isPart: Bool {
                 switch self {
-                case .weakened,
+                case .limitedByMax,
                      .limitedByMin,
-                     .limitedByMax: true
+                     .weakened: true
                 default: false
                 }
             }

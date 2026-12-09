@@ -159,7 +159,13 @@
         @Test func theNightWindowIsNotRead() throws {
             var input = try Self.plainCase()
             let day = try Self.answer(input)
-            input.profile.iaps.nightTime = NightTimeConfiguration(startHour: 0, startMinute: 0, endHour: 23, endMinute: 59, enabled: true)
+            input.profile.iaps.nightTime = NightTimeConfiguration(
+                startHour: 0,
+                startMinute: 0,
+                endHour: 23,
+                endMinute: 59,
+                enabled: true
+            )
             let night = try Self.answer(input)
             #expect(day.1 == night.1)
             #expect(day.0.profile?.aisf == night.0.profile?.aisf && night.0.profile?.aisf != nil)
@@ -206,7 +212,8 @@
             input.profile.maxBasal = 3
             func bolus(_ minutes: Double, _ amount: Decimal, smb: Bool = false) -> PumpHistoryEvent {
                 PumpHistoryEvent(
-                    id: "\(minutes)", type: .bolus, timestamp: Self.noon.addingTimeInterval((-minutes * 60).rounded()), amount: amount,
+                    id: "\(minutes)", type: .bolus, timestamp: Self.noon.addingTimeInterval((-minutes * 60).rounded()),
+                    amount: amount,
                     isSMB: smb, isExternal: false
                 )
             }
@@ -292,8 +299,22 @@
         /// or not.
         @Test func readingsWithoutValuesFail() throws {
             let empty = [
-                OrefGlucoseRecord(date: Int(Self.noon.timeIntervalSince1970 * 1000), dateString: nil, sgv: 0, glucose: 0, type: "sgv", noise: nil),
-                OrefGlucoseRecord(date: Int(Self.noon.timeIntervalSince1970 * 1000) - 300_000, dateString: nil, sgv: nil, glucose: nil, type: "sgv", noise: nil)
+                OrefGlucoseRecord(
+                    date: Int(Self.noon.timeIntervalSince1970 * 1000),
+                    dateString: nil,
+                    sgv: 0,
+                    glucose: 0,
+                    type: "sgv",
+                    noise: nil
+                ),
+                OrefGlucoseRecord(
+                    date: Int(Self.noon.timeIntervalSince1970 * 1000) - 300_000,
+                    dateString: nil,
+                    sgv: nil,
+                    glucose: nil,
+                    type: "sgv",
+                    noise: nil
+                )
             ]
             var input = try Self.plainCase(glucose: empty)
             #expect(try Self.answer(input).0.profile == nil)
@@ -311,8 +332,20 @@
             input.profile.temptargetSet = true
             input.profile.minBG = 90
             input.pumpHistory = [
-                PumpHistoryEvent(id: "later", type: .bolus, timestamp: Self.noon.addingTimeInterval(60), amount: 0.5, isSMB: false),
-                PumpHistoryEvent(id: "external", type: .bolus, timestamp: Self.noon.addingTimeInterval(-600), amount: 2, isExternal: true)
+                PumpHistoryEvent(
+                    id: "later",
+                    type: .bolus,
+                    timestamp: Self.noon.addingTimeInterval(60),
+                    amount: 0.5,
+                    isSMB: false
+                ),
+                PumpHistoryEvent(
+                    id: "external",
+                    type: .bolus,
+                    timestamp: Self.noon.addingTimeInterval(-600),
+                    amount: 2,
+                    isExternal: true
+                )
             ]
             let profile = try Self.profile(input)
             #expect(profile.setBasal == true && profile.autoISFString?.contains("min remaining: 20") == true)
@@ -435,7 +468,10 @@
             reach("override's record without fields", input.mergesOverride && variables.autoISFoverrides.id == "record")
             reach("override turns Auto ISF off", input.mergesOverride && !variables.autoISFoverrides.autoisf)
             reach("override target", variables.useOverride && variables.overrideTarget > 6)
-            reach("override target with a temp target", variables.useOverride && variables.overrideTarget > 6 && profile.temptargetSet == true)
+            reach(
+                "override target with a temp target",
+                variables.useOverride && variables.overrideTarget > 6 && profile.temptargetSet == true
+            )
             reach("override SMB minutes", variables.useOverride && variables.advancedSettings)
             reach("low temp target", profile.temptargetSet == true && profile.minBG < 100)
             reach("high temp target", profile.temptargetSet == true && profile.minBG >= 118)

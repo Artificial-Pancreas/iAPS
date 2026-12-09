@@ -105,13 +105,13 @@ struct AutoISFDeltaScan {
             let change = now - value
             let averageDelta = change / minutesAgo * 5
             all.append(averageDelta)
-            if 2.5 < minutesAgo, minutesAgo < 7.5 {
+            if minutesAgo > 2.5, minutesAgo < 7.5 {
                 last.append(averageDelta)
             }
-            if 2.5 < minutesAgo, minutesAgo < 17.5 {
+            if minutesAgo > 2.5, minutesAgo < 17.5 {
                 short.append(averageDelta)
             }
-            if 17.5 < minutesAgo, minutesAgo < 42.5 {
+            if minutesAgo > 17.5, minutesAgo < 42.5 {
                 long.append(averageDelta)
             } else if minutesAgo > 42.5 {
                 break
