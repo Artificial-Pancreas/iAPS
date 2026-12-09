@@ -30,17 +30,32 @@ package extension Oref0 {
     ///
     /// Every part is cut once per round, at the first boundary of the list that cuts it, until none is cut.
     /// oref0: midnight cuts only when a boundary lies before the part's end on the next day.
-    static func splitTimespan(_ piece: TempBasalPiece, atMinutes boundaries: [Int], timeZone: TimeZone) -> [TempBasalPiece] {
+    ///
+    /// Throws `InsulinHistoryError.endlessTempBasalSteps` for a piece longer than `longestSplitPiece` when
+    /// there are boundaries.
+    static func splitTimespan(
+        _ piece: TempBasalPiece,
+        atMinutes boundaries: [Int],
+        timeZone: TimeZone
+    ) throws -> [TempBasalPiece] {
         var wallClock = WallClockMinutes(timeZone: timeZone)
-        return splitTimespan(piece, atMinutes: boundaries, wallClock: &wallClock)
+        return try splitTimespan(piece, atMinutes: boundaries, wallClock: &wallClock)
     }
+
+    /// The longest piece `splitTimespan` cuts, minutes: 30 days, 1,440 parts of 30 minutes plus a cut per
+    /// boundary and day.
+    static let longestSplitPiece = 43200.0
 
     /// `splitTimespan` in the time zone of `wallClock`.
     internal static func splitTimespan(
         _ piece: TempBasalPiece,
         atMinutes boundaries: [Int],
         wallClock: inout WallClockMinutes
-    ) -> [TempBasalPiece] {
+    ) throws -> [TempBasalPiece] {
+        // without boundaries nothing is cut; a NaN duration is not over the limit
+        if !boundaries.isEmpty, let duration = piece.duration, duration > longestSplitPiece {
+            throw InsulinHistoryError.endlessTempBasalSteps
+        }
         var parts = [piece]
         var anyWasCut = true
         while anyWasCut {

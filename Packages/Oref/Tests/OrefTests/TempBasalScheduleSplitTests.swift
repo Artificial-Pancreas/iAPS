@@ -32,8 +32,38 @@ struct TempBasalScheduleSplitTests {
         let timeZone = try #require(TimeZone(identifier: input.zone))
         let start = ProfileCase.instant(input.start).timeIntervalSince1970 * 1000
         let piece = Oref0.TempBasalPiece(date: start, rate: 1.5, duration: input.duration)
-        let parts = Oref0.splitTimespan(piece, atMinutes: input.boundaries, timeZone: timeZone)
+        let parts = try Oref0.splitTimespan(piece, atMinutes: input.boundaries, timeZone: timeZone)
         #expect(parts == input.expected.map { Oref0.TempBasalPiece(date: start + $0.offset, rate: 1.5, duration: $0.duration) })
+    }
+
+    /// A piece of `Oref0.longestSplitPiece` minutes is cut into parts of 30.
+    @Test func longestPieceIsCut() throws {
+        let start = ProfileCase.instant("2026-06-10T00:00:00Z").timeIntervalSince1970 * 1000
+        let piece = Oref0.TempBasalPiece(date: start, rate: 1.5, duration: 43200)
+        let parts = try Oref0.splitTimespan(piece, atMinutes: [0, 720], timeZone: .gmt)
+        #expect(parts == (0 ..< 1440).map {
+            Oref0.TempBasalPiece(date: start + Double($0) * 1_800_000, rate: 1.5, duration: 30)
+        })
+    }
+
+    /// Longer, up to no end: too long to cut.
+    @Test(arguments: [43200.001, 1e9, 1e300, .infinity]) func longerPieceThrows(duration: Double) {
+        let piece = Oref0.TempBasalPiece(date: 1_781_092_800_000, rate: 1.5, duration: duration)
+        #expect(throws: InsulinHistoryError.endlessTempBasalSteps) {
+            try Oref0.splitTimespan(piece, atMinutes: [0], timeZone: .gmt)
+        }
+    }
+
+    /// Without boundaries, or without a duration, nothing is cut, whatever the length.
+    @Test func uncutPieceOfAnyLength() throws {
+        let inputs: [(duration: Double?, boundaries: [Int])] = [(nil, [0]), (1e300, []), (.infinity, [])]
+        for input in inputs {
+            let piece = Oref0.TempBasalPiece(date: 1_781_092_800_000, rate: 1.5, duration: input.duration)
+            #expect(try Oref0.splitTimespan(piece, atMinutes: input.boundaries, timeZone: .gmt) == [piece])
+        }
+        let nan = Oref0.TempBasalPiece(date: 1_781_092_800_000, rate: 1.5, duration: .nan)
+        let parts = try Oref0.splitTimespan(nan, atMinutes: [0], timeZone: .gmt)
+        #expect(parts.count == 1 && parts[0].duration?.isNaN == true)
     }
 
     /// oref0's own parts: `splitTimespan` run under `TZ=<zone>`. The comment above a case is the wall-clock

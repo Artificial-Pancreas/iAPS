@@ -154,6 +154,48 @@ struct InsulinHistoryTests {
         #expect(throws: InsulinHistoryError.endlessTempBasalSteps) { try input.history() }
     }
 
+    /// 50,000 U above an empty schedule in one piece: `Oref0.maxTempBasalSteps` steps.
+    @Test func stepsUpToTheLimit() throws {
+        let input = Case("", Setup(schedule: []), [.duration(-60, 60), .temp(-60, 50001)], doses: [], temps: [])
+        let doses = try input.history().doses
+        #expect(doses.count == 1_000_000)
+        #expect(doses.allSatisfy { $0.insulin == 0.05 && $0.kind == .basal })
+        #expect(doses.first?.date == Self.now - 3_600_000)
+    }
+
+    /// 50,000.05 U in one piece: a step more than `Oref0.maxTempBasalSteps`.
+    @Test func stepsBeyondTheLimitThrow() {
+        let input = Case("", Setup(schedule: []), [.duration(-60, 60), .temp(-60, 50001.05)], doses: [], temps: [])
+        #expect(throws: InsulinHistoryError.endlessTempBasalSteps) { try input.history() }
+    }
+
+    /// A finite rate far beyond the limit, below and above the schedule, with and without one.
+    @Test(arguments: [1e300, -1e300, .greatestFiniteMagnitude]) func hugeStepCountThrows(rate: Double) {
+        for schedule in [[(0, 1)], []] as [[(Int, Double)]] {
+            let input = Case("", Setup(schedule: schedule), [.duration(-60, 60), .temp(-60, rate)], doses: [], temps: [])
+            #expect(throws: InsulinHistoryError.endlessTempBasalSteps) { try input.history() }
+        }
+    }
+
+    /// A piece longer than `Oref0.longestSplitPiece` with a schedule to cut it at: a temp basal, a zero temp,
+    /// a suspension.
+    @Test func pieceTooLongToSplitThrows() {
+        let inputs = [
+            Case("", Setup(), [.duration(-1e8, 1e9), .temp(-1e8, 1)], doses: [], temps: []),
+            Case("", Setup(zeroTempDuration: 43200.5), [], doses: [], temps: []),
+            Case("", Setup(suspendZerosIOB: true), [.suspend(-1e8)], doses: [], temps: [])
+        ]
+        for input in inputs {
+            #expect(throws: InsulinHistoryError.endlessTempBasalSteps) { try input.history() }
+        }
+    }
+
+    /// Without a schedule nothing is cut: a piece of any length at the scheduled rate counts no insulin.
+    @Test func longPieceWithoutScheduleIsNoError() throws {
+        let input = Case("", Setup(schedule: []), [.duration(-1e8, 1e9), .temp(-1e8, 1)], doses: [], temps: [])
+        #expect(try input.history().doses.isEmpty)
+    }
+
     /// A rate of the schedule below the minimum, in effect or not, with or without a temp basal to count.
     @Test(arguments: [
         [(0, 1), (800, 0.005)], [(0, 0), (800, 1)], [(0, 1), (300, 0), (800, 1)], [(0, 0.0099)]

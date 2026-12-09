@@ -2,9 +2,10 @@ import Foundation
 
 /// Why the insulin of a pump history could not be worked out.
 public enum InsulinHistoryError: Error, Equatable, Sendable {
-    /// A temp basal comes out as an endless number of 0.05 U steps: its amount is beyond what a `Double`
-    /// holds (a scheduled basal, ratio, rate or duration near the largest number there is).
-    /// oref0 would not return.
+    /// A temp basal comes out as more 0.05 U steps than are counted: a number without end (its amount is
+    /// beyond what a `Double` holds), more than `Oref0.maxTempBasalSteps` in one piece, or a piece longer
+    /// than `Oref0.longestSplitPiece` to cut at the basal schedule. Comes from an absurd scheduled basal,
+    /// ratio, rate, duration or time. oref0 would not return, or not in time.
     case endlessTempBasalSteps
     /// A rate of the basal schedule is below `ProfileLookup.minimumBasalRate`, wherever it is and whatever
     /// the pump history: there is no scheduled basal to count a temp basal against.
@@ -62,6 +63,9 @@ package extension Oref0 {
 extension Oref0 {
     /// The size of a temp basal step, units.
     static let tempBasalStep = 0.05
+
+    /// The most steps one temp basal piece comes out as: 50,000 U.
+    static let maxTempBasalSteps = 1_000_000.0
 
     /// What `insulinHistory` works from, read once for any number of zero temps: the records of the pump
     /// history up to the clock, and the basal schedule.
@@ -151,7 +155,7 @@ extension Oref0 {
             }
 
             let boundaries = schedule?.minutes ?? []
-            var pieces = tempBasals.flatMap { splitTimespan($0, atMinutes: boundaries, wallClock: &wallClock) }
+            var pieces = try tempBasals.flatMap { try splitTimespan($0, atMinutes: boundaries, wallClock: &wallClock) }
 
             if suspendZerosIOB {
                 // nothing but the schedule's basal is taken away while suspended: a temp of 0 U/h
@@ -168,8 +172,8 @@ extension Oref0 {
                 if let suspend = suspensions.currentSuspensionStart {
                     suspended.append(TempBasalPiece(date: suspend, rate: 0, duration: (now - suspend) / 60 / 1000))
                 }
-                pieces = pieces.flatMap { splitAroundSuspends($0, suspensions, now: now) }
-                    + suspended.flatMap { splitTimespan($0, atMinutes: boundaries, wallClock: &wallClock) }
+                pieces = try pieces.flatMap { splitAroundSuspends($0, suspensions, now: now) }
+                    + suspended.flatMap { try splitTimespan($0, atMinutes: boundaries, wallClock: &wallClock) }
             }
             pieces = pieces.stableSorted(by: \.date)
 
@@ -188,10 +192,10 @@ extension Oref0 {
                 let stepSize = netRate < 0 ? -tempBasalStep : tempBasalStep
                 let netAmount = (netRate * duration * 10 / 6).roundHalfUp / 100
                 let count = (netAmount / stepSize).roundHalfUp
-                if count == .infinity { throw InsulinHistoryError.endlessTempBasalSteps }
+                if count > maxTempBasalSteps { throw InsulinHistoryError.endlessTempBasalSteps }
                 let spacing = duration / count
 
-                // NaN (a rate missing): no steps
+                // NaN (a rate missing): no steps, and no error above
                 var step = 0.0
                 while step < count {
                     steps.append(InsulinDose(date: piece.date + step * spacing * 60 * 1000, insulin: stepSize, kind: .basal))
