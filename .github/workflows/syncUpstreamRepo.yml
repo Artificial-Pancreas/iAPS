@@ -73,7 +73,17 @@ jobs:
           if [ "$(git rev-parse HEAD)" = "$before" ]; then
             echo "'$DOWNSTREAM_BRANCH' is already up to date with $UPSTREAM_REPO $UPSTREAM_BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            git push origin "HEAD:refs/heads/$DOWNSTREAM_BRANCH"
+            push_log=$(mktemp)
+            if ! git push origin "HEAD:refs/heads/$DOWNSTREAM_BRANCH" 2> "$push_log"; then
+              cat "$push_log" >&2
+              if grep -q "create or update workflow" "$push_log"; then
+                # GitHub refuses pushes that change .github/workflows without the workflow scope.
+                echo "::error::GitHub refused to push the update because it changes files in .github/workflows, and the GH_PAT secret does not have the 'workflow' permission. Open the token at https://github.com/settings/tokens, tick 'workflow' (or give a fine-grained token read and write access to Workflows), save it, and run this workflow again. A classic token keeps its value when you edit it, so the GH_PAT secret does not need to change."
+              else
+                echo "::error::Unable to push the update to '$DOWNSTREAM_BRANCH'. See the git output above."
+              fi
+              exit 1
+            fi
             {
               echo "Synced '$DOWNSTREAM_BRANCH' with $UPSTREAM_REPO $UPSTREAM_BRANCH. New commits:"
               echo '```'
