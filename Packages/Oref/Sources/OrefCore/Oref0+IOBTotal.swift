@@ -1,5 +1,39 @@
 import Foundation
 
+public extension Oref0 {
+    /// Insulin on board at an instant, as oref0 rounds it: `activity` to 4 decimals, the rest to 3.
+    struct IOBTotal: Equatable, Sendable {
+        /// Units still to act, of all doses.
+        public var iob: Double
+        /// Units used in the last minute.
+        public var activity: Double
+        /// The part of `iob` from temp basal steps.
+        public var basaliob: Double
+        /// The part of `iob` from boluses.
+        public var bolusiob: Double
+        /// The temp basal steps still acting, summed.
+        public var netbasalinsulin: Double
+        /// The boluses still acting, summed.
+        public var bolusinsulin: Double
+
+        public init(
+            iob: Double,
+            activity: Double,
+            basaliob: Double,
+            bolusiob: Double,
+            netbasalinsulin: Double,
+            bolusinsulin: Double
+        ) {
+            self.iob = iob
+            self.activity = activity
+            self.basaliob = basaliob
+            self.bolusiob = bolusiob
+            self.netbasalinsulin = netbasalinsulin
+            self.bolusinsulin = bolusinsulin
+        }
+    }
+}
+
 package extension Oref0 {
     /// An amount of insulin given at an instant: a bolus, or one 0.05 U step of a temp basal's difference
     /// from the scheduled basal (negative below it).
@@ -22,23 +56,6 @@ package extension Oref0 {
             self.insulin = insulin
             self.kind = kind
         }
-    }
-
-    /// Insulin on board at an instant, as oref0 rounds it: `activity` to 4 decimals, the rest to 3.
-    /// `Double.decimal` gives each number as oref0's JSON writes it.
-    struct IOBTotal: Equatable, Sendable {
-        /// Units still to act, of all doses.
-        package var iob: Double
-        /// Units used in the last minute.
-        package var activity: Double
-        /// The part of `iob` from temp basal steps.
-        package var basaliob: Double
-        /// The part of `iob` from boluses.
-        package var bolusiob: Double
-        /// The temp basal steps still acting, summed.
-        package var netbasalinsulin: Double
-        /// The boluses still acting, summed.
-        package var bolusinsulin: Double
     }
 
     /// Insulin on board `now` (whole milliseconds since 1970), summed over `doses` in the order given

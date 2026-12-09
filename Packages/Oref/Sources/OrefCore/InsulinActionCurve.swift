@@ -54,12 +54,12 @@ package struct InsulinActionCurve: Equatable, Sendable {
         s = 1 / (1 - a + (1 + a) * exp(-end / tau))
     }
 
-    package init(profile: Profile) {
+    package init(settings: Oref0.IOBSettings) {
         self.init(
-            curve: profile.curve,
-            dia: profile.dia,
-            useCustomPeakTime: profile.useCustomPeakTime,
-            insulinPeakTime: profile.insulinPeakTime
+            curve: settings.curve,
+            dia: settings.dia,
+            useCustomPeakTime: settings.useCustomPeakTime,
+            insulinPeakTime: settings.insulinPeakTime
         )
     }
 

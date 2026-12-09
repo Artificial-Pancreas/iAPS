@@ -19,7 +19,7 @@ extension Date {
 extension Date {
     /// The instant whose JSON date text carries `milliseconds` since 1970 (a fraction is cut):
     /// `millisecondsAsEncoded` gives them back.
-    init(millisecondsAsEncoded milliseconds: Double) {
+    package init(millisecondsAsEncoded milliseconds: Double) {
         let milliseconds = milliseconds.rounded(.down)
         let whole = (milliseconds / 1000).rounded(.down)
         let fraction = milliseconds - whole * 1000

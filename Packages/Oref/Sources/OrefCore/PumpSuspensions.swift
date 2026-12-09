@@ -1,5 +1,4 @@
 import Foundation
-import OrefModels
 
 package extension Oref0 {
     /// A stretch of time the pump was suspended for.
@@ -37,13 +36,13 @@ package extension Oref0 {
 
         /// From the suspends and resumes of the history up to `now` (milliseconds since 1970), in any order;
         /// those after it are left out.
-        package init(pumpHistory: [PumpHistoryEvent], now: Double) {
+        package init(pumpHistory: [PumpHistoryRecord], now: Double) {
             var suspends: [Double] = []
             var resumes: [Double] = []
-            for event in pumpHistory where event.type == .pumpSuspend || event.type == .pumpResume {
-                let time = event.timestamp.millisecondsAsEncoded
+            for record in pumpHistory where record.kind == .pumpSuspend || record.kind == .pumpResume {
+                let time = record.timestamp.millisecondsAsEncoded
                 guard time <= now else { continue }
-                if event.type == .pumpSuspend {
+                if record.kind == .pumpSuspend {
                     suspends.append(time)
                 } else {
                     resumes.append(time)

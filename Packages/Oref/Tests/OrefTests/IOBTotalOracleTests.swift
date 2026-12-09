@@ -51,7 +51,11 @@
                         Issue.record("\(label): no entries")
                         continue
                     }
-                    let curve = InsulinActionCurve(profile: input.profile)
+                    let profile = input.profile
+                    let curve = InsulinActionCurve(
+                        curve: profile.curve, dia: profile.dia, useCustomPeakTime: profile.useCustomPeakTime,
+                        insulinPeakTime: profile.insulinPeakTime
+                    )
                     let doses = Self.doses(of: input)
                     let now = input.clock.millisecondsAsEncoded
                     for (index, entry) in entries.enumerated() {

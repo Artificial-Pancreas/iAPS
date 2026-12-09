@@ -11,7 +11,7 @@ public enum ProfileLookup {
 
     /// Whether a schedule may have this rate (U/h): at least `minimumBasalRate`. Not a number: no.
     public static func isSupportedBasalRate(_ rate: Decimal) -> Bool {
-        rate.double >= minimumBasalRate
+        BasalRates.isSupported(rate.double)
     }
 
     /// Whether a rate of the schedule, before rounding, is not a supported one. An empty schedule: no.
@@ -34,12 +34,21 @@ public enum ProfileLookup {
         /// U/h, not rounded.
         private let rates: [Double]
 
-        init(_ schedule: [BasalProfileEntry]) throws {
-            guard !schedule.isEmpty else { throw ProfileLookupError.emptyBasalSchedule }
-            let rates = schedule.map(\.rate.double)
-            guard rates.allSatisfy({ $0 >= minimumBasalRate }) else { throw ProfileLookupError.basalRateBelowMinimum }
-            minutes = schedule.map(\.minutes)
+        /// Whether a schedule may have this rate (U/h). Not a number: no.
+        static func isSupported(_ rate: Double) -> Bool {
+            rate >= minimumBasalRate
+        }
+
+        /// From the start of each entry (minutes of the day) and its rate (U/h), in the schedule's order.
+        init(minutes: [Int], rates: [Double]) throws {
+            guard !rates.isEmpty else { throw ProfileLookupError.emptyBasalSchedule }
+            guard rates.allSatisfy(Self.isSupported) else { throw ProfileLookupError.basalRateBelowMinimum }
+            self.minutes = minutes
             self.rates = rates
+        }
+
+        init(_ schedule: [BasalProfileEntry]) throws {
+            try self.init(minutes: schedule.map(\.minutes), rates: schedule.map(\.rate.double))
         }
 
         /// The rate at the wall-clock minutes of the day, rounded to 3 decimals. oref0: the schedule is not sorted.

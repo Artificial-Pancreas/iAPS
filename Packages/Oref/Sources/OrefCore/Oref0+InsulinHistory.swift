@@ -1,5 +1,4 @@
 import Foundation
-import OrefModels
 
 /// Why the insulin of a pump history could not be worked out.
 public enum InsulinHistoryError: Error, Equatable, Sendable {
@@ -40,7 +39,7 @@ package extension Oref0 {
     /// `zeroTempDuration` minutes (nil: none).
     ///
     /// The scheduled basal is scaled by the exercise-mode ratio of a high temp target, otherwise by the
-    /// `autosens` ratio. Every rate of a schedule that is not empty must be at least
+    /// autosens ratio. Every rate of a schedule that is not empty must be at least
     /// `ProfileLookup.minimumBasalRate`; an empty one is not checked (`currentBasal` stands in for it).
     ///
     /// `pumpHistory` is read in any order. A record later than the clock is left out, a suspend or resume
@@ -49,16 +48,13 @@ package extension Oref0 {
     ///
     /// Throws `InsulinHistoryError`.
     static func insulinHistory(
-        profile: Profile,
-        pumpHistory: [PumpHistoryEvent],
-        autosens: Autosens?,
+        settings: IOBSettings,
+        pumpHistory: [PumpHistoryRecord],
         clock: Date,
         zeroTempDuration: Double? = nil,
         timeZone: TimeZone
     ) throws -> InsulinHistory {
-        var source = try InsulinHistorySource(
-            profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock, timeZone: timeZone
-        )
+        var source = try InsulinHistorySource(settings: settings, pumpHistory: pumpHistory, clock: clock, timeZone: timeZone)
         return try source.history(zeroTempDuration: zeroTempDuration)
     }
 }
@@ -86,20 +82,22 @@ extension Oref0 {
         private var wallClock: WallClockMinutes
 
         /// Throws `InsulinHistoryError.basalRateBelowMinimum`.
-        init(profile: Profile, pumpHistory: [PumpHistoryEvent], autosens: Autosens?, clock: Date, timeZone: TimeZone) throws {
-            if profile.basalProfile.isEmpty {
+        init(settings: IOBSettings, pumpHistory: [PumpHistoryRecord], clock: Date, timeZone: TimeZone) throws {
+            if settings.basalSchedule.isEmpty {
                 schedule = nil
             } else {
                 do {
-                    schedule = try ProfileLookup.BasalRates(profile.basalProfile)
+                    schedule = try ProfileLookup.BasalRates(
+                        minutes: settings.basalSchedule.map(\.minutes), rates: settings.basalSchedule.map(\.rate)
+                    )
                 } catch {
                     // the only way a schedule that is not empty is rejected
                     throw InsulinHistoryError.basalRateBelowMinimum
                 }
             }
-            currentBasal = profile.currentBasal
-            suspendZerosIOB = profile.suspendZerosIOB
-            ratio = scheduledBasalRatio(profile: profile, autosens: autosens)
+            currentBasal = settings.currentBasal
+            suspendZerosIOB = settings.suspendZerosIOB
+            ratio = scheduledBasalRatio(settings)
             wallClock = WallClockMinutes(timeZone: timeZone)
 
             let now = clock.millisecondsAsEncoded
@@ -112,21 +110,21 @@ extension Oref0 {
             var seenBoluses: Set<String> = []
             var seenTempBasals: Set<String> = []
             var durationRecords = TempBasalDurationRecords(pumpHistory: pumpHistory)
-            for (index, event) in pumpHistory.enumerated() {
-                let time = event.timestamp.millisecondsAsEncoded
+            for (index, record) in pumpHistory.enumerated() {
+                let time = record.timestamp.millisecondsAsEncoded
                 if time > now { continue }
                 // oref0: the first of the records with one type and id is read, whatever else differs
-                switch event.type {
+                switch record.kind {
                 case .bolus:
-                    guard seenBoluses.insert(event.id).inserted else { continue }
-                    if let amount = event.amount {
-                        boluses.append(InsulinDose(date: time, insulin: amount.double, kind: .bolus))
+                    guard seenBoluses.insert(record.id).inserted else { continue }
+                    if let amount = record.amount {
+                        boluses.append(InsulinDose(date: time, insulin: amount, kind: .bolus))
                     }
                 case .tempBasal:
-                    guard seenTempBasals.insert(event.id).inserted, event.temp != .percent else { continue }
+                    guard seenTempBasals.insert(record.id).inserted, !record.isPercentTemp else { continue }
                     // without a duration record: no duration, so no insulin, and the temp before it still ends here
-                    let duration = durationRecords.record(ofTempBasalAt: index, time: time)?.durationMin?.double
-                    tempBasals.append(TempBasalPiece(date: time, rate: event.rate?.double ?? .nan, duration: duration))
+                    let duration = durationRecords.record(ofTempBasalAt: index, time: time)?.duration
+                    tempBasals.append(TempBasalPiece(date: time, rate: record.rate ?? .nan, duration: duration))
                 default:
                     break
                 }
@@ -209,28 +207,28 @@ extension Oref0 {
 private extension Oref0 {
     /// The duration records of the temp basals of a pump history.
     private struct TempBasalDurationRecords {
-        let pumpHistory: [PumpHistoryEvent]
+        let pumpHistory: [PumpHistoryRecord]
         /// The first duration record of each instant; made when one is looked for.
         private var firstByTime: [Double: Int]?
 
-        init(pumpHistory: [PumpHistoryEvent]) {
+        init(pumpHistory: [PumpHistoryRecord]) {
             self.pumpHistory = pumpHistory
         }
 
         /// The duration record of the temp basal at `index`, one of the same `time` (the temp basal's,
         /// milliseconds since 1970): the record right before it, else the first one anywhere in the history
         /// (after now or repeated as well).
-        mutating func record(ofTempBasalAt index: Int, time: Double) -> PumpHistoryEvent? {
+        mutating func record(ofTempBasalAt index: Int, time: Double) -> PumpHistoryRecord? {
             if index > 0 {
                 let previous = pumpHistory[index - 1]
-                if previous.type == .tempBasalDuration, previous.timestamp.millisecondsAsEncoded == time {
+                if previous.kind == .tempBasalDuration, previous.timestamp.millisecondsAsEncoded == time {
                     return previous
                 }
             }
             if firstByTime == nil {
                 var first: [Double: Int] = [:]
-                for (index, event) in pumpHistory.enumerated() where event.type == .tempBasalDuration {
-                    let time = event.timestamp.millisecondsAsEncoded
+                for (index, record) in pumpHistory.enumerated() where record.kind == .tempBasalDuration {
+                    let time = record.timestamp.millisecondsAsEncoded
                     if first[time] == nil { first[time] = index }
                 }
                 firstByTime = first
@@ -245,19 +243,19 @@ private extension Oref0 {
     /// the half-basal exercise target (160 when 0) − 100, and `autosensMax` when that division has no
     /// meaning (`c * (c + target − 100)` is 0 or less); `autosensMax` at the most. Otherwise the autosens ratio.
     /// oref0: a ratio of 0 scales nothing, the exercise-mode one as well (autosens is not used instead).
-    private static func scheduledBasalRatio(profile: Profile, autosens: Autosens?) -> Double? {
+    private static func scheduledBasalRatio(_ settings: IOBSettings) -> Double? {
         let normalTarget = 100.0
-        let target = (profile.minBG + profile.maxBG) / 2
-        var halfBasalTarget = profile.halfBasalExerciseTarget
+        let target = (settings.minBG + settings.maxBG) / 2
+        var halfBasalTarget = settings.halfBasalExerciseTarget
         if halfBasalTarget == 0 || halfBasalTarget.isNaN { halfBasalTarget = 160 }
 
         let ratio: Double
-        if profile.exerciseMode, profile.temptargetSet == true, target >= normalTarget + 5 {
+        if settings.exerciseMode, settings.temptargetSet, target >= normalTarget + 5 {
             let c = halfBasalTarget - normalTarget
             let divisor = c + target - normalTarget
-            ratio = min(c * divisor <= 0 ? profile.autosensMax : c / divisor, profile.autosensMax)
-        } else if let autosens {
-            ratio = autosens.ratio.double
+            ratio = min(c * divisor <= 0 ? settings.autosensMax : c / divisor, settings.autosensMax)
+        } else if let autosensRatio = settings.autosensRatio {
+            ratio = autosensRatio
         } else {
             return nil
         }

@@ -1,80 +1,82 @@
 import Foundation
 @testable import OrefCore
-import OrefModels
 import Testing
 
 /// `Oref0.insulinHistory` against `lib/iob/history.js` of oref0: the doses and the temp basals it returns
-/// for the same profile, pump history, autosens and clock.
+/// for the same settings, pump history and clock.
 struct InsulinHistoryTests {
     /// 2026-06-10T12:00:00Z
     static let now = 1_781_092_800_000.0
     static let clock = Date(timeIntervalSince1970: now / 1000)
 
-    /// What differs from a profile of 1 U/h all day and a target of 100 mg/dL, in UTC.
+    /// What differs from settings of 1 U/h all day and a target of 100 mg/dL, in UTC.
     struct Setup: Sendable {
         var zone = "UTC"
         /// minutes of the day, U/h
-        var schedule: [(Int, Decimal)] = [(0, 1)]
+        var schedule: [(Int, Double)] = [(0, 1)]
         var currentBasal = 1.0
         var suspendZerosIOB = false
         var exerciseMode = false
-        var temptargetSet: Bool?
+        var temptargetSet = false
         var target = 100.0
         var halfBasalExerciseTarget = 160.0
         var autosensMax = 1.2
         /// the ratio
-        var autosens: Decimal?
+        var autosens: Double?
         var zeroTempDuration: Double?
 
-        func profile() throws -> Profile {
-            var profile = try IOBCase.plainProfile(clock: InsulinHistoryTests.clock, timeZone: .gmt)
-            profile.basalProfile = schedule.map { BasalProfileEntry(start: "", minutes: $0.0, rate: $0.1) }
-            profile.currentBasal = currentBasal
-            profile.suspendZerosIOB = suspendZerosIOB
-            profile.exerciseMode = exerciseMode
-            profile.temptargetSet = temptargetSet
-            profile.minBG = target
-            profile.maxBG = target
-            profile.halfBasalExerciseTarget = halfBasalExerciseTarget
-            profile.autosensMax = autosensMax
-            return profile
+        var settings: Oref0.IOBSettings {
+            Oref0.IOBSettings(
+                dia: 6,
+                curve: .rapidActing,
+                currentBasal: currentBasal,
+                basalSchedule: schedule.map { Oref0.BasalScheduleEntry(minutes: $0.0, rate: $0.1) },
+                suspendZerosIOB: suspendZerosIOB,
+                exerciseMode: exerciseMode,
+                temptargetSet: temptargetSet,
+                minBG: target,
+                maxBG: target,
+                halfBasalExerciseTarget: halfBasalExerciseTarget,
+                autosensMax: autosensMax,
+                autosensRatio: autosens
+            )
         }
     }
 
     /// A pump history record, at minutes from `now`.
     indirect enum Record: Sendable {
-        case bolus(Double, Decimal?)
+        case bolus(Double, Double?)
         /// U/h
-        case temp(Double, Decimal?)
-        case percentTemp(Double, Decimal?)
+        case temp(Double, Double?)
+        case percentTemp(Double, Double?)
         /// minutes
-        case duration(Double, Decimal?)
+        case duration(Double, Double?)
         case suspend(Double)
         case resume(Double)
         case alarm(Double)
         /// the record, with the id of the record at that place of the history
         case sharingID(Int, Record)
 
-        /// The event; its id is `id`, or that of the record it shares one with.
-        func event(id: String) -> PumpHistoryEvent {
+        /// The record; its id is `id`, or that of the record it shares one with.
+        func record(id: String) -> Oref0.PumpHistoryRecord {
             func at(_ minutes: Double) -> Date { InsulinHistoryTests.clock.addingTimeInterval(minutes * 60) }
             switch self {
             case let .bolus(minutes, amount):
-                return PumpHistoryEvent(id: id, type: .bolus, timestamp: at(minutes), amount: amount)
+                return Oref0.PumpHistoryRecord(kind: .bolus, id: id, timestamp: at(minutes), amount: amount)
             case let .temp(minutes, rate):
-                return PumpHistoryEvent(id: id, type: .tempBasal, timestamp: at(minutes), rate: rate, temp: .absolute)
+                return Oref0.PumpHistoryRecord(kind: .tempBasal, id: id, timestamp: at(minutes), rate: rate)
             case let .percentTemp(minutes, rate):
-                return PumpHistoryEvent(id: id, type: .tempBasal, timestamp: at(minutes), rate: rate, temp: .percent)
+                return Oref0.PumpHistoryRecord(kind: .tempBasal, id: id, timestamp: at(minutes), rate: rate, isPercentTemp: true)
             case let .duration(minutes, duration):
-                return PumpHistoryEvent(id: id, type: .tempBasalDuration, timestamp: at(minutes), durationMin: duration)
+                return Oref0.PumpHistoryRecord(kind: .tempBasalDuration, id: id, timestamp: at(minutes), duration: duration)
             case let .suspend(minutes):
-                return PumpHistoryEvent(id: id, type: .pumpSuspend, timestamp: at(minutes))
+                return Oref0.PumpHistoryRecord(kind: .pumpSuspend, id: id, timestamp: at(minutes))
             case let .resume(minutes):
-                return PumpHistoryEvent(id: id, type: .pumpResume, timestamp: at(minutes))
+                return Oref0.PumpHistoryRecord(kind: .pumpResume, id: id, timestamp: at(minutes))
             case let .alarm(minutes):
-                return PumpHistoryEvent(id: id, type: .pumpAlarm, timestamp: at(minutes))
+                return Oref0.PumpHistoryRecord(kind: .other, id: id, timestamp: at(minutes))
             case let .sharingID(place, record):
-                return record.event(id: "\(place)")
+                return record.record(id: "\(place)")
             }
         }
     }
@@ -106,9 +108,8 @@ struct InsulinHistoryTests {
 
         func history() throws -> Oref0.InsulinHistory {
             try Oref0.insulinHistory(
-                profile: setup.profile(),
-                pumpHistory: records.enumerated().map { $1.event(id: "\($0)") },
-                autosens: setup.autosens.map { Autosens(ratio: $0, newisf: nil) },
+                settings: setup.settings,
+                pumpHistory: records.enumerated().map { $1.record(id: "\($0)") },
                 clock: InsulinHistoryTests.clock,
                 zeroTempDuration: setup.zeroTempDuration,
                 timeZone: try #require(TimeZone(identifier: setup.zone))
@@ -156,7 +157,7 @@ struct InsulinHistoryTests {
     /// A rate of the schedule below the minimum, in effect or not, with or without a temp basal to count.
     @Test(arguments: [
         [(0, 1), (800, 0.005)], [(0, 0), (800, 1)], [(0, 1), (300, 0), (800, 1)], [(0, 0.0099)]
-    ] as [[(Int, Decimal)]]) func scheduleRateBelowTheMinimumThrows(schedule: [(Int, Decimal)]) {
+    ] as [[(Int, Double)]]) func scheduleRateBelowTheMinimumThrows(schedule: [(Int, Double)]) {
         let histories: [[Record]] = [[.bolus(-5, 1), .duration(-20, 10), .temp(-20, 2)], [.bolus(-5, 1)], []]
         for records in histories {
             for zeroTempDuration in [nil, 240.0] {

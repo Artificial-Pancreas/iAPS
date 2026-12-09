@@ -1,6 +1,5 @@
 import Foundation
 @testable import OrefCore
-import OrefModels
 import Testing
 
 /// `Oref0.PumpSuspensions` against the pairing of suspends and resumes in `calcTempTreatments` of oref0's
@@ -52,8 +51,12 @@ struct PumpSuspensionsTests {
         ))
     }
 
-    static func event(_ type: EventType, _ minutes: Double) -> PumpHistoryEvent {
-        PumpHistoryEvent(id: "\(type) \(minutes)", type: type, timestamp: Date(timeIntervalSince1970: date(minutes) / 1000))
+    static func event(_ kind: Oref0.PumpHistoryRecord.Kind, _ minutes: Double) -> Oref0.PumpHistoryRecord {
+        Oref0.PumpHistoryRecord(
+            kind: kind,
+            id: "\(kind) \(minutes)",
+            timestamp: Date(timeIntervalSince1970: date(minutes) / 1000)
+        )
     }
 
     /// The suspends and resumes after now are left out; those at now count.
@@ -89,7 +92,7 @@ struct PumpSuspensionsTests {
             event(.pumpSuspend, -60),
             event(.pumpResume, -100),
             event(.pumpSuspend, -120),
-            event(.rewind, -130),
+            event(.other, -130),
             event(.pumpResume, -150)
         ]
         #expect(Oref0.PumpSuspensions(pumpHistory: history, now: Self.now) == Oref0.PumpSuspensions(
