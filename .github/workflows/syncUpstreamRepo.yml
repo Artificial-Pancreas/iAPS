@@ -19,13 +19,19 @@ env:
 on: 
 
   schedule:
-    - cron: '0 3 * * *'             # scheduled to run daily
+    - cron: '0 3 * * *'             # scheduled to run daily, unless SCHEDULED_SYNC is false
 
   workflow_dispatch:                # trigger manually
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Never in the upstream repository itself. The daily schedule can be turned
+    # off by setting the repository or organization variable SCHEDULED_SYNC to
+    # false; running this workflow by hand always syncs.
+    if: |
+      github.repository_owner != 'Artificial-Pancreas' &&
+      (github.event_name != 'schedule' || vars.SCHEDULED_SYNC != 'false')
     steps:
       - name: GitHub Sync to Upstream Repository
         uses: Artificial-Pancreas/sync-upstream-repo@master
