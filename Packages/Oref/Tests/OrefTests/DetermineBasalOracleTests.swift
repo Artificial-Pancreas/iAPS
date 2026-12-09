@@ -107,7 +107,12 @@
         ) throws -> (Outcome, DetermineBasalRunLog) {
             let (outcome, log) = try JavaScriptOracle.withLocalTimeZone(zone) { try $0.determineBasalWithLog(for: input) }
             let timeZone = try #require(TimeZone(identifier: zone))
-            if let mismatch = try JavaScriptOracle.determineBasalMismatch(input, javaScript: outcome, log: log, timeZone: timeZone) {
+            if let mismatch = try JavaScriptOracle.determineBasalMismatch(
+                input,
+                javaScript: outcome,
+                log: log,
+                timeZone: timeZone
+            ) {
                 Issue.record("Swift disagrees: \(mismatch)", sourceLocation: sourceLocation)
             }
             return (outcome, log)
@@ -268,7 +273,13 @@
                 $0.dynamicVariables.weightedAverage = 40
                 $0.dynamicVariables.average_total_data = 40
                 $0.iaps.autoisf = true
-                $0.iaps.nightTime = NightTimeConfiguration(startHour: 11, startMinute: 0, endHour: 13, endMinute: 0, enabled: true)
+                $0.iaps.nightTime = NightTimeConfiguration(
+                    startHour: 11,
+                    startMinute: 0,
+                    endHour: 13,
+                    endMinute: 0,
+                    enabled: true
+                )
                 $0.dynamicVariables.useOverride = true
                 $0.dynamicVariables.aisfOverridden = true
                 $0.dynamicVariables.autoISFoverrides = AutoISFsettings(autoisf: true, id: "override")
@@ -300,7 +311,8 @@
                         bolusinsulin: 0, time: time
                     ),
                     lastBolusTime: index == 0 ? UInt64(clock.millisecondsAsEncoded) - 1_800_000 : nil,
-                    lastTemp: index == 0 ? IOBEntry.LastTemp(rate: nil, timestamp: nil, started_at: nil, date: 0, duration: nil) : nil,
+                    lastTemp: index == 0 ? IOBEntry
+                        .LastTemp(rate: nil, timestamp: nil, started_at: nil, date: 0, duration: nil) : nil,
                     time: time
                 )
             }
@@ -353,13 +365,17 @@
                 let words = try #require(context.evaluateScript(script)?.toString()).split(separator: ",").map { UInt64($0)! }
                 return stride(from: 0, to: words.count, by: 2).map { words[$0] | words[$0 + 1] << 32 }
             }
-            for (name, function) in [("Math.exp", exp), ("Math.log", log), ("Math.log10", log10)] as [(String, (Double) -> Double)] {
-                let javaScript = try bits(name)
-                let wrong = zip(values, javaScript).filter { function($0).bitPattern != $1 && !(function($0).isNaN && Double(bitPattern: $1).isNaN) }
-                #expect(wrong.isEmpty, "\(name): \(wrong.count) differ, first \(wrong.first.map { "\($0.0)" } ?? "")")
-            }
-            let constant = try #require(context.evaluateScript("Math.log10(Math.E)")?.toDouble())
-            #expect(constant.bitPattern == log10(M_E).bitPattern)
+            for (
+                name,
+                function
+            ) in [("Math.exp", exp), ("Math.log", log), ("Math.log10", log10)] as [(String, (Double) -> Double)] {
+                    let javaScript = try bits(name)
+                    let wrong = zip(values, javaScript)
+                        .filter { function($0).bitPattern != $1 && !(function($0).isNaN && Double(bitPattern: $1).isNaN) }
+                    #expect(wrong.isEmpty, "\(name): \(wrong.count) differ, first \(wrong.first.map { "\($0.0)" } ?? "")")
+                }
+                let constant = try #require(context.evaluateScript("Math.log10(Math.E)")?.toDouble())
+                #expect(constant.bitPattern == log10(M_E).bitPattern)
         }
 
         // MARK: Generated cases
@@ -436,7 +452,12 @@
         /// a microbolus only with "Microbolusing", in whole increments. Past the CGM check and the check of the
         /// running temp against the history: the clock as `deliverAt`, IOB, COB, an eventual BG and predictions
         /// within 39–401, IOB always (and ZT, unless IOB entries lack `iobWithZeroTemp`).
-        static func expectConsistent(_ input: DetermineBasalCase, _ suggestion: Suggestion, _ log: DetermineBasalRunLog, label: String) {
+        static func expectConsistent(
+            _ input: DetermineBasalCase,
+            _ suggestion: Suggestion,
+            _: DetermineBasalRunLog,
+            label: String
+        ) {
             #expect(!suggestion.reason.isEmpty, "\(label)")
             if let rate = suggestion.rate {
                 #expect(rate >= 0, "\(label): rate \(rate)")
@@ -561,7 +582,10 @@
                 // predictions
                 reach("COB predictions", suggestion.predictions?.cob != nil)
                 reach("UAM predictions", suggestion.predictions?.uam != nil)
-                reach("eventual BG from COB or UAM", suggestion.eventualBG != nil && (suggestion.predictions?.cob != nil || suggestion.predictions?.uam != nil))
+                reach(
+                    "eventual BG from COB or UAM",
+                    suggestion.eventualBG != nil && (suggestion.predictions?.cob != nil || suggestion.predictions?.uam != nil)
+                )
             }
             for decision in run.log.decisions {
                 paths.insert("log: \(decision)")

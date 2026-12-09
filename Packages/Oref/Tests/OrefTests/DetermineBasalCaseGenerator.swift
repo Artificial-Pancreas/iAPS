@@ -50,7 +50,14 @@ struct DetermineBasalCaseGenerator {
             // a Nightscout source's noise on the readings
             let noise = rng.pick([1, 2, 2, 3, 4])
             glucose = glucose.map {
-                OrefGlucoseRecord(date: $0.date, dateString: $0.dateString, sgv: $0.sgv, glucose: $0.glucose, type: $0.type, noise: noise)
+                OrefGlucoseRecord(
+                    date: $0.date,
+                    dateString: $0.dateString,
+                    sgv: $0.sgv,
+                    glucose: $0.glucose,
+                    type: $0.type,
+                    noise: noise
+                )
             }
         }
         if rng.chance(0.01) {
@@ -64,14 +71,28 @@ struct DetermineBasalCaseGenerator {
 
         // the stages before this one, on the profile the profile stage gave
         let appAutoISF = Self.appRunsAutoISF(profile: profile, clock: clock, timeZone: timeZone)
-        var autosens: Autosens? = Self.autosens(&rng, profile: profile, glucose: glucose, pumpHistory: pumpHistory, carbs: carbs, clock: clock, timeZone: timeZone)
+        var autosens: Autosens? = Self.autosens(
+            &rng,
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            carbs: carbs,
+            clock: clock,
+            timeZone: timeZone
+        )
         if !appAutoISF.runs, rng.chance(0.05) {
             // the autosens stage failed
             autosens = nil
         }
         var iob: [IOBEntry]
         do {
-            iob = try IAPSAlgorithm.iob(profile: profile, pumpHistory: pumpHistory, autosens: autosens, clock: clock, timeZone: timeZone)
+            iob = try IAPSAlgorithm.iob(
+                profile: profile,
+                pumpHistory: pumpHistory,
+                autosens: autosens,
+                clock: clock,
+                timeZone: timeZone
+            )
         } catch {
             notFromApp.insert("IOB stage failed")
             iob = []
@@ -144,7 +165,8 @@ struct DetermineBasalCaseGenerator {
         profile.maxDailySafetyMultiplier = rng.pick([3, 3, 3, 4, 2])
         profile.currentBasalSafetyMultiplier = rng.pick([4, 4, 4, 5, 3])
         // the editor has no bounds: a maximum of 0 makes every autosens ratio 0
-        let limits = rng.pick([(0.7, 1.2), (0.7, 1.2), (0.5, 2), (0.8, 1.2), (0.9, 1), (1, 1), (0.7, 3), (1.3, 1.2)] as [(Double, Double)])
+        let limits = rng
+            .pick([(0.7, 1.2), (0.7, 1.2), (0.5, 2), (0.8, 1.2), (0.9, 1), (1, 1), (0.7, 3), (1.3, 1.2)] as [(Double, Double)])
         profile.autosensMin = limits.0
         profile.autosensMax = rng.chance(0.03) ? 0 : limits.1
         profile.highTemptargetRaisesSensitivity = rng.chance(0.3)
@@ -311,7 +333,12 @@ struct DetermineBasalCaseGenerator {
 
     /// A temp basal the loop set 1 to 25 minutes before the clock, newest in the history (temps after it
     /// removed), at a rate near the basal or at a limit; what the pump reports of it.
-    static func setTemp(_ rng: inout SeededGenerator, profile: Profile, clock: Date, into history: inout [PumpHistoryEvent]) -> TempBasal {
+    static func setTemp(
+        _ rng: inout SeededGenerator,
+        profile: Profile,
+        clock: Date,
+        into history: inout [PumpHistoryEvent]
+    ) -> TempBasal {
         let seconds = Double(Int.random(in: 60 ... 1500, using: &rng))
         let at = clock.addingTimeInterval(-seconds)
         let minutes: Decimal = rng.pick("30 30 30 60 120")
@@ -329,7 +356,12 @@ struct DetermineBasalCaseGenerator {
 
     /// The pump's temp basal (`DeviceDataManager.currentTempBasal`, whole minutes left): none; the last temp
     /// of the history while it runs; or another rate or duration than the history's.
-    static func currentTemp(_ rng: inout SeededGenerator, lastTemp: IOBEntry.LastTemp?, profile: Profile, clock: Date) -> TempBasal {
+    static func currentTemp(
+        _ rng: inout SeededGenerator,
+        lastTemp: IOBEntry.LastTemp?,
+        profile: Profile,
+        clock: Date
+    ) -> TempBasal {
         let none = TempBasal(duration: 0, rate: 0, temp: .absolute, timestamp: clock)
         switch Int.random(in: 0 ..< 10, using: &rng) {
         case 0 ..< 3:
@@ -367,7 +399,8 @@ struct DetermineBasalCaseGenerator {
             // a jump in the newest reading, as after a calibration
             let jumped = Int((Double(value) * rng.pick([1.25, 1.35, 1.5])).rounded())
             glucose[0] = OrefGlucoseRecord(
-                date: newest.date, dateString: newest.dateString, sgv: jumped, glucose: jumped, type: newest.type, noise: newest.noise
+                date: newest.date, dateString: newest.dateString, sgv: jumped, glucose: jumped, type: newest.type,
+                noise: newest.noise
             )
         }
         if rng.chance(0.04), let newest = glucose.first {
