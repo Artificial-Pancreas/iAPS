@@ -49,11 +49,14 @@ public extension Oref0 {
         /// mg/dL; `sgv` stands in for a value that is missing, 0 or NaN.
         public var glucose: Double?
         public var sgv: Double?
+        /// Whether the reading is a calibration (`type` `cal`): only Auto ISF's glucose status reads it.
+        public var isCalibration: Bool
 
-        public init(date: Double, glucose: Double?, sgv: Double?) {
+        public init(date: Double, glucose: Double?, sgv: Double?, isCalibration: Bool = false) {
             self.date = date
             self.glucose = glucose
             self.sgv = sgv
+            self.isCalibration = isCalibration
         }
     }
 

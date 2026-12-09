@@ -1,5 +1,6 @@
 import Foundation
 import OrefCore
+import OrefIAPS
 import OrefModels
 
 /// Everything the Auto ISF stage takes; the input of the bundle's `autoisf`.
@@ -31,6 +32,19 @@ struct AutoISFCase {
             clock: clock
         )
         return try String(decoding: OracleJSON.encoder.encode(input), as: UTF8.self)
+    }
+
+    /// `IAPSAlgorithm.autoISF` for this input.
+    func swiftProfile() throws -> Profile {
+        try IAPSAlgorithm.autoISF(
+            profile: profile,
+            glucose: glucose,
+            glucoseFast: glucoseFast,
+            iob: iob,
+            autosens: autosens,
+            pumpHistory: pumpHistory,
+            clock: clock
+        )
     }
 
     private struct Input: Encodable {

@@ -58,12 +58,23 @@
             )
         }
 
-        static func answer(_ input: AutoISFCase) throws -> (AutoISFOutcome, AutoISFRunLog) {
-            try JavaScriptOracle.withLocalTimeZone("UTC") { try $0.autoISFWithLog(for: input) }
+        /// The bundle's answer and log; records an issue unless `IAPSAlgorithm.autoISF` gives the same
+        /// (`autoISFMismatch`).
+        static func answer(
+            _ input: AutoISFCase,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) throws -> (AutoISFOutcome, AutoISFRunLog) {
+            try JavaScriptOracle.withLocalTimeZone("UTC") { oracle in
+                let (outcome, log) = try oracle.autoISFWithLog(for: input)
+                if let mismatch = try oracle.autoISFMismatch(input, javaScript: outcome, log: log) {
+                    Issue.record("Swift disagrees: \(mismatch)", sourceLocation: sourceLocation)
+                }
+                return (outcome, log)
+            }
         }
 
         static func profile(_ input: AutoISFCase, sourceLocation: SourceLocation = #_sourceLocation) throws -> Profile {
-            let (outcome, _) = try answer(input)
+            let (outcome, _) = try answer(input, sourceLocation: sourceLocation)
             return try #require(outcome.profile, "\(outcome)", sourceLocation: sourceLocation)
         }
 
@@ -215,6 +226,98 @@
             #expect(try Self.profile(input).setBasal == nil)
         }
 
+        /// `javaScriptText` writes doubles as JavaScriptCore's `String(x)` does: random bit patterns, hundredths,
+        /// numbers of every magnitude and the edges of the plain notation.
+        @Test func numberTextIsJavaScripts() throws {
+            var rng = SeededGenerator(seed: 7)
+            var values: [Double] = [0, -0.0, 1E21, 1E21.nextDown, 1E-6, 1E-6.nextDown, 1E-7, .ulpOfOne, .leastNonzeroMagnitude]
+            for _ in 0 ..< 20000 {
+                values.append(Double(bitPattern: rng.next()))
+            }
+            for _ in 0 ..< 5000 {
+                values.append(Double(Int.random(in: -100_000 ... 100_000, using: &rng)) / 100)
+            }
+            for _ in 0 ..< 5000 {
+                values.append(Double.random(in: -1 ..< 1, using: &rng) * pow(10, Double(Int.random(in: -12 ... 25, using: &rng))))
+            }
+            let context = try #require(JSContext())
+            context.setObject(values, forKeyedSubscript: "values" as NSString)
+            let text = try #require(context.evaluateScript("JSON.stringify(values.map(String))")?.toString())
+            let expected = try JSONDecoder().decode([String].self, from: Data(text.utf8))
+            #expect(expected.count == values.count)
+            var wrong = 0
+            for (value, javaScript) in zip(values, expected) where value.javaScriptText != javaScript {
+                wrong += 1
+                if wrong <= 5 {
+                    Issue.record("\(value.bitPattern): swift \(value.javaScriptText) ≠ js \(javaScript)")
+                }
+            }
+            #expect(wrong == 0)
+        }
+
+        /// The IOB threshold is a share of the preference's max IOB, not of an override's.
+        @Test func theIOBThresholdIsAShareOfThePreferencesMaxIOB() throws {
+            var input = try Self.plainCase()
+            input.profile.iaps.iobThresholdPercent = 50
+            input.iob = [AutoISFCaseGenerator.entry(iob: 2, at: Self.noon)]
+            input.profile.dynamicVariables.useOverride = true
+            input.profile.dynamicVariables.advancedSettings = true
+            input.profile.dynamicVariables.overrideMaxIOB = true
+            input.profile.dynamicVariables.maxIOB = 2
+            let profile = try Self.profile(input)
+            // 50 % of 5 U: SMBs allowed, limited to (3.25 − 2) U of 1 U/h basal
+            #expect(profile.microbolusAllowed == true && profile.maxSMBBasalMinutes == 30)
+            #expect(profile.dynamicVariables.smbMinutes == 30 && profile.autoISFReasons?.contains("Max SMB") == false)
+            input.profile.dynamicVariables.smbMinutes = 90
+            let limited = try Self.profile(input)
+            #expect(limited.maxSMBBasalMinutes == 75 && limited.dynamicVariables.smbMinutes == 75)
+        }
+
+        /// An override's record without the newer fields (read as 0): no SMBs at any IOB of 0 or more, and a
+        /// ratio held at 0.
+        @Test func anOverrideRecordWithoutFieldsTurnsSMBsOff() throws {
+            var input = try Self.plainCase(glucose: Self.readings(24) { _ in 200 })
+            var rng = SeededGenerator(seed: 3)
+            var record = AutoISFCaseGenerator.recordWithoutFields(&rng)
+            record.autoisf = true
+            input.profile.dynamicVariables.useOverride = true
+            input.profile.dynamicVariables.aisfOverridden = true
+            input.profile.dynamicVariables.autoISFoverrides = record
+            let profile = try Self.profile(input)
+            #expect(profile.aisf == 0 && profile.microbolusAllowed == false)
+            #expect(profile.autoISFReasons?.hasSuffix("SMBs disabled (threshold)") == true)
+        }
+
+        /// Of two readings or more, none with a value: the run fails, whether Auto ISF would stop for exercise
+        /// or not.
+        @Test func readingsWithoutValuesFail() throws {
+            let empty = [
+                OrefGlucoseRecord(date: Int(Self.noon.timeIntervalSince1970 * 1000), dateString: nil, sgv: 0, glucose: 0, type: "sgv", noise: nil),
+                OrefGlucoseRecord(date: Int(Self.noon.timeIntervalSince1970 * 1000) - 300_000, dateString: nil, sgv: nil, glucose: nil, type: "sgv", noise: nil)
+            ]
+            var input = try Self.plainCase(glucose: empty)
+            #expect(try Self.answer(input).0.profile == nil)
+            #expect(throws: AutoISFError.noGlucoseValue) { try input.swiftProfile() }
+            input.profile.exerciseMode = true
+            input.profile.temptargetSet = true
+            input.profile.minBG = 120
+            #expect(try Self.answer(input).0.profile == nil)
+        }
+
+        /// A bolus from outside the pump starts B30 as well; one after the clock does not count.
+        @Test func anExternalBolusStartsB30() throws {
+            var input = try Self.plainCase(glucose: Self.readings(24) { _ in 120 })
+            input.profile.iaps.use_B30 = true
+            input.profile.temptargetSet = true
+            input.profile.minBG = 90
+            input.pumpHistory = [
+                PumpHistoryEvent(id: "later", type: .bolus, timestamp: Self.noon.addingTimeInterval(60), amount: 0.5, isSMB: false),
+                PumpHistoryEvent(id: "external", type: .bolus, timestamp: Self.noon.addingTimeInterval(-600), amount: 2, isExternal: true)
+            ]
+            let profile = try Self.profile(input)
+            #expect(profile.setBasal == true && profile.autoISFString?.contains("min remaining: 20") == true)
+        }
+
         // MARK: Generated cases
 
         /// A seed gives the same input every time, and the next seed another one.
@@ -272,6 +375,21 @@
                     }
                 }
                 #expect(answered >= Self.casesPerZone * 3 / 4)
+            }
+        }
+
+        /// `IAPSAlgorithm.autoISF` gives every generated case the bundle's profile exactly, and fails where the
+        /// bundle fails; its run takes the decisions the bundle's log shows (`autoISFMismatch`).
+        @Test(arguments: zones.indices) func generatedCasesMatchTheBundle(zoneIndex: Int) throws {
+            let zone = Self.zones[zoneIndex]
+            let cases = try Self.generated(zoneIndex: zoneIndex)
+            try JavaScriptOracle.withLocalTimeZone(zone) { oracle in
+                for (seed, input) in cases {
+                    let (outcome, log) = try oracle.autoISFWithLog(for: input)
+                    if let mismatch = try oracle.autoISFMismatch(input, javaScript: outcome, log: log) {
+                        Issue.record("seed \(seed), \(zone): \(mismatch)")
+                    }
+                }
             }
         }
 

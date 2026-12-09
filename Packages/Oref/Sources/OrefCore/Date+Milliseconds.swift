@@ -9,7 +9,7 @@ extension Date {
     /// two can be 1 ms apart, so `LocalClock.milliseconds` and a temp target's start in
     /// `ProfileLookup.targetRange` are taken here: otherwise a temp target starts and expires 1 ms off at
     /// the boundary.
-    var millisecondsAsEncoded: Double {
+    package var millisecondsAsEncoded: Double {
         let seconds = timeIntervalSinceReferenceDate
         let whole = seconds.rounded(.down)
         return (whole + Date.timeIntervalBetween1970AndReferenceDate) * 1000 + ((seconds - whole) * 1000).rounded(.down)
