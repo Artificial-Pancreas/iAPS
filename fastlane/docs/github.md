@@ -50,4 +50,21 @@ To synchronize your forked repository with the original iAPS repository:
 2.  Select the **"5. Sync Upstream"** workflow.
 3.  Click **"Run Workflow,"** choose the branch you want to maintain, and then tap the green button.
 
-While most users will only need to sync one branch, you can repeat this process for any branch where these workflows are available. This action is currently scheduled to run daily at midnight, but you can trigger it manually anytime.
+While most users will only need to sync one branch, you can repeat this process for any branch where these workflows are available. This action is currently scheduled to run daily at 03:00 UTC, but you can trigger it manually anytime. GitHub turns off scheduled workflows in a fork that has had no activity for 60 days: if "5. Sync Upstream" stops running, open it in the Actions tab and enable it again.
+
+---
+
+### Build Automatically After Each Update
+
+"4. Build iAPS" runs whenever a branch of your fork changes, including when "5. Sync Upstream" brings in new commits. It only builds the branches you list in the `AUTO_BUILD_BRANCHES` variable:
+
+1.  At the same level where you added `ENABLE_NUKE_CERTS` (organization or repository), go to Settings -> Secrets and variables -> Actions and open the Variables tab.
+2.  Create a variable named `AUTO_BUILD_BRANCHES` and enter the branch names, separated by commas without spaces, for example *main* or *main,dev*.
+
+Running "4. Build iAPS" by hand always builds, whether or not the branch is listed.
+
+In the list of "4. Build iAPS" runs in the Actions tab:
+
+* **green**: a new build was made and uploaded to TestFlight
+* **cancelled (grey)**: the branch is not listed in `AUTO_BUILD_BRANCHES`, so nothing was built
+* **red**: a build was attempted and failed
