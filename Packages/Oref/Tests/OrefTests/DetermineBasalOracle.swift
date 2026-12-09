@@ -2,7 +2,7 @@
     import Foundation
     import JavaScriptCore
     import OrefCore
-    import OrefIAPS
+    @testable import OrefIAPS
     import OrefModels
 
     extension JavaScriptOracle {
@@ -45,6 +45,62 @@
             let lines = try string("JSON.stringify(__lines)")
             context.evaluateScript("globalThis._consoleLog = function () {};")
             return try (outcome, DetermineBasalRunLog(lines: JSONDecoder().decode([String].self, from: Data(lines.utf8))))
+        }
+
+        /// Swift against the bundle for one case, nil when they agree:
+        /// - the bundle answers with a `Suggestion`: `IAPSAlgorithm.determineBasal` gives the one the app decodes,
+        ///   field by field exactly (`deliverAt` too: Swift reads the clock's millisecond back as the app's date
+        ///   decoding does), the reason byte for byte, every prediction;
+        /// - the bundle fails (script error) or answers what the app cannot decode: Swift throws, of the same
+        ///   class;
+        /// - wherever the bundle answers: oref0's answer (`Oref0.DetermineBasalResult`) is the bundle's JSON
+        ///   number for number exactly (`tick`, NaN as null, `deliverAt` as its text), and the log lines are the
+        ///   bundle's, line for line.
+        static func determineBasalMismatch(
+            _ input: DetermineBasalCase,
+            javaScript: DetermineBasalOutcome,
+            log: DetermineBasalRunLog,
+            timeZone: TimeZone
+        ) throws -> String? {
+            let swift = Result {
+                try IAPSAlgorithm.determineBasalResult(
+                    profile: input.profile, glucose: input.glucose, currentTemp: input.currentTemp, iob: input.iob,
+                    autosens: input.autosens, meal: input.meal, microBolusAllowed: input.microBolusAllowed,
+                    reservoir: input.reservoir, clock: input.clock, timeZone: timeZone, recordsLog: true
+                )
+            }
+            let text: String
+            switch (javaScript, swift) {
+            case let (.scriptError(reason), .failure(error)):
+                return DetermineBasalComparison.isScriptError(error) ? nil
+                    : "JavaScript fails (\(reason)) but Swift throws \(error)"
+            case let (.scriptError(reason), .success):
+                return "JavaScript fails (\(reason)) but Swift answers"
+            case let (_, .failure(error)):
+                return "JavaScript answers but Swift throws \(error)"
+            case let (.undecodable(_, answer), .success(result)):
+                text = answer
+                if let suggestion = try? IAPSAlgorithm.suggestion(result) {
+                    return "the app cannot decode the JavaScript answer but Swift gives \(suggestion.reason)"
+                }
+            case let (.suggestion(expected, answer), .success(result)):
+                text = answer
+                do {
+                    let actual = try IAPSAlgorithm.suggestion(result)
+                    let found = DetermineBasalComparison.suggestionDifferences(actual, expected)
+                    if !found.isEmpty {
+                        return "\(found.count) difference(s), swift ≠ js: " + found.prefix(6).joined(separator: "; ")
+                    }
+                } catch {
+                    return "JavaScript gives a suggestion but Swift's cannot be held: \(error)"
+                }
+            }
+            guard case let .success(result) = swift else { return nil }
+            var found = try DetermineBasalComparison.text.differences(DetermineBasalComparison.json(result), Data(text.utf8))
+                .map { "json \($0)" }
+            found += DetermineBasalComparison.logDifferences(result.log ?? [], log.lines)
+            if found.isEmpty { return nil }
+            return "\(found.count) difference(s), swift ≠ js: " + found.prefix(6).joined(separator: "; ")
         }
 
         /// The profile the bundle's `middleware` gives for the profile the profile stage gave, with the app's

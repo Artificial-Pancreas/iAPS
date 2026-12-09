@@ -98,8 +98,19 @@
             )
         }
 
-        static func answer(_ input: DetermineBasalCase, zone: String = "UTC") throws -> (Outcome, DetermineBasalRunLog) {
-            try JavaScriptOracle.withLocalTimeZone(zone) { try $0.determineBasalWithLog(for: input) }
+        /// The bundle's answer and log; records an issue unless `IAPSAlgorithm.determineBasal` gives the same
+        /// (`determineBasalMismatch`).
+        static func answer(
+            _ input: DetermineBasalCase,
+            zone: String = "UTC",
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) throws -> (Outcome, DetermineBasalRunLog) {
+            let (outcome, log) = try JavaScriptOracle.withLocalTimeZone(zone) { try $0.determineBasalWithLog(for: input) }
+            let timeZone = try #require(TimeZone(identifier: zone))
+            if let mismatch = try JavaScriptOracle.determineBasalMismatch(input, javaScript: outcome, log: log, timeZone: timeZone) {
+                Issue.record("Swift disagrees: \(mismatch)", sourceLocation: sourceLocation)
+            }
+            return (outcome, log)
         }
 
         static func suggestion(
@@ -107,7 +118,7 @@
             zone: String = "UTC",
             sourceLocation: SourceLocation = #_sourceLocation
         ) throws -> Suggestion {
-            let (outcome, _) = try answer(input, zone: zone)
+            let (outcome, _) = try answer(input, zone: zone, sourceLocation: sourceLocation)
             return try #require(outcome.suggestion, "\(outcome)", sourceLocation: sourceLocation)
         }
 
