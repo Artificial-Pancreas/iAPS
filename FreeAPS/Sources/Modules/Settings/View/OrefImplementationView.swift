@@ -42,6 +42,7 @@ private extension OrefFunction {
         switch self {
         case .profile: "Profile"
         case .iob: "IOB"
+        case .meal: "Meal"
         }
     }
 }

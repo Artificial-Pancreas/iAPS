@@ -12,6 +12,7 @@ enum OrefImplementation: String, Sendable, CaseIterable {
 enum OrefFunction: String, Sendable, CaseIterable {
     case profile
     case iob
+    case meal
 
     var defaultsKey: String { "oref.implementation.\(rawValue)" }
 }
@@ -317,7 +318,12 @@ final class OrefEngineRouter: OrefEngine {
         )
     }
 
-    // MARK: - JavaScript only
+    /// Numbers exactly; `lastCarbTime`, a carb entry's time in epoch milliseconds, within 1 ms as the iob times:
+    /// the milliseconds a time's encoded date text carries can be one off.
+    static let mealComparison = JSONComparison(
+        tolerance: .absolute(0),
+        pathTolerances: ["lastCarbTime": .absolute(1)]
+    )
 
     func meal(
         profile: Profile,
@@ -328,16 +334,35 @@ final class OrefEngineRouter: OrefEngine {
         temporaryCarbs: CarbsEntry?,
         clock: Date
     ) async throws -> RecentCarbs {
-        try await javascript.meal(
-            profile: profile,
-            pumpHistory: pumpHistory,
-            basalProfile: basalProfile,
-            carbs: carbs,
-            glucose: glucose,
-            temporaryCarbs: temporaryCarbs,
-            clock: clock
+        try await route(
+            .meal,
+            comparison: Self.mealComparison,
+            javascript: {
+                try await javascript.meal(
+                    profile: profile,
+                    pumpHistory: pumpHistory,
+                    basalProfile: basalProfile,
+                    carbs: carbs,
+                    glucose: glucose,
+                    temporaryCarbs: temporaryCarbs,
+                    clock: clock
+                )
+            },
+            swift: { [swift] in
+                try await swift.meal(
+                    profile: profile,
+                    pumpHistory: pumpHistory,
+                    basalProfile: basalProfile,
+                    carbs: carbs,
+                    glucose: glucose,
+                    temporaryCarbs: temporaryCarbs,
+                    clock: clock
+                )
+            }
         )
     }
+
+    // MARK: - JavaScript only
 
     func autotune(
         profile: Profile,

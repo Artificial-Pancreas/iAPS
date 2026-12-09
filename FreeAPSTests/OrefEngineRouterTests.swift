@@ -42,6 +42,7 @@ final class OrefEngineRouterTests: XCTestCase {
         /// awaited before `profile` answers
         var beforeProfile: (@Sendable() async -> Void)?
         var iob: @Sendable() throws -> [IOBEntry] = { [] }
+        var meal: @Sendable() throws -> RecentCarbs = { OrefEngineRouterTests.recentCarbs }
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -66,7 +67,7 @@ final class OrefEngineRouterTests: XCTestCase {
             carbs _: [CarbsEntry], glucose _: [OrefGlucoseRecord], temporaryCarbs _: CarbsEntry?, clock _: Date
         ) async throws -> RecentCarbs {
             calls.add("meal")
-            return OrefEngineRouterTests.recentCarbs
+            return try meal()
         }
 
         func autotune(
@@ -217,6 +218,21 @@ final class OrefEngineRouterTests: XCTestCase {
         )
     }
 
+    /// The last carbs 20 minutes before the clock, in epoch milliseconds.
+    private static let mealCarbTime: Double = 1_781_091_600_000
+
+    /// A meal result with every number set and none of them 0.
+    private static func mealResult(
+        mealCOB: Double = 22,
+        lastCarbTime: Double = OrefEngineRouterTests.mealCarbTime
+    ) -> RecentCarbs {
+        RecentCarbs(
+            carbs: 45, nsCarbs: 30, bwCarbs: 10, journalCarbs: 5, mealCOB: mealCOB, currentDeviation: 1.5,
+            maxDeviation: 3.25, minDeviation: -0.5, slopeFromMaxDeviation: -0.125, slopeFromMinDeviation: 0.25,
+            allDeviations: [1, 2.5, -1], lastCarbTime: lastCarbTime, bwFound: true
+        )
+    }
+
     private struct Inputs {
         var basalRate: Decimal = 1
         var carbUnits: CarbUnit = .grams
@@ -303,6 +319,34 @@ final class OrefEngineRouterTests: XCTestCase {
         try await engine.iob(profile: profileA, pumpHistory: [], autosens: nil, clock: Self.clock)
     }
 
+    private func setMealMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.meal")
+    }
+
+    private func mealEngine(_ meal: @escaping @Sendable() throws -> RecentCarbs) -> FakeEngine {
+        FakeEngine(
+            profile: { _ in throw FakeError(description: "not a profile call") }, otherProfile: profileB, meal: meal
+        )
+    }
+
+    private func meal(from engine: any OrefEngine) async throws -> RecentCarbs {
+        try await engine.meal(
+            profile: profileA, pumpHistory: [], basalProfile: profileA.basalProfile, carbs: [], glucose: [],
+            temporaryCarbs: nil, clock: Self.clock
+        )
+    }
+
+    /// `RecentCarbs` is not `Equatable`: the two are compared as JSON, exactly.
+    private func assertSameMeal(
+        _ lhs: RecentCarbs,
+        _ rhs: RecentCarbs,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let differences = try JSONComparison(tolerance: .absolute(0)).differences(lhs, rhs, encoder: JSONCoding.encoder)
+        XCTAssertEqual(differences, [], file: file, line: line)
+    }
+
     private func router(_ javascript: FakeEngine, _ swift: FakeEngine) -> OrefEngineRouter {
         let lines: Calls = routeLines
         return OrefEngineRouter(
@@ -330,6 +374,8 @@ final class OrefEngineRouterTests: XCTestCase {
     func testKeyAndValues() {
         XCTAssertEqual(OrefFunction.profile.defaultsKey, "oref.implementation.profile")
         XCTAssertEqual(OrefFunction.iob.defaultsKey, "oref.implementation.iob")
+        XCTAssertEqual(OrefFunction.meal.defaultsKey, "oref.implementation.meal")
+        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal])
         XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
     }
 
@@ -797,20 +843,193 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(try paths(Self.iobEntry(tempDuration: 30.01)), ["[0].lastTemp.duration"])
     }
 
+    // MARK: - Meal
+
+    func testMealDefaultModeCallsOnlyJavaScript() async throws {
+        let expected = Self.mealResult()
+        let javascript = mealEngine { expected }
+        let other = Self.mealResult(mealCOB: 30)
+        let swift = mealEngine { other }
+
+        let result = try await meal(from: router(javascript, swift))
+
+        try assertSameMeal(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["meal"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    /// Each function has its own stored choice.
+    func testMealIsNotRoutedByTheProfileOrIOBChoice() async throws {
+        setMode("swift")
+        setIOBMode("both")
+        let entered = Self.mealResult()
+        let javascript = mealEngine { entered }
+        let other = Self.mealResult(mealCOB: 30)
+        let swift = mealEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .meal), .javascript)
+        _ = try await meal(from: router)
+
+        XCTAssertEqual(javascript.calls.all, ["meal"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    func testMealSwiftModeCallsOnlySwiftAndLogsTheRoute() async throws {
+        setMealMode("swift")
+        let expected = Self.mealResult(mealCOB: 30)
+        let other = Self.mealResult()
+        let javascript = mealEngine { other }
+        let swift = mealEngine { expected }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .meal), .swift)
+        let result = try await meal(from: router)
+
+        try assertSameMeal(result, expected)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["meal"])
+        XCTAssertEqual(routeLines.all, ["oref meal: swift"])
+        try await assertNoShadow()
+    }
+
+    func testMealBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setMealMode("both")
+        let expected = Self.mealResult()
+        let javascript = mealEngine { expected }
+        let same = Self.mealResult()
+        let swift = mealEngine { same }
+
+        let result = try await meal(from: router(javascript, swift))
+
+        try assertSameMeal(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .meal)
+        XCTAssertEqual(report.outcome, .match)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertNil(report.detail)
+        XCTAssertTrue(report.message.hasPrefix("oref shadow meal: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
+        XCTAssertEqual(javascript.calls.all, ["meal"])
+        XCTAssertEqual(swift.calls.all, ["meal"])
+    }
+
+    func testMealBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setMealMode("both")
+        let expected = Self.mealResult()
+        let javascript = mealEngine { expected }
+        let other = Self.mealResult(mealCOB: 30)
+        let swift = mealEngine { other }
+
+        let result = try await meal(from: router(javascript, swift))
+
+        try assertSameMeal(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences, [JSONDifference(path: "mealCOB", lhs: "22", rhs: "30")])
+        XCTAssertTrue(report.message.contains("mealCOB: 22 ≠ 30"), report.message)
+        XCTAssertEqual(swift.calls.all, ["meal"])
+    }
+
+    func testMealBothMatchesWhenLastCarbTimeIsOneMillisecondOff() async throws {
+        setMealMode("both")
+        let expected = Self.mealResult()
+        let javascript = mealEngine { expected }
+        let other = Self.mealResult(lastCarbTime: Self.mealCarbTime + 1)
+        let swift = mealEngine { other }
+
+        let result = try await meal(from: router(javascript, swift))
+
+        try assertSameMeal(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .match, report.message)
+        XCTAssertTrue(report.differences.isEmpty)
+    }
+
+    func testMealBothReportsLastCarbTimeTwoMillisecondsOff() async throws {
+        setMealMode("both")
+        let expected = Self.mealResult()
+        let javascript = mealEngine { expected }
+        let other = Self.mealResult(lastCarbTime: Self.mealCarbTime + 2)
+        let swift = mealEngine { other }
+
+        let result = try await meal(from: router(javascript, swift))
+
+        try assertSameMeal(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences.map(\.path), ["lastCarbTime"])
+    }
+
+    func testMealBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setMealMode("both")
+        let expected = Self.mealResult()
+        let javascript = mealEngine { expected }
+        let swift = mealEngine { throw IAPSMealError.emptyBasalProfile }
+
+        let result = try await meal(from: router(javascript, swift))
+
+        try assertSameMeal(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, IAPSMealError.emptyBasalProfile.description)
+        XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["meal"])
+    }
+
+    /// Every number differs at the smallest change, in either direction; only `lastCarbTime` may be 1 ms off.
+    func testMealComparisonAllowsOneMillisecondOnLastCarbTimeAndNothingElse() throws {
+        let base = Self.mealResult()
+        func paths(_ change: (inout RecentCarbs) -> Void) throws -> [String] {
+            var other = base
+            change(&other)
+            let forward = try OrefEngineRouter.mealComparison.differences(base, other, encoder: JSONCoding.encoder)
+            let backward = try OrefEngineRouter.mealComparison.differences(other, base, encoder: JSONCoding.encoder)
+            XCTAssertEqual(forward.map(\.path), backward.map(\.path))
+            return forward.map(\.path)
+        }
+
+        XCTAssertEqual(try paths { _ in }, [])
+        let numbers: [(path: String, keyPath: WritableKeyPath<RecentCarbs, Double>)] = [
+            ("carbs", \.carbs), ("nsCarbs", \.nsCarbs), ("bwCarbs", \.bwCarbs), ("journalCarbs", \.journalCarbs),
+            ("mealCOB", \.mealCOB), ("maxDeviation", \.maxDeviation), ("minDeviation", \.minDeviation),
+            ("slopeFromMaxDeviation", \.slopeFromMaxDeviation), ("slopeFromMinDeviation", \.slopeFromMinDeviation)
+        ]
+        for (path, keyPath) in numbers {
+            XCTAssertEqual(try paths { $0[keyPath: keyPath] = $0[keyPath: keyPath].nextUp }, [path], path)
+            XCTAssertEqual(try paths { $0[keyPath: keyPath] = $0[keyPath: keyPath].nextDown }, [path], path)
+        }
+        let deviation = try XCTUnwrap(base.currentDeviation)
+        XCTAssertEqual(try paths { $0.currentDeviation = deviation.nextUp }, ["currentDeviation"])
+        XCTAssertEqual(try paths { $0.currentDeviation = nil }, ["currentDeviation"])
+        XCTAssertEqual(try paths { $0.allDeviations[1] = $0.allDeviations[1].nextUp }, ["allDeviations[1]"])
+        XCTAssertEqual(try paths { $0.allDeviations.append(0) }, ["allDeviations"])
+        XCTAssertEqual(try paths { $0.bwFound = false }, ["bwFound"])
+
+        let time = Self.mealCarbTime
+        XCTAssertEqual(try paths { $0.lastCarbTime = time + 1 }, [])
+        XCTAssertEqual(try paths { $0.lastCarbTime = time - 1 }, [])
+        XCTAssertEqual(try paths { $0.lastCarbTime = time + 2 }, ["lastCarbTime"])
+        XCTAssertEqual(try paths { $0.lastCarbTime = time - 2 }, ["lastCarbTime"])
+        XCTAssertEqual(try paths { $0.lastCarbTime = nil }, ["lastCarbTime"])
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
         let temp = TempBasal(duration: 0, rate: 0, temp: .absolute, timestamp: Self.clock)
         for mode in [nil, "javascript", "swift", "both"] {
-            setMode(mode)
+            for function in OrefFunction.allCases {
+                defaults.set(mode, forKey: function.defaultsKey)
+            }
             let javascript = javascript(.success(profileA))
             let swift = swiftEngine { [profileA] _ in profileA! }
             let router = router(javascript, swift)
 
-            _ = try await router.meal(
-                profile: profileA, pumpHistory: [], basalProfile: [], carbs: [], glucose: [], temporaryCarbs: nil,
-                clock: Self.clock
-            )
             _ = try await router.autotune(
                 profile: profileA, pumpProfile: profileA, pumpHistory: [], glucose: [], carbs: [],
                 categorizeUamAsBasal: false, tuneInsulinCurve: false, previousAutotuneResult: profileA
@@ -834,7 +1053,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
             XCTAssertEqual(
                 javascript.calls.all,
-                ["meal", "autotune", "determineBasal", "autosens", "autosISF", "middleware"],
+                ["autotune", "determineBasal", "autosens", "autosISF", "middleware"],
                 mode ?? "nil"
             )
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
@@ -938,9 +1157,14 @@ final class OrefEngineRouterTests: XCTestCase {
 
     /// Every routable function must be ported. A new `OrefFunction` case needs a call here whose inputs reach
     /// the core: a wrapper may answer without it. Autosens gives ratio 1 below 72 glucose records, so its call
-    /// must pass `Self.glucose(count: Self.autosensGlucoseCount)`, never `[]`.
+    /// must pass `Self.glucose(count: Self.autosensGlucoseCount)`, never `[]`; meal throws for an empty basal
+    /// schedule before the core, so its call passes the profile's.
     func testRealSwiftImplementationImplementsEveryRoutableFunction() async throws {
         let engine: any OrefEngine = SwiftOrefEngine()
+        let carbs = CarbsEntry(
+            id: "carbs", createdAt: Self.clock.addingTimeInterval(-3600), actualDate: nil, carbs: 30, fat: nil,
+            protein: nil, fiber: nil, note: nil, enteredBy: nil, isFPU: nil
+        )
         for function in OrefFunction.allCases {
             try await assertPorted(function.rawValue) {
                 switch function {
@@ -948,6 +1172,11 @@ final class OrefEngineRouterTests: XCTestCase {
                     _ = try await Inputs().profile(from: engine)
                 case .iob:
                     _ = try await iob(from: engine)
+                case .meal:
+                    _ = try await engine.meal(
+                        profile: profileA, pumpHistory: [], basalProfile: profileA.basalProfile, carbs: [carbs],
+                        glucose: Self.glucose(count: 24), temporaryCarbs: nil, clock: Self.clock
+                    )
                 }
             }
         }

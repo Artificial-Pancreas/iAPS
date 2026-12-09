@@ -75,19 +75,29 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
-    // MARK: - Not ported
-
+    /// Carbs on board and the recent carb totals and deviations at the clock, in the device's time zone.
     func meal(
-        profile _: Profile,
-        pumpHistory _: [PumpHistoryEvent],
-        basalProfile _: [BasalProfileEntry],
-        carbs _: [CarbsEntry],
-        glucose _: [OrefGlucoseRecord],
-        temporaryCarbs _: CarbsEntry?,
-        clock _: Date
+        profile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        basalProfile: [BasalProfileEntry],
+        carbs: [CarbsEntry],
+        glucose: [OrefGlucoseRecord],
+        temporaryCarbs: CarbsEntry?,
+        clock: Date
     ) throws -> RecentCarbs {
-        throw OrefCoreError.notImplemented(function: "meal")
+        try IAPSAlgorithm.meal(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            glucose: glucose,
+            temporaryCarbs: temporaryCarbs,
+            clock: clock,
+            timeZone: .current
+        )
     }
+
+    // MARK: - Not ported
 
     func autotune(
         profile _: Profile,
