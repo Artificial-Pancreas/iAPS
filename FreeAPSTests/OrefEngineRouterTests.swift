@@ -43,6 +43,7 @@ final class OrefEngineRouterTests: XCTestCase {
         var beforeProfile: (@Sendable() async -> Void)?
         var iob: @Sendable() throws -> [IOBEntry] = { [] }
         var meal: @Sendable() throws -> RecentCarbs = { OrefEngineRouterTests.recentCarbs }
+        var autosens: @Sendable() throws -> Autosens = { Autosens(ratio: 1, newisf: nil) }
 
         func makeProfile(
             preferences _: Preferences, pumpSettings _: PumpSettings, bgTargets _: BGTargets,
@@ -96,7 +97,7 @@ final class OrefEngineRouterTests: XCTestCase {
             basalProfile _: [BasalProfileEntry], carbs _: [CarbsEntry], tempTargets _: [TempTarget], clock _: Date
         ) async throws -> Autosens {
             calls.add("autosens")
-            return Autosens(ratio: 1, newisf: nil)
+            return try autosens()
         }
 
         func autosISF(
@@ -233,6 +234,11 @@ final class OrefEngineRouterTests: XCTestCase {
         )
     }
 
+    /// An autosens result with the ISF adjusted.
+    private static func autosensResult(ratio: Decimal = 0.97, newisf: Decimal? = 52) -> Autosens {
+        Autosens(ratio: ratio, newisf: newisf)
+    }
+
     private struct Inputs {
         var basalRate: Decimal = 1
         var carbUnits: CarbUnit = .grams
@@ -347,6 +353,36 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(differences, [], file: file, line: line)
     }
 
+    private func setAutosensMode(_ value: String?) {
+        defaults.set(value, forKey: "oref.implementation.autosens")
+    }
+
+    private func autosensEngine(_ autosens: @escaping @Sendable() throws -> Autosens) -> FakeEngine {
+        FakeEngine(
+            profile: { _ in throw FakeError(description: "not a profile call") }, otherProfile: profileB,
+            autosens: autosens
+        )
+    }
+
+    private func autosens(from engine: any OrefEngine) async throws -> Autosens {
+        try await engine.autosens(
+            profile: profileA, glucose: [], pumpHistory: [], basalProfile: profileA.basalProfile, carbs: [],
+            tempTargets: [], clock: Self.clock
+        )
+    }
+
+    /// `Autosens` is not `Equatable`.
+    private func assertSameAutosens(
+        _ lhs: Autosens,
+        _ rhs: Autosens,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(lhs.ratio, rhs.ratio, file: file, line: line)
+        XCTAssertEqual(lhs.newisf, rhs.newisf, file: file, line: line)
+        XCTAssertEqual(lhs.timestamp, rhs.timestamp, file: file, line: line)
+    }
+
     private func router(_ javascript: FakeEngine, _ swift: FakeEngine) -> OrefEngineRouter {
         let lines: Calls = routeLines
         return OrefEngineRouter(
@@ -375,7 +411,8 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(OrefFunction.profile.defaultsKey, "oref.implementation.profile")
         XCTAssertEqual(OrefFunction.iob.defaultsKey, "oref.implementation.iob")
         XCTAssertEqual(OrefFunction.meal.defaultsKey, "oref.implementation.meal")
-        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal])
+        XCTAssertEqual(OrefFunction.autosens.defaultsKey, "oref.implementation.autosens")
+        XCTAssertEqual(OrefFunction.allCases, [.profile, .iob, .meal, .autosens])
         XCTAssertEqual(OrefImplementation.allRawValues, ["javascript", "swift", "both"])
     }
 
@@ -1018,6 +1055,154 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(try paths { $0.lastCarbTime = nil }, ["lastCarbTime"])
     }
 
+    // MARK: - Autosens
+
+    func testAutosensDefaultModeCallsOnlyJavaScript() async throws {
+        let expected = Self.autosensResult()
+        let javascript = autosensEngine { expected }
+        let other = Self.autosensResult(ratio: 1.2, newisf: 42)
+        let swift = autosensEngine { other }
+
+        let result = try await autosens(from: router(javascript, swift))
+
+        assertSameAutosens(result, expected)
+        XCTAssertEqual(javascript.calls.all, ["autosens"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    /// Each function has its own stored choice.
+    func testAutosensIsNotRoutedByTheOtherFunctionsChoices() async throws {
+        setMode("swift")
+        setIOBMode("both")
+        setMealMode("swift")
+        let expected = Self.autosensResult()
+        let javascript = autosensEngine { expected }
+        let other = Self.autosensResult(ratio: 1.2, newisf: 42)
+        let swift = autosensEngine { other }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autosens), .javascript)
+        _ = try await autosens(from: router)
+
+        XCTAssertEqual(javascript.calls.all, ["autosens"])
+        XCTAssertEqual(swift.calls.all, [])
+        XCTAssertEqual(routeLines.all, [])
+        try await assertNoShadow()
+    }
+
+    func testAutosensSwiftModeCallsOnlySwiftAndLogsTheRoute() async throws {
+        setAutosensMode("swift")
+        let expected = Self.autosensResult(ratio: 1.2, newisf: 42)
+        let other = Self.autosensResult()
+        let javascript = autosensEngine { other }
+        let swift = autosensEngine { expected }
+        let router = router(javascript, swift)
+
+        XCTAssertEqual(router.implementation(for: .autosens), .swift)
+        let result = try await autosens(from: router)
+
+        assertSameAutosens(result, expected)
+        XCTAssertEqual(javascript.calls.all, [])
+        XCTAssertEqual(swift.calls.all, ["autosens"])
+        XCTAssertEqual(routeLines.all, ["oref autosens: swift"])
+        try await assertNoShadow()
+    }
+
+    func testAutosensBothReturnsJavaScriptWhenSwiftMatches() async throws {
+        setAutosensMode("both")
+        let expected = Self.autosensResult()
+        let javascript = autosensEngine { expected }
+        let same = Self.autosensResult()
+        let swift = autosensEngine { same }
+
+        let result = try await autosens(from: router(javascript, swift))
+
+        assertSameAutosens(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.function, .autosens)
+        XCTAssertEqual(report.outcome, .match)
+        XCTAssertTrue(report.differences.isEmpty)
+        XCTAssertNil(report.detail)
+        XCTAssertTrue(report.message.hasPrefix("oref shadow autosens: match (javascript "), report.message)
+        XCTAssertEqual(routeLines.all, [])
+        XCTAssertEqual(javascript.calls.all, ["autosens"])
+        XCTAssertEqual(swift.calls.all, ["autosens"])
+    }
+
+    func testAutosensBothReturnsJavaScriptWhenSwiftDiffers() async throws {
+        setAutosensMode("both")
+        let expected = Self.autosensResult()
+        let javascript = autosensEngine { expected }
+        let other = Self.autosensResult(ratio: 1.2)
+        let swift = autosensEngine { other }
+
+        let result = try await autosens(from: router(javascript, swift))
+
+        assertSameAutosens(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences, [JSONDifference(path: "ratio", lhs: "0.97", rhs: "1.2")])
+        XCTAssertTrue(report.message.contains("ratio: 0.97 ≠ 1.2"), report.message)
+        XCTAssertEqual(swift.calls.all, ["autosens"])
+    }
+
+    func testAutosensBothReportsANewISFOnOneSideOnly() async throws {
+        setAutosensMode("both")
+        let expected = Self.autosensResult()
+        let javascript = autosensEngine { expected }
+        let other = Self.autosensResult(newisf: nil)
+        let swift = autosensEngine { other }
+
+        let result = try await autosens(from: router(javascript, swift))
+
+        assertSameAutosens(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .mismatch)
+        XCTAssertEqual(report.differences, [JSONDifference(path: "newisf", lhs: "52", rhs: JSONComparison.missing)])
+    }
+
+    func testAutosensBothReturnsJavaScriptWhenSwiftThrows() async throws {
+        setAutosensMode("both")
+        let expected = Self.autosensResult()
+        let javascript = autosensEngine { expected }
+        let swift = autosensEngine { throw IAPSAutosensError.ratioNotANumber }
+
+        let result = try await autosens(from: router(javascript, swift))
+
+        assertSameAutosens(result, expected)
+        let report = try await shadowReport()
+        XCTAssertEqual(report.outcome, .swiftFailed)
+        XCTAssertEqual(report.swiftError, IAPSAutosensError.ratioNotANumber.description)
+        XCTAssertNil(report.javascriptError)
+        XCTAssertEqual(swift.calls.all, ["autosens"])
+    }
+
+    /// The smallest change of `ratio` or `newisf`, in either direction, is a difference; so is a `timestamp`
+    /// on one side only.
+    func testAutosensComparisonIsExact() throws {
+        func paths(_ other: Autosens) throws -> [String] {
+            let base = Self.autosensResult()
+            let forward = try OrefEngineRouter.autosensComparison.differences(base, other, encoder: JSONCoding.encoder)
+            let backward = try OrefEngineRouter.autosensComparison.differences(other, base, encoder: JSONCoding.encoder)
+            XCTAssertEqual(forward.map(\.path), backward.map(\.path))
+            return forward.map(\.path)
+        }
+        func decimal(_ text: String) throws -> Decimal { try XCTUnwrap(Decimal(string: text)) }
+
+        XCTAssertEqual(try paths(Self.autosensResult()), [])
+        // the same values in other digits: parsed from text against made from a `Double` (a float literal)
+        XCTAssertEqual(try paths(Self.autosensResult(ratio: decimal("0.97"), newisf: decimal("52"))), [])
+        XCTAssertEqual(try paths(Self.autosensResult(ratio: decimal("0.9700"), newisf: decimal("52.00"))), [])
+        XCTAssertEqual(try paths(Self.autosensResult(ratio: decimal("0.970000000001"))), ["ratio"])
+        XCTAssertEqual(try paths(Self.autosensResult(ratio: decimal("0.969999999999"))), ["ratio"])
+        XCTAssertEqual(try paths(Self.autosensResult(newisf: decimal("52.000000000001"))), ["newisf"])
+        XCTAssertEqual(try paths(Self.autosensResult(newisf: decimal("51.999999999999"))), ["newisf"])
+        XCTAssertEqual(try paths(Self.autosensResult(newisf: nil)), ["newisf"])
+        XCTAssertEqual(try paths(Autosens(ratio: 0.97, newisf: 52, timestamp: Self.clock)), ["timestamp"])
+    }
+
     // MARK: - Functions without a Swift implementation
 
     func testOtherFunctionsAlwaysGoToJavaScript() async throws {
@@ -1038,10 +1223,6 @@ final class OrefEngineRouterTests: XCTestCase {
                 profile: profileA, glucose: [], pumpHistory: [], currentTemp: temp, iob: [], autosens: nil,
                 meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
             )
-            _ = try await router.autosens(
-                profile: profileA, glucose: [], pumpHistory: [], basalProfile: [], carbs: [], tempTargets: [],
-                clock: Self.clock
-            )
             _ = try await router.autosISF(
                 profile: profileA, glucose: [], glucoseFast: nil, iob: [], autosens: nil, pumpHistory: [],
                 clock: Self.clock
@@ -1053,7 +1234,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
             XCTAssertEqual(
                 javascript.calls.all,
-                ["autotune", "determineBasal", "autosens", "autosISF", "middleware"],
+                ["autotune", "determineBasal", "autosISF", "middleware"],
                 mode ?? "nil"
             )
             XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
@@ -1177,6 +1358,16 @@ final class OrefEngineRouterTests: XCTestCase {
                         profile: profileA, pumpHistory: [], basalProfile: profileA.basalProfile, carbs: [carbs],
                         glucose: Self.glucose(count: 24), temporaryCarbs: nil, clock: Self.clock
                     )
+                case .autosens:
+                    let bolus = PumpHistoryEvent(
+                        id: "bolus", type: .bolus, timestamp: Self.clock.addingTimeInterval(-7200), amount: 1,
+                        duration: 0
+                    )
+                    _ = try await engine.autosens(
+                        profile: profileA, glucose: Self.glucose(count: Self.autosensGlucoseCount),
+                        pumpHistory: [bolus], basalProfile: profileA.basalProfile, carbs: [carbs], tempTargets: [],
+                        clock: Self.clock
+                    )
                 }
             }
         }
@@ -1191,7 +1382,7 @@ final class OrefEngineRouterTests: XCTestCase {
             _ = try IAPSAlgorithm.autosens(
                 profile: profile, glucose: Self.glucose(count: Self.autosensGlucoseCount), pumpHistory: [],
                 basalProfile: [], carbs: [], tempTargets: [], clock: Self.clock, timeZone: .gmt,
-                detect: { _, _, _, _, _, _, _, _, _ in throw OrefCoreError.notImplemented(function: "autosens") }
+                detect: { _ in throw OrefCoreError.notImplemented(function: "autosens") }
             )
         }
     }

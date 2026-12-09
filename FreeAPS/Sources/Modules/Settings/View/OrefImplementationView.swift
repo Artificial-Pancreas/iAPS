@@ -43,6 +43,7 @@ private extension OrefFunction {
         case .profile: "Profile"
         case .iob: "IOB"
         case .meal: "Meal"
+        case .autosens: "Autosens"
         }
     }
 }

@@ -13,6 +13,7 @@ enum OrefFunction: String, Sendable, CaseIterable {
     case profile
     case iob
     case meal
+    case autosens
 
     var defaultsKey: String { "oref.implementation.\(rawValue)" }
 }
@@ -362,6 +363,46 @@ final class OrefEngineRouter: OrefEngine {
         )
     }
 
+    /// Numbers exactly. Neither engine sets `timestamp`: the caller stamps the result.
+    static let autosensComparison = JSONComparison(tolerance: .absolute(0))
+
+    func autosens(
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        pumpHistory: [PumpHistoryEvent],
+        basalProfile: [BasalProfileEntry],
+        carbs: [CarbsEntry],
+        tempTargets: [TempTarget],
+        clock: Date
+    ) async throws -> Autosens {
+        try await route(
+            .autosens,
+            comparison: Self.autosensComparison,
+            javascript: {
+                try await javascript.autosens(
+                    profile: profile,
+                    glucose: glucose,
+                    pumpHistory: pumpHistory,
+                    basalProfile: basalProfile,
+                    carbs: carbs,
+                    tempTargets: tempTargets,
+                    clock: clock
+                )
+            },
+            swift: { [swift] in
+                try await swift.autosens(
+                    profile: profile,
+                    glucose: glucose,
+                    pumpHistory: pumpHistory,
+                    basalProfile: basalProfile,
+                    carbs: carbs,
+                    tempTargets: tempTargets,
+                    clock: clock
+                )
+            }
+        )
+    }
+
     // MARK: - JavaScript only
 
     func autotune(
@@ -408,26 +449,6 @@ final class OrefEngineRouter: OrefEngine {
             meal: meal,
             microBolusAllowed: microBolusAllowed,
             reservoir: reservoir,
-            clock: clock
-        )
-    }
-
-    func autosens(
-        profile: Profile,
-        glucose: [OrefGlucoseRecord],
-        pumpHistory: [PumpHistoryEvent],
-        basalProfile: [BasalProfileEntry],
-        carbs: [CarbsEntry],
-        tempTargets: [TempTarget],
-        clock: Date
-    ) async throws -> Autosens {
-        try await javascript.autosens(
-            profile: profile,
-            glucose: glucose,
-            pumpHistory: pumpHistory,
-            basalProfile: basalProfile,
-            carbs: carbs,
-            tempTargets: tempTargets,
             clock: clock
         )
     }

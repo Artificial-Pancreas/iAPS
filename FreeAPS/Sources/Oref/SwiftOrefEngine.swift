@@ -37,7 +37,8 @@ struct SwiftOrefEngine: OrefEngine {
         )
     }
 
-    /// Not routable yet: the detection itself is not ported and throws.
+    /// The sensitivity ratio and adjusted ISF at the clock, the more sensitive of an 8 h and a 24 h detection,
+    /// in the device's time zone.
     func autosens(
         profile: Profile,
         glucose: [OrefGlucoseRecord],
