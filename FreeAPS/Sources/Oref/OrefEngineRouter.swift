@@ -569,8 +569,14 @@ final class OrefEngineRouter: OrefEngine {
     /// (`dateTolerance`), as the other stages' times: a JSON round trip of JavaScript's answer can move it.
     /// Neither engine sets `timestamp`: the caller stamps the result. Swift's answer holds what the app reads
     /// from JavaScript's JSON (the same `Decimal` digits, whole numbers, nil for a number that is missing or
-    /// null), and is compared as it is.
-    static let determineBasalComparison = JSONComparison(tolerance: .absolute(0), dateTolerance: 0.001)
+    /// null), and is compared as it is. `reservoir`, which the stage only hands back, may differ by a rounding
+    /// step: on a device the web view receives the app's numbers as Foundation objects, and a number with more
+    /// digits than a `Double` holds can arrive one step off the value its text reads as.
+    static let determineBasalComparison = JSONComparison(
+        tolerance: .absolute(0),
+        pathTolerances: ["reservoir": .absolute(1E-9)],
+        dateTolerance: 0.001
+    )
 
     func determineBasal(
         profile: Profile,

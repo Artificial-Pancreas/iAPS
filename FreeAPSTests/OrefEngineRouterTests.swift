@@ -1746,7 +1746,8 @@ final class OrefEngineRouterTests: XCTestCase {
 
     /// JavaScript's result against Swift's as the router compares them: the smallest change of a number, in
     /// either direction, and any change of a text, a prediction element or a curve's length is a difference;
-    /// so is a `timestamp` on one side only. `deliverAt` may be 1 ms off, in either direction, and no more.
+    /// so is a `timestamp` on one side only. `deliverAt` may be 1 ms off, in either direction, and no more;
+    /// `reservoir` may be a rounding step off.
     /// The numbers are changed in the JSON and read back as the app reads JavaScript's answer.
     func testDetermineBasalComparisonIsExactAndAllowsOneMillisecondOnDeliverAt() throws {
         let base = Self.suggestion()
@@ -1784,10 +1785,14 @@ final class OrefEngineRouterTests: XCTestCase {
 
         for (key, value) in Self.suggestionNumbers {
             XCTAssertEqual((baseObject[key] as? NSNumber)?.doubleValue, value, key)
-            XCTAssertEqual(try paths(read { $0[key] = number(value.nextUp) }), [key], key)
-            XCTAssertEqual(try paths(read { $0[key] = number(value.nextDown) }), [key], key)
+            // the reservoir may be a rounding step off, and no more than that
+            let step: [String] = key == "reservoir" ? [] : [key]
+            XCTAssertEqual(try paths(read { $0[key] = number(value.nextUp) }), step, key)
+            XCTAssertEqual(try paths(read { $0[key] = number(value.nextDown) }), step, key)
             XCTAssertEqual(try paths(read { $0[key] = nil }), [key], key)
         }
+        XCTAssertEqual(try paths(read { $0["reservoir"] = number(100.000001) }), ["reservoir"])
+        XCTAssertEqual(try paths(read { $0["reservoir"] = number(99.999999) }), ["reservoir"])
         for (key, value) in [("eventualBG", 128), ("duration", 30)] {
             XCTAssertEqual((baseObject[key] as? NSNumber)?.intValue, value, key)
             XCTAssertEqual(try paths(read { $0[key] = value + 1 }), [key], key)
