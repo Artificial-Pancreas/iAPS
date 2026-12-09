@@ -11,7 +11,7 @@
     @Suite(.serialized) struct AutosensOracleTests {
         static let zones = IOBOracleTests.zones
 
-        static let casesPerZone = 30
+        static let casesPerZone = 50
 
         static func generated(zoneIndex: Int) throws -> [(seed: UInt64, input: AutosensCase)] {
             let generator = AutosensCaseGenerator(timeZone: try #require(TimeZone(identifier: zones[zoneIndex])))
@@ -46,8 +46,17 @@
             return AutosensCase(profile: profile, glucose: glucose, basalProfile: profile.basalProfile, clock: noon)
         }
 
-        static func answer(_ input: AutosensCase, zone: String = "UTC") throws -> (Autosens, [AutosensRunLog]) {
+        /// The bundle's answer and log; records an issue unless `IAPSAlgorithm.autosens` gives the same and
+        /// writes the same log.
+        static func answer(
+            _ input: AutosensCase,
+            zone: String = "UTC",
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) throws -> (Autosens, [AutosensRunLog]) {
             let (outcome, runs) = try JavaScriptOracle.withLocalTimeZone(zone) { try $0.autosensWithLog(for: input) }
+            expectAutosensMatchesJavaScript(input, zone: zone, sourceLocation: sourceLocation)
+            let swiftRuns = try swiftRunLogs(input, timeZone: #require(TimeZone(identifier: zone)))
+            #expect(swiftRuns == runs, sourceLocation: sourceLocation)
             guard let autosens = outcome.autosens else {
                 throw JavaScriptOracle.OracleError(message: "no answer: \(outcome)")
             }
@@ -110,6 +119,39 @@
             let olderOnly = try Self.answer(input).0
             #expect(newestFirst.ratio == dec("0.76") && oldestFirst.ratio == dec("0.76"))
             #expect(olderOnly.ratio == dec("0.28"))
+        }
+
+        /// Two temp targets of one start count by turns, one at each reading, in either order: the engine's
+        /// sort swaps them at every lookup.
+        @Test func tempTargetsOfOneStartCountByTurns() throws {
+            var input = try Self.plainCase()
+            input.profile.exerciseMode = true
+            input.profile.autosensMin = 0.1
+            // excluded readings only: the ratio is taken from the temp targets' deviations
+            input.carbs = [MealCase.carbs(300, at: nil, createdAt: Self.at(541), id: "meal")]
+            let higher = AutosensCase.tempTarget(160, at: Self.at(540), minutes: 600, id: "higher")
+            let lower = AutosensCase.tempTarget(120, at: Self.at(540), minutes: 600, id: "lower")
+            input.tempTargets = [higher, lower]
+            let both = try Self.answer(input).0
+            input.tempTargets = [lower, higher]
+            let swapped = try Self.answer(input).0
+            input.tempTargets = [higher]
+            let higherOnly = try Self.answer(input).0
+            // half the readings count the lower one: the median is its deviation
+            #expect(higherOnly.ratio < both.ratio)
+            #expect(swapped.ratio == both.ratio)
+
+            // after an older, higher one: half the readings count the higher of the two, the median is its deviation
+            let older = AutosensCase.tempTarget(200, at: Self.at(540), minutes: 240, id: "older")
+            input.tempTargets = [
+                AutosensCase.tempTarget(160, at: Self.at(300), minutes: 240, id: "higher"),
+                AutosensCase.tempTarget(120, at: Self.at(300), minutes: 240, id: "lower"),
+                older
+            ]
+            let afterOlder = try Self.answer(input).0
+            input.tempTargets = [AutosensCase.tempTarget(120, at: Self.at(300), minutes: 240, id: "lower"), older]
+            let lowerAfterOlder = try Self.answer(input).0
+            #expect(afterOlder.ratio < lowerAfterOlder.ratio)
         }
 
         /// Carbs count from the time the entry was created: the meal time (`actualDate`) is not read, and
@@ -193,6 +235,84 @@
                     let first = try input(generator, seed)
                     #expect(try input(AutosensCaseGenerator(timeZone: generator.timeZone), seed) == first, "seed \(seed)")
                     #expect(try input(generator, seed + 1) != first, "seed \(seed)")
+                }
+            }
+        }
+
+        /// What `IAPSAlgorithm.autosens` in `timeZone` works out for each detection, as the bundle writes it to
+        /// the log (`AutosensRunLog`); none when it does not detect or throws.
+        static func swiftRunLogs(_ input: AutosensCase, timeZone: TimeZone) -> [AutosensRunLog] {
+            var pass: Oref0.AutosensPass?
+            _ = try? IAPSAlgorithm.autosens(
+                profile: input.profile, glucose: input.glucose, pumpHistory: input.pumpHistory,
+                basalProfile: input.basalProfile, carbs: input.carbs, tempTargets: input.tempTargets,
+                clock: input.clock, timeZone: timeZone,
+                detect: { inputs in
+                    let made = try Oref0.autosensPass(inputs)
+                    pass = made
+                    return made.result(deviations:)
+                }
+            )
+            guard let pass else { return [] }
+            return [96, 288].map { lookback in
+                let result = pass.result(deviations: lookback)
+                return AutosensRunLog(
+                    marks: pass.marks,
+                    countsCarbs: countsCarbs(pass.marks),
+                    deviations: result.deviations,
+                    zerosAdded: result.zerosAdded,
+                    startsAtRewind: pass.startsAtRewind,
+                    verdict: result.median < 0 ? .sensitive : result.median > 0 ? .resistant : .normal,
+                    limited: result.isLimited,
+                    newisf: javaScriptText(result.newisf)
+                )
+            }
+        }
+
+        /// Whether the marks have one of carbs on board of 1 g or more (`<n>g`).
+        static func countsCarbs(_ marks: String) -> Bool {
+            // every mark ends in a character other than a digit, so a run of digits is one mark's number
+            var digits = ""
+            for character in marks {
+                if character.isASCII, character.isNumber {
+                    digits.append(character)
+                    continue
+                }
+                if character == "g", let first = digits.first, first != "0" { return true }
+                digits = ""
+            }
+            return false
+        }
+
+        /// A number as JavaScript writes it, for a whole number below 1e21 or one that is not finite.
+        static func javaScriptText(_ value: Double) -> String {
+            if value.isNaN { return "NaN" }
+            if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
+            if value == 0 { return "0" }
+            return value == value.rounded() && abs(value) < 1E21 ? String(format: "%.0f", value) : "\(value)"
+        }
+
+        /// `IAPSAlgorithm.autosens` gives every generated case the bundle's answer exactly, or fails where the
+        /// bundle fails or gives what the app cannot decode; with an answer, both detections write the same
+        /// log: the marks of each reading, the deviations counted and the zeros added, the verdict, the limit
+        /// and the adjusted ISF.
+        @Test(arguments: zones.indices) func generatedCasesMatchTheBundle(zoneIndex: Int) throws {
+            let zone = Self.zones[zoneIndex]
+            let timeZone = try #require(TimeZone(identifier: zone))
+            let cases = try Self.generated(zoneIndex: zoneIndex)
+            try JavaScriptOracle.withLocalTimeZone(zone) { oracle in
+                for (seed, input) in cases {
+                    let label = "seed \(seed), \(zone), clock \(input.clock)"
+                    let (outcome, runs) = try oracle.autosensWithLog(for: input)
+                    if let mismatch = try oracle.autosensMismatch(input, javaScript: outcome, timeZone: timeZone, comparison: Self.exact) {
+                        Issue.record("\(label): \(mismatch)")
+                    }
+                    guard outcome.autosens != nil, input.glucose.count >= 72 else { continue }
+                    let swift = Self.swiftRunLogs(input, timeZone: timeZone)
+                    #expect(swift.count == runs.count, "\(label)")
+                    for (swiftRun, run) in zip(swift, runs) where swiftRun != run {
+                        Issue.record("\(label): log differs, swift ≠ js:\n\(swiftRun)\n\(run)")
+                    }
                 }
             }
         }

@@ -59,8 +59,18 @@
         /// when they give the same JSON, or both fail (a script error, or an answer the app cannot decode). The
         /// process must be in `timeZone` (`withLocalTimeZone`).
         func autosensMismatch(_ input: AutosensCase, timeZone: TimeZone, comparison: JSONComparison) throws -> String? {
+            try autosensMismatch(input, javaScript: autosens(for: input), timeZone: timeZone, comparison: comparison)
+        }
+
+        /// `autosensMismatch` against the bundle's answer `javaScript`, already worked out.
+        func autosensMismatch(
+            _ input: AutosensCase,
+            javaScript: AutosensOutcome,
+            timeZone: TimeZone,
+            comparison: JSONComparison
+        ) throws -> String? {
             let swift = Result { try input.swiftAutosens(timeZone: timeZone) }
-            switch (try autosens(for: input), swift) {
+            switch (javaScript, swift) {
             case let (.autosens(_, text), .success(result)):
                 let different = try comparison.differences(OracleJSON.encoder.encode(result), Data(text.utf8))
                 if different.isEmpty { return nil }

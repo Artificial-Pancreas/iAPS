@@ -62,6 +62,26 @@ public enum ProfileLookup {
         }
     }
 
+    /// A basal schedule looked up as `BasalRates` does, where a rate under `minimumBasalRate` (or not a
+    /// number) leaves the whole schedule without a rate, and an empty one fails only when looked up.
+    struct LenientBasalRates {
+        private let rates: BasalRates?
+        private let isEmpty: Bool
+
+        init(_ schedule: [Oref0.BasalScheduleEntry]) {
+            isEmpty = schedule.isEmpty
+            rates = try? BasalRates(minutes: schedule.map(\.minutes), rates: schedule.map(\.rate))
+        }
+
+        /// `BasalRates.rate(atMinutesOfDay:)`; nil for a schedule with a rate under the minimum.
+        ///
+        /// Throws `ProfileLookupError.emptyBasalSchedule`.
+        func rate(atMinutesOfDay now: Int) throws -> Double? {
+            guard !isEmpty else { throw ProfileLookupError.emptyBasalSchedule }
+            return rates?.rate(atMinutesOfDay: now)
+        }
+    }
+
     /// The highest rate; the minimum is not checked here. oref0: computed as `rate * 1000 / 1000` in doubles.
     public static func maxDailyBasal(in schedule: [BasalProfileEntry]) throws -> Double {
         let rates = schedule.map(\.rate.double)

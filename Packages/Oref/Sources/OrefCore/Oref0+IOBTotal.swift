@@ -146,6 +146,30 @@ extension [Oref0.InsulinDose] {
 }
 
 extension Oref0 {
+    /// `iobTotal` of the doses of one insulin history at any number of instants, each instant worked out once.
+    struct InsulinOnBoard {
+        private let doses: [InsulinDose]
+        private let dosesInOrderOfTime: Bool
+        private let curve: InsulinActionCurve
+        private let steps: StepContributions
+        private var totals: [Double: IOBTotal] = [:]
+
+        init(history: InsulinHistory, settings: IOBSettings) {
+            doses = history.doses
+            dosesInOrderOfTime = history.doses.isInOrderOfTime
+            curve = InsulinActionCurve(settings: settings)
+            steps = StepContributions(curve: curve)
+        }
+
+        /// Insulin on board at `time`, whole milliseconds since 1970.
+        mutating func total(at time: Double) -> IOBTotal {
+            if let total = totals[time] { return total }
+            let total = iobTotal(of: doses, inOrderOfTime: dosesInOrderOfTime, curve: curve, steps: steps, at: time)
+            totals[time] = total
+            return total
+        }
+    }
+
     /// What a dose the size of a temp basal step, above the schedule or below it, adds to the totals at each
     /// whole minute of its age: `InsulinActionCurve.contribution` of each, worked out once.
     struct StepContributions {

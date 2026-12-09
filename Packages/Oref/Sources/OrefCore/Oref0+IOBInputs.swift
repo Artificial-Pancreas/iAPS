@@ -86,6 +86,8 @@ public extension Oref0 {
             case bolusWizard
             /// Carbs of a journal meal marker: read by `meal` only.
             case journalCarbs
+            /// A rewind of the pump (a reservoir or site change): read by `autosens` only.
+            case rewind
             /// Not read; it still has its place in the history.
             case other
         }

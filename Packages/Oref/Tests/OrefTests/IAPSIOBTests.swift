@@ -360,7 +360,7 @@ import Testing
         (.mealBolus, .other),
         (.isExternal, .other),
         (.nsTempBasal, .other),
-        (.rewind, .other),
+        (.rewind, .rewind),
         (.pumpAlarm, .other),
         (.journalCarbs, .journalCarbs),
         (.bolusWizard, .bolusWizard)

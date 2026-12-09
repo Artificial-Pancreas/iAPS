@@ -97,6 +97,8 @@ extension IAPSAlgorithm {
             Oref0.PumpHistoryRecord(
                 kind: .journalCarbs, id: event.id, timestamp: event.timestamp, carbInput: event.carbInput.map(Double.init)
             )
+        case .rewind:
+            Oref0.PumpHistoryRecord(kind: .rewind, id: event.id, timestamp: event.timestamp)
         default:
             Oref0.PumpHistoryRecord(kind: .other, id: event.id, timestamp: event.timestamp)
         }

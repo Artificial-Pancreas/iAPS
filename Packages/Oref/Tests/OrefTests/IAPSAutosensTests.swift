@@ -1,4 +1,5 @@
 import Foundation
+@testable import OrefCore
 @testable import OrefIAPS
 import OrefModels
 import Testing
@@ -8,31 +9,29 @@ import Testing
 
     /// A detector that records its calls and answers from `results`, keyed by `deviations`.
     private final class FakeDetector {
-        struct Call {
-            let inputs: String
-            let deviations: Int
-            let clock: Date
-            let timeZone: TimeZone
-        }
+        private(set) var inputs: [Oref0.AutosensInputs] = []
+        private(set) var lookbacks: [Int] = []
+        var results: [Int: Oref0.AutosensResult]
+        var error: FakeError?
 
-        private(set) var calls: [Call] = []
-        var results: [Int: Result<Autosens, FakeError>]
-
-        init(short: Autosens, long: Autosens) {
-            results = [96: .success(short), 288: .success(long)]
+        init(short: Oref0.AutosensResult, long: Oref0.AutosensResult) {
+            results = [96: short, 288: long]
         }
 
         var detect: IAPSAlgorithm.AutosensDetector {
-            { profile, glucose, pumpHistory, basalProfile, carbs, tempTargets, deviations, clock, timeZone in
-                try self.calls.append(Call(
-                    inputs: Inputs.text(profile, glucose, pumpHistory, basalProfile, carbs, tempTargets),
-                    deviations: deviations,
-                    clock: clock,
-                    timeZone: timeZone
-                ))
-                return try self.results[deviations]!.get()
+            { inputs in
+                self.inputs.append(inputs)
+                if let error = self.error { throw error }
+                return { deviations in
+                    self.lookbacks.append(deviations)
+                    return self.results[deviations]!
+                }
             }
         }
+    }
+
+    private static func result(_ ratio: Double, newisf: Double) -> Oref0.AutosensResult {
+        Oref0.AutosensResult(ratio: ratio, newisf: newisf, deviations: 0, zerosAdded: 0, median: 0, isLimited: false)
     }
 
     /// Synthetic inputs, every list non-empty: glucose every 5 minutes back from the clock.
@@ -46,7 +45,7 @@ import Testing
             [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: dec("0.9"))]
         }
 
-        var profile: Profile {
+        static var baseProfile: Profile {
             Profile(
                 curve: .rapidActing,
                 basalProfile: [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: dec("1.1"))],
@@ -97,22 +96,7 @@ import Testing
             )]
         }
 
-        var text: String {
-            get throws { try Self.text(profile, glucose, pumpHistory, basalProfile, carbs, tempTargets) }
-        }
-
-        static func text(
-            _ profile: Profile, _ glucose: [OrefGlucoseRecord], _ pumpHistory: [PumpHistoryEvent],
-            _ basalProfile: [BasalProfileEntry], _ carbs: [CarbsEntry], _ tempTargets: [TempTarget]
-        ) throws -> String {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .sortedKeys
-            let parts = try [
-                encoder.encode(profile), encoder.encode(glucose), encoder.encode(pumpHistory),
-                encoder.encode(basalProfile), encoder.encode(carbs), encoder.encode(tempTargets)
-            ]
-            return parts.map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
-        }
+        var profile = Self.baseProfile
 
         func autosens(_ detector: FakeDetector) throws -> Autosens {
             try IAPSAlgorithm.autosens(
@@ -123,21 +107,18 @@ import Testing
         }
     }
 
-    private func detector(short: String, long: String) -> FakeDetector {
-        FakeDetector(
-            short: Autosens(ratio: dec(short), newisf: 96),
-            long: Autosens(ratio: dec(long), newisf: 288)
-        )
+    private func detector(short: Double, long: Double) -> FakeDetector {
+        FakeDetector(short: Self.result(short, newisf: 96), long: Self.result(long, newisf: 288))
     }
 
     @Test(arguments: [0, 1, 71]) func tooFewGlucoseRecordsGiveRatioOneWithoutDetection(count: Int) throws {
-        let detector = detector(short: "0.8", long: "0.9")
+        let detector = detector(short: 0.8, long: 0.9)
         let result = try Inputs(glucoseCount: count).autosens(detector)
 
         #expect(result.ratio == 1)
         #expect(result.newisf == nil)
         #expect(result.timestamp == nil)
-        #expect(detector.calls.isEmpty)
+        #expect(detector.inputs.isEmpty)
     }
 
     @Test func tooFewGlucoseRecordsDoNotReachTheDefaultDetector() throws {
@@ -151,71 +132,126 @@ import Testing
     }
 
     @Test func seventyTwoGlucoseRecordsAreEnough() throws {
-        let detector = detector(short: "0.8", long: "0.9")
+        let detector = detector(short: 0.8, long: 0.9)
         let result = try Inputs(glucoseCount: 72).autosens(detector)
 
-        #expect(detector.calls.count == 2)
+        #expect(detector.inputs.count == 1)
         #expect(result.ratio == dec("0.8"))
     }
 
-    @Test func detectsOver96Then288DeviationsWithTheSameInputsAndClock() throws {
-        let inputs = Inputs(glucoseCount: 100)
-        let detector = detector(short: "1", long: "1")
+    /// One detection of the inputs, read for 96 and then 288 deviations.
+    @Test func detectsOnceForBoth96And288Deviations() throws {
+        let detector = detector(short: 1, long: 1)
+        _ = try Inputs(glucoseCount: 100).autosens(detector)
+
+        #expect(detector.inputs.count == 1)
+        #expect(detector.lookbacks == [96, 288])
+    }
+
+    /// The inputs as the detection reads them: numbers as `Double`, carbs at their creation, the profile's
+    /// schedule as set without a temp target, the pump's schedule apart.
+    @Test func inputsOfTheDetection() throws {
+        var inputs = Inputs(glucoseCount: 72)
+        inputs.profile.sens = 45
+        inputs.profile.maxDailyBasal = 1.4
+        inputs.profile.autosensMin = 0.7
+        inputs.profile.autosensMax = 1.2
+        inputs.profile.min5mCarbImpact = 8
+        inputs.profile.carbRatio = 12
+        inputs.profile.rewindResetsAutosens = true
+        inputs.profile.temptargetSet = true
+        inputs.profile.exerciseMode = true
+        inputs.profile.dynamicVariables.useOverride = true
+        inputs.profile.dynamicVariables.overridePercentage = 50
+        inputs.profile.dynamicVariables.basal = true
+        let detector = detector(short: 1, long: 1)
         _ = try inputs.autosens(detector)
 
-        #expect(detector.calls.map(\.deviations) == [96, 288])
-        let expected = try inputs.text
-        for call in detector.calls {
-            #expect(call.inputs == expected)
-            #expect(call.clock == Inputs.clock)
-            #expect(call.timeZone == Inputs.timeZone)
-        }
+        let read = try #require(detector.inputs.first)
+        let settings = read.settings
+        #expect(settings.insulin.basalSchedule == [Oref0.BasalScheduleEntry(minutes: 0, rate: 1.1)])
+        #expect(settings.insulin.temptargetSet == false)
+        #expect(settings.insulin.autosensRatio == nil)
+        #expect(settings.pumpBasalSchedule == [Oref0.BasalScheduleEntry(minutes: 0, rate: 0.9)])
+        #expect(settings.sensitivities == [Oref0.SensitivityScheduleEntry(minutes: 0, sensitivity: 50)])
+        #expect(settings.sens == 45 && settings.maxDailyBasal == 1.4)
+        #expect(settings.autosensMin == 0.7 && settings.autosensMax == 1.2)
+        #expect(settings.carbRatio == 12 && settings.min5mCarbImpact == 8)
+        #expect(settings.rewindResetsAutosens && settings.countsTempTargets)
+
+        #expect(read.pumpHistory == inputs.pumpHistory.map(IAPSAlgorithm.iobRecord))
+        #expect(read.carbs == [Oref0.CarbRecord(date: Inputs.clock.addingTimeInterval(-7200), carbs: 20)])
+        #expect(read.glucose == inputs.glucose.map(IAPSAlgorithm.mealReading))
+        #expect(read.tempTargets == [
+            Oref0.TempTargetRecord(start: Inputs.clock.addingTimeInterval(-1800), duration: 60, top: 140, bottom: 140)
+        ])
+        #expect(read.clock == Inputs.clock)
+        #expect(read.timeZone == Inputs.timeZone)
+    }
+
+    @Test(arguments: [(false, false, false), (true, false, true), (false, true, true), (true, true, true)])
+    func tempTargetsCountWithHighTempTargetOrExerciseMode(highTarget: Bool, exercise: Bool, counts: Bool) throws {
+        var inputs = Inputs()
+        inputs.profile.highTemptargetRaisesSensitivity = highTarget
+        inputs.profile.exerciseMode = exercise
+        let detector = detector(short: 1, long: 1)
+        _ = try inputs.autosens(detector)
+        #expect(detector.inputs.first?.settings.countsTempTargets == counts)
+    }
+
+    @Test func aRewindIsReadAsSuch() {
+        let event = PumpHistoryEvent(id: "rewind", type: .rewind, timestamp: Inputs.clock)
+        #expect(IAPSAlgorithm.iobRecord(event) == Oref0.PumpHistoryRecord(kind: .rewind, id: "rewind", timestamp: Inputs.clock))
     }
 
     @Test func lowerShortRatioWins() throws {
-        let result = try Inputs().autosens(detector(short: "0.85", long: "1.1"))
+        let result = try Inputs().autosens(detector(short: 0.85, long: 1.1))
         #expect(result.ratio == dec("0.85"))
         #expect(result.newisf == 96)
     }
 
     @Test func lowerLongRatioWins() throws {
-        let result = try Inputs().autosens(detector(short: "1.1", long: "0.85"))
+        let result = try Inputs().autosens(detector(short: 1.1, long: 0.85))
         #expect(result.ratio == dec("0.85"))
         #expect(result.newisf == 288)
     }
 
     @Test func tieGoesToTheLongRun() throws {
-        let result = try Inputs().autosens(detector(short: "0.9", long: "0.9"))
+        let result = try Inputs().autosens(detector(short: 0.9, long: 0.9))
         #expect(result.ratio == dec("0.9"))
         #expect(result.newisf == 288)
     }
 
-    @Test func resultIsReturnedWhole() throws {
-        let timestamp = Date(timeIntervalSince1970: 1_780_000_000)
-        let detector = FakeDetector(
-            short: Autosens(ratio: dec("0.7"), newisf: nil, timestamp: timestamp),
-            long: Autosens(ratio: dec("1.2"), newisf: 40)
-        )
+    /// A ratio that is not a number loses to the 24 h detection, whichever it is.
+    @Test func aShortRatioNotANumberLosesToTheLongRun() throws {
+        let result = try Inputs().autosens(detector(short: .nan, long: 1.1))
+        #expect(result.ratio == dec("1.1"))
+        #expect(result.newisf == 288)
+    }
+
+    /// The app's model cannot hold a ratio that is not a number.
+    @Test(arguments: [(0.8, Double.nan), (.infinity, .infinity)]) func aRatioThatIsNotANumberThrows(short: Double, long: Double) {
+        #expect(throws: IAPSAutosensError.ratioNotANumber) { try Inputs().autosens(detector(short: short, long: long)) }
+    }
+
+    /// An adjusted ISF that is not finite is none; -0 is 0.
+    @Test func adjustedISFThatIsNotFiniteIsNone() throws {
+        let detector = FakeDetector(short: Self.result(0, newisf: .infinity), long: Self.result(1, newisf: 50))
         let result = try Inputs().autosens(detector)
+        #expect(result.ratio == 0 && result.newisf == nil)
 
-        #expect(result.ratio == dec("0.7"))
-        #expect(result.newisf == nil)
-        #expect(result.timestamp == timestamp)
+        detector.results[96] = Self.result(-0.0, newisf: -.infinity)
+        #expect(try Inputs().autosens(detector).newisf == nil)
+        detector.results[96] = Self.result(0.5, newisf: -0.0)
+        let negativeZero = try Inputs().autosens(detector)
+        #expect(negativeZero.newisf == 0 && negativeZero.newisf?.isSignMinus == false)
     }
 
-    @Test func errorOfTheShortRunPropagatesBeforeTheLongRun() throws {
-        let detector = detector(short: "0.8", long: "0.9")
-        detector.results[96] = .failure(FakeError())
+    @Test func anErrorOfTheDetectionPropagates() throws {
+        let detector = detector(short: 0.8, long: 0.9)
+        detector.error = FakeError()
 
         #expect(throws: FakeError()) { try Inputs().autosens(detector) }
-        #expect(detector.calls.map(\.deviations) == [96])
-    }
-
-    @Test func errorOfTheLongRunPropagates() throws {
-        let detector = detector(short: "0.8", long: "0.9")
-        detector.results[288] = .failure(FakeError())
-
-        #expect(throws: FakeError()) { try Inputs().autosens(detector) }
-        #expect(detector.calls.map(\.deviations) == [96, 288])
+        #expect(detector.lookbacks.isEmpty)
     }
 }

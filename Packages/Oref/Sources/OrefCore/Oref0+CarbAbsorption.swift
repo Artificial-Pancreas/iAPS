@@ -39,26 +39,19 @@ extension Oref0 {
         /// The readings' values, as the passes so far left them.
         private(set) var values: [Double?]
 
-        private let doses: [InsulinDose]
-        private let dosesInOrderOfTime: Bool
-        private let curve: InsulinActionCurve
-        private let steps: StepContributions
+        /// Insulin activity by instant: the buckets of the passes share most of their instants.
+        private var insulin: InsulinOnBoard
         private let sensitivities: ProfileLookup.Sensitivities
         private let carbRatio: Double
         private let min5mCarbImpact: Double
         private var wallClock: WallClockMinutes
-        /// Insulin activity by instant: the buckets of the passes share most of their instants.
-        private var activities: [Double: Double] = [:]
 
         /// `history` is the insulin of the pump history up to the meal's clock, without a zero temp ahead.
         init(settings: MealSettings, readings: [GlucoseReading], history: InsulinHistory, timeZone: TimeZone) {
             dates = readings.map(\.date)
             sgv = readings.map(\.sgv)
             values = readings.map(\.glucose)
-            doses = history.doses
-            dosesInOrderOfTime = history.doses.isInOrderOfTime
-            curve = InsulinActionCurve(settings: settings.insulin)
-            steps = StepContributions(curve: curve)
+            insulin = InsulinOnBoard(history: history, settings: settings.insulin)
             sensitivities = ProfileLookup.Sensitivities(settings.sensitivities)
             carbRatio = settings.carbRatio
             min5mCarbImpact = settings.min5mCarbImpact
@@ -144,7 +137,7 @@ extension Oref0 {
 
                 let averageDelta = ((value - later) / 3).toFixed2
                 let delta = value - (glucose(of: buckets[index + 1]) ?? .nan)
-                let insulinImpact = ((-activity(at: time) * sensitivity * 5 * 100).roundHalfUpSigned / 100).toFixed2
+                let insulinImpact = ((-insulin.total(at: time).activity * sensitivity * 5 * 100).roundHalfUpSigned / 100).toFixed2
                 let deviation = (delta - insulinImpact).toFixed2
 
                 if index == 0 {
@@ -188,14 +181,6 @@ extension Oref0 {
             } else {
                 bucket.glucose = glucose
             }
-        }
-
-        /// Insulin activity at `time`, milliseconds since 1970.
-        private mutating func activity(at time: Double) -> Double {
-            if let activity = activities[time] { return activity }
-            let activity = iobTotal(of: doses, inOrderOfTime: dosesInOrderOfTime, curve: curve, steps: steps, at: time).activity
-            activities[time] = activity
-            return activity
         }
 
         /// A value that is there and neither 0 nor NaN.
