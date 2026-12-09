@@ -14,9 +14,7 @@ on:
   push:
   
 env:  
-  UPSTREAM_REPO: Artificial-Pancreas/iAPS
-  UPSTREAM_BRANCH: ${{ github.ref_name }} # branch on upstream repository to sync from (replace with specific branch name if needed)
-  TARGET_BRANCH: ${{ github.ref_name }} # target branch on fork to be kept in sync (replace with specific branch name if needed)
+  TARGET_BRANCH: ${{ github.ref_name }} # branch to build (replace with specific branch name if needed)
   FASTLANE_SKIP_UPDATE_CHECK: true # no "new fastlane version" check and message in the logs
 
 jobs:
@@ -151,43 +149,6 @@ jobs:
             echo "::error::Xcode ${REQUIRED_MAJOR}.${REQUIRED_MINOR} or newer ${REQUIRED_MAJOR}.x required, found $VERSION"
             exit 1
           fi
-
-      - name: Checkout Repo for syncing
-        if: |
-          vars.SCHEDULED_SYNC == 'true'
-        uses: actions/checkout@v5
-        with:
-          token: ${{ secrets.GH_PAT }}
-          ref: ${{ env.TARGET_BRANCH }} 
-      
-      - name: Sync upstream changes
-        if: | # do not run the upstream sync action on the upstream repository
-          vars.SCHEDULED_SYNC == 'true' && github.repository_owner != 'Artificial-Pancreas'
-        id: sync
-        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4
-        with:
-          target_sync_branch: ${{ env.TARGET_BRANCH }}
-          shallow_since: 6 months ago
-          target_repo_token: ${{ secrets.GH_PAT }}
-          upstream_sync_branch: ${{ env.UPSTREAM_BRANCH }}
-          upstream_sync_repo: ${{ env.UPSTREAM_REPO }}
-      
-      # Display a sample message based on the sync output var 'has_new_commits'
-      - name: New commits found
-        if: |
-          vars.SCHEDULED_SYNC == 'true' && steps.sync.outputs.has_new_commits == 'true'
-        run: echo "New commits were found to sync."
-    
-      - name: No new commits
-        if: |
-          vars.SCHEDULED_SYNC == 'true' && steps.sync.outputs.has_new_commits == 'false'
-        run: echo "There were no new commits."
-      
-      - name: Show value of 'has_new_commits'
-        if: |
-          vars.SCHEDULED_SYNC == 'true'
-        run: |
-          echo ${{ steps.sync.outputs.has_new_commits }}
 
       - name: Checkout Repo for building
         uses: actions/checkout@v5
