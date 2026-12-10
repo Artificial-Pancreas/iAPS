@@ -240,15 +240,26 @@ actor OpenAPS: Sendable {
         return autotuneResult
     }
 
+    /// The SMB step in insulin units: the pump's step is in device units, so it scales with the concentration.
+    static func smbIncrement(preference: Decimal, concentration: Double) -> Decimal {
+        guard concentration > 0, concentration != 1 else { return preference }
+        return (preference * Decimal(concentration)).rounded(to: 4)
+    }
+
     func makeProfiles(
         dynamicVariables: DynamicVariables,
         tempTargets: [TempTarget],
         useAutotune: Bool,
-        settings: FreeAPSSettings
+        settings: FreeAPSSettings,
+        insulinConcentration: Double
     ) async throws -> (profile: Profile, pumpProfile: Profile) {
         debug(.openAPS, "Start makeProfiles")
 
-        let preferences = appCoordinator.preferences.value
+        var preferences = appCoordinator.preferences.value
+        preferences.bolusIncrement = Self.smbIncrement(
+            preference: preferences.bolusIncrement,
+            concentration: insulinConcentration
+        )
         let pumpSettings = appCoordinator.pumpSettings.value
         let bgTargets = appCoordinator.bgTargetsSchedule.value
         let basalProfile = appCoordinator.basalProfile.value
