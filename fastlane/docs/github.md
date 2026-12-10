@@ -9,9 +9,11 @@ To generate a new PAT:
 
 * Give your token a recognizable name, like "FastLane Access Token."
 * Change the expiration time from the default 30 days to **No Expiration**.
-* Select the **`repo`** permission scope.
+* Select the **`repo`** and **`workflow`** permission scopes. Without `workflow`, "5. Sync Upstream" cannot bring in iAPS updates that change the build workflows.
 * Click **"Generate token."**
 * **Copy the generated token immediately and save it somewhere safe.** You'll need this value as `GH_PAT` later.
+
+If you reuse a token that only has `repo`, open it at https://github.com/settings/tokens, tick `workflow` and click **"Update token."** The token keeps its value, so the `GH_PAT` secret does not need to change.
 
 ---
 
@@ -50,4 +52,29 @@ To synchronize your forked repository with the original iAPS repository:
 2.  Select the **"5. Sync Upstream"** workflow.
 3.  Click **"Run Workflow,"** choose the branch you want to maintain, and then tap the green button.
 
-While most users will only need to sync one branch, you can repeat this process for any branch where these workflows are available. This action is currently scheduled to run daily at midnight, but you can trigger it manually anytime.
+While most users will only need to sync one branch, you can repeat this process for any branch where these workflows are available. The workflow also runs daily at 03:00 UTC, and that daily run syncs your repository's **default branch** only; other branches are synced only when you run it by hand. GitHub turns off scheduled workflows in a fork that has had no activity for 60 days: if "5. Sync Upstream" stops running, open it in the Actions tab and enable it again.
+
+If a sync finds changes in your branch that conflict with the iAPS branch, it stops without changing anything and the run fails with an explanation.
+
+#### Turn Off Automatic Syncing
+
+To turn off the daily sync, create a variable named `SCHEDULED_SYNC` with the value `false` (set it where you set `ENABLE_NUKE_CERTS`). Do this if you keep your own changes in your default branch, or if your default branch does not exist in the iAPS repository. Running "5. Sync Upstream" by hand always syncs.
+
+"4. Build iAPS" builds your branch as it is and does not sync it first. To build the latest iAPS by hand, run "5. Sync Upstream" first; if the branch is listed in `AUTO_BUILD_BRANCHES`, the sync starts the build for you when it brings in new commits.
+
+---
+
+### Build Automatically After Each Update
+
+"4. Build iAPS" runs whenever a branch of your fork changes, including when "5. Sync Upstream" brings in new commits. It only builds the branches you list in the `AUTO_BUILD_BRANCHES` variable:
+
+1.  At the same level where you added `ENABLE_NUKE_CERTS` (organization or repository), go to Settings -> Secrets and variables -> Actions and open the Variables tab.
+2.  Create a variable named `AUTO_BUILD_BRANCHES` and enter the branch names, separated by commas without spaces, for example *main* or *main,dev*.
+
+Running "4. Build iAPS" by hand always builds, whether or not the branch is listed.
+
+In the list of "4. Build iAPS" runs in the Actions tab:
+
+* **green**: a new build was made and uploaded to TestFlight
+* **cancelled (grey)**: the branch is not listed in `AUTO_BUILD_BRANCHES`, so nothing was built
+* **red**: a build was attempted and failed
