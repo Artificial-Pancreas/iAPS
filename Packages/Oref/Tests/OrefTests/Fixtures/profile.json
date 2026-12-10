@@ -1,0 +1,368 @@
+{
+  "A52_risk_enable": false,
+  "SMBInterval": 3,
+  "adjustmentFactor": 0.75,
+  "allowSMB_with_high_temptarget": false,
+  "autosens_max": 1.25,
+  "autosens_min": 0.75,
+  "autotune_isf_adjustmentFraction": 1,
+  "basalprofile": [
+    {
+      "minutes": 0,
+      "rate": 0.75,
+      "start": "00:00:00"
+    },
+    {
+      "minutes": 60,
+      "rate": 0.75,
+      "start": "01:00:00"
+    },
+    {
+      "minutes": 120,
+      "rate": 0.75,
+      "start": "02:00:00"
+    },
+    {
+      "minutes": 180,
+      "rate": 0.875,
+      "start": "03:00:00"
+    },
+    {
+      "minutes": 240,
+      "rate": 1,
+      "start": "04:00:00"
+    },
+    {
+      "minutes": 300,
+      "rate": 1.125,
+      "start": "05:00:00"
+    },
+    {
+      "minutes": 360,
+      "rate": 1.25,
+      "start": "06:00:00"
+    },
+    {
+      "minutes": 420,
+      "rate": 1.125,
+      "start": "07:00:00"
+    },
+    {
+      "minutes": 480,
+      "rate": 1,
+      "start": "08:00:00"
+    },
+    {
+      "minutes": 540,
+      "rate": 0.875,
+      "start": "09:00:00"
+    },
+    {
+      "minutes": 600,
+      "rate": 0.875,
+      "start": "10:00:00"
+    },
+    {
+      "minutes": 660,
+      "rate": 0.875,
+      "start": "11:00:00"
+    },
+    {
+      "minutes": 720,
+      "rate": 0.875,
+      "start": "12:00:00"
+    },
+    {
+      "minutes": 780,
+      "rate": 0.875,
+      "start": "13:00:00"
+    },
+    {
+      "minutes": 840,
+      "rate": 0.875,
+      "start": "14:00:00"
+    },
+    {
+      "minutes": 900,
+      "rate": 1,
+      "start": "15:00:00"
+    },
+    {
+      "minutes": 960,
+      "rate": 1,
+      "start": "16:00:00"
+    },
+    {
+      "minutes": 1020,
+      "rate": 1,
+      "start": "17:00:00"
+    },
+    {
+      "minutes": 1080,
+      "rate": 0.875,
+      "start": "18:00:00"
+    },
+    {
+      "minutes": 1140,
+      "rate": 0.875,
+      "start": "19:00:00"
+    },
+    {
+      "minutes": 1200,
+      "rate": 0.875,
+      "start": "20:00:00"
+    },
+    {
+      "minutes": 1260,
+      "rate": 0.75,
+      "start": "21:00:00"
+    },
+    {
+      "minutes": 1320,
+      "rate": 0.75,
+      "start": "22:00:00"
+    },
+    {
+      "minutes": 1380,
+      "rate": 0.75,
+      "start": "23:00:00"
+    }
+  ],
+  "bg_targets": {
+    "targets": [
+      {
+        "high": 100,
+        "low": 100,
+        "max_bg": 100,
+        "min_bg": 100,
+        "offset": 0,
+        "start": "00:00:00"
+      }
+    ],
+    "units": "mg/dL",
+    "user_preferred_units": "mmol/L"
+  },
+  "bolus_increment": 0.05,
+  "bolussnooze_dia_divisor": 2,
+  "calc_glucose_noise": false,
+  "carb_ratio": 9,
+  "carb_ratios": {
+    "schedule": [
+      {
+        "offset": 0,
+        "ratio": 9,
+        "start": "00:00:00"
+      },
+      {
+        "offset": 660,
+        "ratio": 10.5,
+        "start": "11:00:00"
+      },
+      {
+        "offset": 1020,
+        "ratio": 8,
+        "start": "17:00:00"
+      }
+    ],
+    "units": "grams"
+  },
+  "carbsReqThreshold": 1,
+  "current_basal": 0.875,
+  "current_basal_safety_multiplier": 4,
+  "curve": "ultra-rapid",
+  "dia": 8,
+  "dynamicVariables": {
+    "advancedSettings": false,
+    "aisfOverridden": false,
+    "autoISFoverrides": {
+      "autoISFhourlyChange": 1,
+      "autocr": false,
+      "autoisf": false,
+      "autoisf_max": 1.5,
+      "autoisf_min": 0.75,
+      "b30_duration": 30,
+      "b30factor": 5,
+      "b30targetLevel": 100,
+      "b30upperLimit": 130,
+      "b30upperdelta": 8,
+      "bgAccelISFweight": 0.125,
+      "bgBrakeISFweight": 0.25,
+      "enableBGacceleration": true,
+      "higherISFrangeWeight": 0.25,
+      "iTime_Start_Bolus": 1.5,
+      "iTime_target": 90,
+      "id": "6B1F5E0C-58A1-4B0E-9C39-2C4B7E1D9A10",
+      "iobThresholdPercent": 100,
+      "ketoProtect": false,
+      "ketoProtectAbsolut": false,
+      "ketoProtectBasalAbsolut": 0,
+      "ketoProtectBasalPercent": 20,
+      "lowerISFrangeWeight": 0.5,
+      "nightTime": {
+        "enabled": true,
+        "endHour": 7,
+        "endMinute": 0,
+        "startHour": 23,
+        "startMinute": 30
+      },
+      "postMealISFweight": 0.0625,
+      "smbDeliveryRatioBGrange": 8,
+      "smbDeliveryRatioMax": 0.75,
+      "smbDeliveryRatioMin": 0.5,
+      "use_B30": false,
+      "variableKetoProtect": false
+    },
+    "average_total_data": 41.5,
+    "basal": true,
+    "cr": true,
+    "date": "2026-03-14T09:26:53.500Z",
+    "disableCGMError": true,
+    "duration": 0,
+    "end": 0,
+    "hbt": 160,
+    "isEnabled": false,
+    "isf": true,
+    "isfAndCr": true,
+    "maxIOB": 9,
+    "overrideMaxIOB": false,
+    "overridePercentage": 100,
+    "overrideTarget": 0,
+    "past2hoursAverage": 1.75,
+    "preset": "",
+    "presetActive": false,
+    "smbIsAlwaysOff": false,
+    "smbIsOff": false,
+    "smbMinutes": 30,
+    "start": 0,
+    "uamMinutes": 30,
+    "unlimited": false,
+    "useOverride": false,
+    "weightedAverage": 40.25,
+    "weigthPercentage": 0.65
+  },
+  "edison_battery_shutdown_voltage": 3050,
+  "enableDynamicCR": false,
+  "enableEnliteBgproxy": false,
+  "enableSMB_after_carbs": false,
+  "enableSMB_always": true,
+  "enableSMB_high_bg": false,
+  "enableSMB_high_bg_target": 110,
+  "enableSMB_with_COB": true,
+  "enableSMB_with_temptarget": false,
+  "enableUAM": true,
+  "exercise_mode": false,
+  "half_basal_exercise_target": 160,
+  "high_temptarget_raises_sensitivity": false,
+  "iaps": {
+    "allowAnnouncements": false,
+    "allowOneMinuteLoop": false,
+    "anubis": false,
+    "autoISFhourlyChange": 1,
+    "autocr": false,
+    "autoisf": true,
+    "autoisfOneMinuteReadings": false,
+    "autoisf_max": 1.5,
+    "autoisf_min": 0.75,
+    "b30_duration": 30,
+    "b30factor": 5,
+    "b30targetLevel": 100,
+    "b30upperLimit": 130,
+    "b30upperdelta": 8,
+    "bgAccelISFweight": 0.125,
+    "bgBrakeISFweight": 0.25,
+    "birthDate": "2001-01-01T00:00:00.000Z",
+    "closedLoop": true,
+    "enableBGacceleration": true,
+    "glucoseSmoothing": {
+      "algorithm": "savitzkyGolay",
+      "enabled": false
+    },
+    "highGlucose": 270,
+    "higherISFrangeWeight": 0.25,
+    "hypoSound": "Default",
+    "iTime_Start_Bolus": 1.5,
+    "iTime_target": 90,
+    "insulinReqPercentage": 70,
+    "iobThresholdPercent": 100,
+    "ketoProtect": false,
+    "ketoProtectAbsolut": false,
+    "ketoProtectBasalAbsolut": 0,
+    "ketoProtectBasalPercent": 20,
+    "lightMode": "Auto",
+    "lowGlucose": 72,
+    "lowerISFrangeWeight": 0.5,
+    "nightTime": {
+      "enabled": true,
+      "endHour": 7,
+      "endMinute": 0,
+      "startHour": 23,
+      "startMinute": 30
+    },
+    "noCarbs": false,
+    "onlyAutotuneBasals": false,
+    "postMealISFweight": 0.0625,
+    "profileID": "Hypo Treatment",
+    "sensorDays": 10,
+    "smbDeliveryRatioBGrange": 8,
+    "smbDeliveryRatioMax": 0.75,
+    "smbDeliveryRatioMin": 0.5,
+    "units": "mmol/L",
+    "useAutotune": false,
+    "use_B30": false,
+    "variableKetoProtect": false
+  },
+  "insulinPeakTime": 55,
+  "isfProfile": {
+    "sensitivities": [
+      {
+        "endOffset": 480,
+        "offset": 0,
+        "sensitivity": 54,
+        "start": "00:00:00"
+      },
+      {
+        "endOffset": 1440,
+        "offset": 480,
+        "sensitivity": 45,
+        "start": "08:00:00"
+      }
+    ],
+    "units": "mg/dL",
+    "user_preferred_units": "mmol/L"
+  },
+  "low_temptarget_lowers_sensitivity": false,
+  "maxCOB": 120,
+  "maxDelta_bg_threshold": 0.25,
+  "maxSMBBasalMinutes": 60,
+  "maxUAMSMBBasalMinutes": 75,
+  "max_basal": 4,
+  "max_bg": 100,
+  "max_daily_basal": 1.25,
+  "max_daily_safety_multiplier": 3,
+  "max_iob": 9,
+  "min_5m_carbimpact": 8,
+  "min_bg": 100,
+  "model": "722",
+  "noisyCGMTargetMultiplier": 1.25,
+  "offline_hotspot": false,
+  "out_units": "mmol/L",
+  "pi_battery_shutdown_percent": 2,
+  "remainingCarbsCap": 90,
+  "remainingCarbsFraction": 1,
+  "resistance_lowers_target": false,
+  "rewind_resets_autosens": true,
+  "sens": 45,
+  "sensitivity_raises_target": false,
+  "sigmoid": false,
+  "skip_neutral_temps": false,
+  "smb_delivery_ratio": 0.5,
+  "suspend_zeros_iob": true,
+  "target_bg": false,
+  "temptargetSet": false,
+  "threshold_setting": 65,
+  "type": "iAPS",
+  "unsuspend_if_no_temp": false,
+  "useCustomPeakTime": false,
+  "useNewFormula": false,
+  "weightPercentage": 0.65
+}

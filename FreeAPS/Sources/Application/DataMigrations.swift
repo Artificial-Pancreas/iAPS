@@ -234,6 +234,7 @@ enum DataMigrationPlan {
             debug(.service, "glucose smoothing settings not normalized: \(error.localizedDescription)")
         }
         await Self.migrateDemographicsSharing(storage: BaseFileStorage())
+        await Self.migrateCarbRatiosFromExchangesToGrams(storage: BaseFileStorage())
     }
 
     // -------------
@@ -318,6 +319,25 @@ enum DataMigrationPlan {
             return
         }
         debug(.service, "demographics sharing migrated: \(summary)")
+    }
+
+    /// Converts a carb ratio file in exchanges to grams (`CarbRatios.convertedFromExchangesToGrams`). Runs before
+    /// the carb ratio storage reads the file. A zero or negative ratio leaves the file as it is.
+    nonisolated static func migrateCarbRatiosFromExchangesToGrams(storage: FileStorage) async {
+        let file = OpenAPS.Settings.carbRatios
+        guard let stored = await storage.retrieve(file, as: CarbRatios.self), stored.units == .exchanges else { return }
+        guard let converted = stored.convertedFromExchangesToGrams() else {
+            debug(.service, "file \(file): carb ratios in exchanges not converted to grams: a ratio is zero or negative")
+            return
+        }
+        await storage.save(converted, as: file)
+        // the save doesn't throw: read back (if not written, the next start tries again)
+        guard let written = await storage.retrieve(file, as: CarbRatios.self), written.units == .grams else {
+            debug(.service, "file \(file) was not written, carb ratios in exchanges not converted to grams")
+            return
+        }
+        let ratios = zip(stored.schedule, converted.schedule).map { "\($0.ratio) -> \($1.ratio)" }.joined(separator: ", ")
+        debug(.service, "carb ratios converted from exchanges to grams: \(ratios)")
     }
 
     // -------------

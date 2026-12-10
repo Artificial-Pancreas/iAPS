@@ -1,7 +1,6 @@
 import Foundation
+import OrefModels
 
-struct Autosens: JSON {
-    let ratio: Decimal
-    let newisf: Decimal?
-    var timestamp: Date?
-}
+typealias Autosens = OrefModels.Autosens
+
+extension Autosens: JSON {}

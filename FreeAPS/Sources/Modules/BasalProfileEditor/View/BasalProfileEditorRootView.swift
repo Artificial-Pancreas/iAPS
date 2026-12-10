@@ -1,4 +1,5 @@
 import CoreData
+import OrefCore
 import SwiftUI
 import Swinject
 
@@ -112,6 +113,7 @@ extension BasalProfileEditor {
                             Text(
                                 "\(rateFormatter.string(from: state.rateValues[item.rateIndex] as NSNumber) ?? "0") U/hr"
                             )
+                            .foregroundStyle(item.rateReplaced ? Color.orange : Color.primary)
                             Spacer()
                             Text("starts at").foregroundColor(.secondary)
                             Text(
@@ -138,8 +140,27 @@ extension BasalProfileEditor {
             }
         }
 
+        /// Shown until the schedule is saved without the rate it may not have.
+        @ViewBuilder private var replacedRateNotice: some View {
+            if state.storedRateReplaced {
+                Section {
+                    Text(
+                        String(
+                            format: NSLocalizedString(
+                                "The saved basal profile has a rate below %@ U/h, which is not supported. It is shown here at the lowest available rate. Check the rates and save.",
+                                comment: "Basal profile editor. %@: the minimum basal rate in U/h"
+                            ),
+                            rateFormatter.string(from: ProfileLookup.minimumBasalRate as NSNumber) ?? ""
+                        )
+                    )
+                    .foregroundStyle(.orange)
+                }
+            }
+        }
+
         private var basalProfileView: some View {
             Group {
+                replacedRateNotice
                 Section {
                     list
                     addButton
@@ -179,6 +200,7 @@ extension BasalProfileEditor {
 
         private var concentrationView: some View {
             Group {
+                replacedRateNotice
                 Section {
                     Text("U " + (rateFormatter.string(from: set * 100 as NSNumber) ?? ""))
                 } header: { Text("Insulin Concentration") }

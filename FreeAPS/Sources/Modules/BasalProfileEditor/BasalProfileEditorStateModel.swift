@@ -1,4 +1,5 @@
 import LoopKit
+import OrefCore
 import SwiftUI
 
 extension BasalProfileEditor {
@@ -15,6 +16,8 @@ extension BasalProfileEditor {
         @Published var total: Decimal = 0.0
         @Published var saved = false
         @Published var allowDilution = false
+        /// The stored schedule has a rate a schedule may not have; what is shown instead is not saved yet.
+        @Published private(set) var storedRateReplaced = false
 
         let timeValues = stride(from: 0.0, to: TimeInterval.hours(24), by: TimeInterval.minutes(30)).map { $0 }
 
@@ -104,9 +107,15 @@ extension BasalProfileEditor {
 
         private func syncProfile() async {
             let profile = currentProfile()
+            guard !ProfileLookup.hasBasalRateBelowMinimum(profile) else {
+                syncInProgress = false
+                return
+            }
 
             do {
                 try await saveProfile(profile)
+                items.forEach { $0.rateReplaced = false }
+                storedRateReplaced = false
             } catch {
                 // TODO: show the error in the UI?
                 debug(.default, "failed to save profile: \(error.localizedDescription)")
@@ -123,15 +132,18 @@ extension BasalProfileEditor {
         }
 
         private func updateSupportedBasalRates(_ pumpStatus: PumpDisplayStatus?) {
-            let newRateValues = pumpStatus?.supportedBasalRates.map { Decimal($0) } ??
-                stride(from: 5.0, to: 1001.0, by: 5.0).map { Decimal($0) / 100 }
+            let newRateValues = Rates.offered(
+                from: pumpStatus?.supportedBasalRates.map { Decimal($0) } ??
+                    stride(from: 5.0, to: 1001.0, by: 5.0).map { Decimal($0) / 100 }
+            )
             if newRateValues != rateValues {
                 rateValues = newRateValues
                 items = appCoordinator.basalProfile.value.map { value in
                     let timeIndex = timeValues.firstIndex(of: Double(value.minutes * 60)) ?? 0
-                    let rateIndex = rateValues.firstIndex(of: value.rate) ?? 0
-                    return Item(rateIndex: rateIndex, timeIndex: timeIndex)
+                    let rate = Rates.position(of: value.rate, in: rateValues)
+                    return Item(rateIndex: rate.index, timeIndex: timeIndex, rateReplaced: rate.replaced)
                 }
+                storedRateReplaced = items.contains(where: \.rateReplaced)
             }
         }
 

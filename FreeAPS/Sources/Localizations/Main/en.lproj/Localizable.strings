@@ -4504,6 +4504,12 @@ Enact a temp Basal or a temp target */
 
 "Replay onboarding (as upgrade)" = "Replay onboarding (as upgrade)";
 
+/* Developer settings — choose the JavaScript or Swift implementation of each oref function */
+"Oref implementation" = "Oref implementation";
+"JavaScript" = "JavaScript";
+"Swift" = "Swift";
+"Swift: the Swift result is used, with no fallback to JavaScript.\nBoth: the JavaScript result is used; Swift runs afterwards and the comparison is written to the log (\"oref shadow\")." = "Swift: the Swift result is used, with no fallback to JavaScript.\nBoth: the JavaScript result is used; Swift runs afterwards and the comparison is written to the log (\"oref shadow\").";
+
 "Reset" = "Reset";
 
 "Cancel temp" = "Cancel temp";
@@ -5873,3 +5879,26 @@ Enact a temp Basal or a temp target */
 "Not printed: %@" = "Not printed: %@";
 "1 sensor" = "1 sensor";
 "Detailed tables" = "Detailed tables";
+
+/* --- Oref profile generation errors --- */
+/* Profile error. %@: the DIA in hours */
+"DIA of %@ h is not supported: it must be more than 1 h. Check Settings › Pump Settings." = "DIA of %@ h is not supported: it must be more than 1 h. Check Settings › Pump Settings.";
+"Basal profile is empty. Add a basal rate in Settings › Basal Profile." = "Basal profile is empty. Add a basal rate in Settings › Basal Profile.";
+/* Profile error. %@: the minimum basal rate in U/h */
+"The basal profile has a rate below %@ U/h, which is not supported. Check Settings › Basal Profile." = "The basal profile has a rate below %@ U/h, which is not supported. Check Settings › Basal Profile.";
+/* Basal profile editor. %@: the minimum basal rate in U/h */
+"The saved basal profile has a rate below %@ U/h, which is not supported. It is shown here at the lowest available rate. Check the rates and save." = "The saved basal profile has a rate below %@ U/h, which is not supported. It is shown here at the lowest available rate. Check the rates and save.";
+"The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile." = "The current basal rate is 0 U/h (or rounds to 0), which is not supported. Check Settings › Basal Profile.";
+"The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile." = "The basal profile has no rate above 0 U/h, which is not supported. Check Settings › Basal Profile.";
+/* Profile error. 1: the Max Basal setting, 2: the minimum, both in U/h */
+"Max Basal of %1$@ U/h is not supported: it must be at least %2$@ U/h. Check Settings › Pump Settings." = "Max Basal of %1$@ U/h is not supported: it must be at least %2$@ U/h. Check Settings › Pump Settings.";
+"Target glucose schedule is empty. Add a target in Settings › Target Glucose." = "Target glucose schedule is empty. Add a target in Settings › Target Glucose.";
+"Insulin sensitivity schedule is empty. Add a sensitivity in Settings › Insulin Sensitivities." = "Insulin sensitivity schedule is empty. Add a sensitivity in Settings › Insulin Sensitivities.";
+"Insulin sensitivity schedule does not start at midnight. Check Settings › Insulin Sensitivities." = "Insulin sensitivity schedule does not start at midnight. Check Settings › Insulin Sensitivities.";
+/* Profile error. 1: the insulin sensitivity in effect now, 2: the minimum, both in mg/dL per U */
+"Insulin sensitivity of %1$@ mg/dL per U is not supported: it must be at least %2$@ mg/dL per U. Check Settings › Insulin Sensitivities." = "Insulin sensitivity of %1$@ mg/dL per U is not supported: it must be at least %2$@ mg/dL per U. Check Settings › Insulin Sensitivities.";
+"Carb ratio schedule is empty. Add a carb ratio in Settings › Carb Ratios." = "Carb ratio schedule is empty. Add a carb ratio in Settings › Carb Ratios.";
+"The first carb ratio needs a start time and a ratio above 0. Check Settings › Carb Ratios." = "The first carb ratio needs a start time and a ratio above 0. Check Settings › Carb Ratios.";
+"Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced." = "Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced.";
+/* Profile error. %@: a technical name of the setting, e.g. basalProfile.rate */
+"A value in %@ is not a number or is out of range." = "A value in %@ is not a number or is out of range.";
