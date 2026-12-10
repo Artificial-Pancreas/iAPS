@@ -4431,6 +4431,12 @@ Enact a temp Basal or a temp target */
 "Preferences: the \"resistance lowers target\" setting was stored under a new name" = "Preferences: the \"resistance lowers target\" setting was stored under a new name";
 /* Data migration downgrade info: what to check after going back to an older app version */
 "Check Preferences › Resistance Lowers Target" = "Check Preferences › Resistance Lowers Target";
+/* Data migration description (shown after a downgrade): Core Data override presets copied into a new entity, the old ones kept */
+"Override presets: copied into a new format in the database; the presets of the older version were kept as they were" = "Override presets: copied into a new format in the database; the presets of the older version were kept as they were";
+/* Data migration downgrade info: what to check after going back to an older app version */
+"Check your override presets: they are as they were before the update. Presets added or changed in the newer version are not there, presets deleted there are back" = "Check your override presets: they are as they were before the update. Presets added or changed in the newer version are not there, presets deleted there are back";
+/* App cannot start: the Core Data store could not be opened or migrated. 1: the failed step, 2: the error */
+"iAPS cannot open its database (%1$@): %2$@" = "iAPS cannot open its database (%1$@): %2$@";
 /* App cannot start: a data migration failed. 1: the migration's description, 2: its id, 3: the error */
 "Data migration \"%1$@\" (%2$@) has failed: %3$@" = "Data migration \"%1$@\" (%2$@) has failed: %3$@";
 /* App cannot start after a downgrade. %@: the list of changes the newer version made, one per line */
