@@ -70,7 +70,7 @@ extension OverrideProfilesConfig {
 
             // Is other already active?
             if let active = last, active.enabled {
-                if let preset = OverrideStorage().isPresetName(), let duration = OverrideStorage().cancelProfile().duration {
+                if let preset = active.preset?.name, let duration = OverrideStorage().cancelProfile().duration {
                     ns.editOverride(preset, duration, last?.date ?? Date.now)
                 } else if let duration = OverrideStorage().cancelProfile().duration {
                     let nsString = active.percentage.formatted() != "100" ? active.percentage
@@ -91,6 +91,7 @@ extension OverrideProfilesConfig {
                 if self.isPreset {
                     saveOverride.isPreset = true
                     saveOverride.id = id
+                    saveOverride.preset = OverrideStorage().fetchPreset(id: id)
                 } else {
                     saveOverride.isPreset = false
                     saveOverride.id = UUID().uuidString
@@ -133,8 +134,8 @@ extension OverrideProfilesConfig {
                 }
 
                 if let consecutiveOverride = consecutivePresetID {
-                    saveOverride.succeeding = consecutiveOverride
                     consecutive = OverrideStorage().fetchPreset(id: consecutiveOverride)
+                    saveOverride.succeedingPreset = consecutive
                 }
 
                 if overrideAutoISF {
@@ -194,7 +195,7 @@ extension OverrideProfilesConfig {
                 }
 
                 if let consecutiveOverride = consecutivePresetID {
-                    saveOverride.succeeding = consecutiveOverride
+                    saveOverride.succeedingPreset = OverrideStorage().fetchPreset(id: consecutiveOverride)
                 }
 
                 if smbIsAlwaysOff {
@@ -246,59 +247,33 @@ extension OverrideProfilesConfig {
                 profileName = presetArray?.name ?? ""
             }
 
-            percentage = !edit ? overrideArray!.percentage : presetArray?.percentage ?? 100
-            _indefinite = !edit ? overrideArray!.indefinite : presetArray?.indefinite ?? true
-            duration = !edit ? (overrideArray!.duration ?? 0) as Decimal : (presetArray?.duration ?? 0) as Decimal
-            smbIsOff = !edit ? overrideArray!.smbIsOff : presetArray?.smbIsOff ?? false
-            advancedSettings = !edit ? overrideArray!.advancedSettings : presetArray?.advancedSettings ?? false
-            isfAndCr = !edit ? overrideArray!.isfAndCr : presetArray?.isfAndCr ?? true
-            smbIsAlwaysOff = !edit ? overrideArray!.smbIsAlwaysOff : presetArray?.smbIsAlwaysOff ?? false
-            overrideMaxIOB = !edit ? overrideArray!.overrideMaxIOB : presetArray?.overrideMaxIOB ?? false
-            overrideAutoISF = !edit ? overrideArray!.overrideAutoISF : presetArray?.overrideAutoISF ?? false
-            endWIthNewCarbs = !edit ? overrideArray!.endWIthNewCarbs : presetArray?.endWIthNewCarbs ?? false
-            glucoseOverrideThresholdActive = !edit ? overrideArray!.glucoseOverrideThresholdActive : presetArray?
-                .glucoseOverrideThresholdActive ?? false
-            glucoseOverrideThresholdActiveDown = !edit ? overrideArray!.glucoseOverrideThresholdActiveDown : presetArray?
-                .glucoseOverrideThresholdActiveDown ?? false
-
-            consecutivePresetID = !edit ? overrideArray!.succeeding : presetArray?.succeeding
-
-            if glucoseOverrideThresholdActive {
-                glucoseOverrideThreshold = !edit ? (overrideArray?.glucoseOverrideThreshold ?? 100) as Decimal :
-                    (presetArray?.glucoseOverrideThreshold ?? 100) as Decimal
+            guard let configuration = edit ? presetArray?.settings : overrideArray else {
+                defaults()
+                return
             }
-
-            if glucoseOverrideThresholdActiveDown {
-                glucoseOverrideThresholdDown = !edit ? (overrideArray?.glucoseOverrideThresholdDown ?? 100) as Decimal :
-                    (presetArray?.glucoseOverrideThresholdDown ?? 100) as Decimal
-            }
-
-            isf = !edit ? overrideArray!.isf : presetArray?.isf ?? true
-            cr = !edit ? overrideArray!.cr : presetArray?.cr ?? true
-            basal = !edit ? overrideArray!.basal : presetArray?.basal ?? true
-
-            if smbIsAlwaysOff {
-                start = !edit ? (overrideArray!.start ?? 0) as Decimal : (presetArray?.start ?? 0) as Decimal
-                end = !edit ? (overrideArray!.end ?? 0) as Decimal : (presetArray?.end ?? 0) as Decimal
-            }
-
-            if !edit, (overrideArray!.smbMinutes as Decimal?) != nil {
-                smbMinutes = (overrideArray!.smbMinutes ?? defaultSmbMinutes as NSDecimalNumber) as Decimal
-            } else if edit {
-                smbMinutes = (presetArray?.smbMinutes ?? defaultSmbMinutes as NSDecimalNumber) as Decimal
-            }
-
-            if !edit, (overrideArray!.uamMinutes as Decimal?) != nil {
-                uamMinutes = (overrideArray!.uamMinutes ?? defaultUamMinutes as NSDecimalNumber) as Decimal
-            } else if edit {
-                uamMinutes = (presetArray?.uamMinutes ?? defaultUamMinutes as NSDecimalNumber) as Decimal
-            }
-
-            if !edit, let maxIOB_ = overrideArray!.maxIOB as Decimal? {
-                maxIOB = maxIOB_ as Decimal
-            } else if edit, let maxIOB_ = presetArray?.maxIOB as Decimal? {
-                maxIOB = maxIOB_ as Decimal
-            }
+            percentage = configuration.percentage
+            _indefinite = configuration.indefinite
+            smbIsOff = configuration.smbIsOff
+            advancedSettings = configuration.advancedSettings
+            isfAndCr = configuration.isfAndCr
+            smbIsAlwaysOff = configuration.smbIsAlwaysOff
+            overrideMaxIOB = configuration.overrideMaxIOB
+            overrideAutoISF = configuration.overrideAutoISF
+            endWIthNewCarbs = configuration.endWIthNewCarbs
+            glucoseOverrideThresholdActive = configuration.glucoseOverrideThresholdActive
+            glucoseOverrideThresholdActiveDown = configuration.glucoseOverrideThresholdActiveDown
+            consecutivePresetID = configuration.succeedingPreset?.id
+            isf = configuration.isf
+            cr = configuration.cr
+            basal = configuration.basal
+            duration = (configuration.duration ?? 0) as Decimal
+            glucoseOverrideThreshold = (configuration.glucoseOverrideThreshold ?? 100) as Decimal
+            glucoseOverrideThresholdDown = (configuration.glucoseOverrideThresholdDown ?? 90) as Decimal
+            start = (configuration.start ?? 0) as Decimal
+            end = (configuration.end ?? 0) as Decimal
+            smbMinutes = (configuration.smbMinutes ?? defaultSmbMinutes as NSDecimalNumber) as Decimal
+            uamMinutes = (configuration.uamMinutes ?? defaultUamMinutes as NSDecimalNumber) as Decimal
+            maxIOB = (configuration.maxIOB ?? defaultmaxIOB as NSDecimalNumber) as Decimal
 
             let aisf = !edit && (overrideArray?.enabled ?? false) ? OverrideStorage()
                 .fetchAutoISFsetting(id: overrideArray?.id ?? "No, I'm very sorry.") : edit ? OverrideStorage()
@@ -310,21 +285,17 @@ extension OverrideProfilesConfig {
                 autoISFsettings = currentSettings
             }
 
-            if !edit {
-                override_target = (Double(truncating: overrideArray!.target ?? 0) > 6.0)
-            } else {
-                override_target = (Double(truncating: presetArray?.target ?? 0) > 6.0)
-            }
-            let overrideTarget = !edit ? (overrideArray!.target ?? 0) as Decimal : (presetArray?.target ?? 0) as Decimal
+            override_target = Double(truncating: configuration.target ?? 0) > 6.0
+            let overrideTarget = (configuration.target ?? 0) as Decimal
             if override_target {
                 target = units == .mmolL ? overrideTarget.asMmolL : overrideTarget
             }
 
             var newDuration = Double(duration)
             if isEnabled {
-                let duration = !edit ? overrideArray!.duration ?? 0 : presetArray?.duration ?? 0
+                let duration = configuration.duration ?? 0
                 let addedMinutes = Int(duration as Decimal)
-                let date = !edit ? overrideArray!.date ?? Date() : presetArray?.date ?? Date()
+                let date = (edit ? presetArray?.date : configuration.date) ?? Date()
                 if date.addingTimeInterval(addedMinutes.minutes.timeInterval) < Date(), !_indefinite {
                     isEnabled = false
                 }
@@ -336,9 +307,9 @@ extension OverrideProfilesConfig {
         func cancelProfile() {
             defaults()
             let storage = OverrideStorage()
-            let duration_ = storage.cancelProfile().duration
             let last_ = storage.fetchLatestOverride().last
-            let name = storage.isPresetName()
+            let name = last_?.preset?.name
+            let duration_ = storage.cancelProfile().duration
             if let last = last_, let duration = duration_ {
                 ns.editOverride(name ?? "", duration, last.date ?? Date.now)
             }

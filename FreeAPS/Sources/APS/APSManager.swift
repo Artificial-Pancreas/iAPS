@@ -719,8 +719,6 @@ final class BaseAPSManager: APSManager, Injectable {
         case let .override(name):
             guard !name.isEmpty else { return }
             let storage = OverrideStorage()
-            // Announcements are enacted off the main thread, and override objects belong to the view context, so
-            // they are read and changed on that context's queue.
             CoreDataStack.shared.onViewContext {
                 let lastActiveOveride = storage.fetchLatestOverride().first
                 let isActive = lastActiveOveride?.enabled ?? false
@@ -728,7 +726,7 @@ final class BaseAPSManager: APSManager, Injectable {
                 // Command to Cancel Active Override
                 if name.lowercased() == "cancel", isActive {
                     if let activeOveride = lastActiveOveride {
-                        let presetName = storage.isPresetName()
+                        let presetName = activeOveride.preset?.name
                         let nsString = presetName != nil ? presetName : activeOveride.percentage.formatted()
 
                         if let duration = storage.cancelProfile().duration {

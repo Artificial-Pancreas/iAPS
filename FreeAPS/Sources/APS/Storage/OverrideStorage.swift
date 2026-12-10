@@ -14,11 +14,11 @@ final class OverrideStorage {
     func fetchOverrides(interval: NSDate) -> [Override] {
         var overrideArray = [Override]()
         coredataContext.performAndWait {
-            let requestOverrides = Override.fetchRequest() as NSFetchRequest<Override>
+            let requestOverrides = Override.eventFetchRequest()
             let sortOverride = NSSortDescriptor(key: "date", ascending: false)
             requestOverrides.sortDescriptors = [sortOverride]
             requestOverrides.predicate = NSPredicate(
-                format: "date > %@", interval
+                format: "isTemplate == NO AND date > %@", interval
             )
             try? overrideArray = self.coredataContext.fetch(requestOverrides)
         }
@@ -28,7 +28,7 @@ final class OverrideStorage {
     func fetchLatestOverride() -> [Override] {
         var overrideArray = [Override]()
         coredataContext.performAndWait {
-            let requestOverrides = Override.fetchRequest() as NSFetchRequest<Override>
+            let requestOverrides = Override.eventFetchRequest()
             let sortOverride = NSSortDescriptor(key: "date", ascending: false)
             requestOverrides.sortDescriptors = [sortOverride]
             requestOverrides.fetchLimit = 1
@@ -78,7 +78,7 @@ final class OverrideStorage {
     func fetchNumberOfOverrides(numbers: Int) -> [Override] {
         var overrideArray = [Override]()
         coredataContext.performAndWait {
-            let requestOverrides = Override.fetchRequest() as NSFetchRequest<Override>
+            let requestOverrides = Override.eventFetchRequest()
             let sortOverride = NSSortDescriptor(key: "date", ascending: false)
             requestOverrides.sortDescriptors = [sortOverride]
             requestOverrides.fetchLimit = numbers
@@ -101,10 +101,10 @@ final class OverrideStorage {
         return overrideArray
     }
 
-    func cancelProfile() -> (duration: Double?, id: String?) {
+    func cancelProfile() -> (duration: Double?, succeedingPreset: OverridePresets?) {
         let scheduled = fetchLatestOverride().first
         var duration: Double?
-        var succeeding: String?
+        var succeeding: OverridePresets?
         coredataContext.performAndWait { [self] in
             let profiles = Override(context: self.coredataContext)
             let history = OverrideHistory(context: self.coredataContext)
@@ -116,7 +116,7 @@ final class OverrideStorage {
                     history.target = 6
                 } else { history.target = Double(latest.target ?? 100) }
                 duration = history.duration
-                succeeding = latest.succeeding
+                succeeding = latest.succeedingPreset
             }
             profiles.enabled = false
             profiles.date = Date()
@@ -170,7 +170,7 @@ final class OverrideStorage {
             return
         }
 
-        let presetName = isPresetName()
+        let presetName = activeOverride.preset?.name
         let nsString: String
         switch cancellationName {
         case .percentage:
@@ -184,53 +184,24 @@ final class OverrideStorage {
     }
 
     func succeedingPreset(for override: Override?) -> OverridePresets? {
-        guard let succeeding = override?.succeeding else { return nil }
-        return fetchPreset(id: succeeding)
+        override?.succeedingPreset
     }
 
     func succeedingPreset(for preset: OverridePresets?) -> OverridePresets? {
-        guard let succeeding = preset?.succeeding else { return nil }
-        return fetchPreset(id: succeeding)
+        preset?.succeedingPreset
     }
 
     func overrideFromPreset(_ preset: OverridePresets) -> Override {
-        let save = Override(context: coredataContext)
         coredataContext.performAndWait {
-            save.date = Date.now
+            let save = preset.configuration.makeSnapshot(in: coredataContext)
+            save.preset = preset
             save.id = preset.id
-            save.end = preset.end
-            save.start = preset.start
-            save.advancedSettings = preset.advancedSettings
-            save.cr = preset.cr
-            save.duration = preset.duration
-            save.enabled = true
-            save.indefinite = preset.indefinite
             save.isPreset = true
-            save.isf = preset.isf
-            save.basal = preset.basal
-            save.isfAndCr = preset.isfAndCr
-            save.percentage = preset.percentage
-            save.smbIsAlwaysOff = preset.smbIsAlwaysOff
-            save.smbIsOff = preset.smbIsOff
-            save.smbMinutes = preset.smbMinutes
-            save.uamMinutes = preset.uamMinutes
-            save.maxIOB = preset.maxIOB
-            if (preset.target ?? 0) as Decimal > 6 {
-                save.target = preset.target
-            } else {
-                save.target = 6
-            }
-            save.overrideMaxIOB = preset.overrideMaxIOB
-            save.overrideAutoISF = preset.overrideAutoISF
-            save.endWIthNewCarbs = preset.endWIthNewCarbs
-            save.glucoseOverrideThresholdActive = preset.glucoseOverrideThresholdActive
-            save.glucoseOverrideThreshold = preset.glucoseOverrideThreshold
-            save.glucoseOverrideThresholdActiveDown = preset.glucoseOverrideThresholdActiveDown
-            save.glucoseOverrideThresholdDown = preset.glucoseOverrideThresholdDown
-            save.succeeding = preset.succeeding
+            save.enabled = true
+            if (save.target ?? 0).decimalValue <= 6 { save.target = 6 }
             try? coredataContext.save()
+            return save
         }
-        return save
     }
 
     func activatePreset(_ id: String) -> (override: Override?, name: String?) {
@@ -310,77 +281,25 @@ final class OverrideStorage {
 
     func activateOverride(_ override: Override) {
         coredataContext.performAndWait {
-            let save = Override(context: coredataContext)
-            save.date = Date.now
-            save.id = override.id
-            save.end = override.end
-            save.start = override.start
-            save.advancedSettings = override.advancedSettings
-            save.cr = override.cr
-            save.duration = override.duration
-            save.enabled = override.enabled
-            save.indefinite = override.indefinite
-            save.isPreset = override.isPreset
-            save.isf = override.isf
-            save.basal = override.basal
-            save.isfAndCr = override.isfAndCr
-            save.percentage = override.percentage
-            save.smbIsAlwaysOff = override.smbIsAlwaysOff
-            save.smbIsOff = override.smbIsOff
-            save.smbMinutes = override.smbMinutes
-            save.uamMinutes = override.uamMinutes
-            save.target = override.target
-            save.overrideMaxIOB = override.overrideAutoISF
-            save.overrideAutoISF = override.overrideAutoISF
-            save.endWIthNewCarbs = override.endWIthNewCarbs
-            save.glucoseOverrideThresholdActive = override.glucoseOverrideThresholdActive
-            save.glucoseOverrideThreshold = override.glucoseOverrideThreshold
-            save.glucoseOverrideThresholdActiveDown = override.glucoseOverrideThresholdActiveDown
-            save.glucoseOverrideThresholdDown = override.glucoseOverrideThresholdDown
-            save.succeeding = override.succeeding
+            _ = override.makeSnapshot(in: coredataContext)
             try? coredataContext.save()
         }
     }
 
     func isActive() -> Bool {
-        var active = false
+        var overrideArray = [Override]()
         coredataContext.performAndWait {
-            var overrideArray = [Override]()
-            let requestOverrides = Override.fetchRequest() as NSFetchRequest<Override>
+            let requestOverrides = Override.eventFetchRequest()
             let sortOverride = NSSortDescriptor(key: "date", ascending: false)
             requestOverrides.sortDescriptors = [sortOverride]
             requestOverrides.fetchLimit = 1
             try? overrideArray = self.coredataContext.fetch(requestOverrides)
             active = overrideArray.first?.enabled ?? false
         }
-        return active
-    }
-
-    func isPresetName() -> String? {
-        var presetsArray = [OverridePresets]()
-        var overrideArray = [Override]()
-        var name: String?
-        coredataContext.performAndWait {
-            let requestOverrides = Override.fetchRequest() as NSFetchRequest<Override>
-            let sortOverride = NSSortDescriptor(key: "date", ascending: false)
-            requestOverrides.sortDescriptors = [sortOverride]
-            requestOverrides.fetchLimit = 1
-            try? overrideArray = self.coredataContext.fetch(requestOverrides)
-
-            if let or = overrideArray.first, let id = or.id {
-                let requestPresets = OverridePresets.fetchRequest() as NSFetchRequest<OverridePresets>
-                requestPresets.predicate = NSPredicate(
-                    format: "id == %@", id
-                )
-                try? presetsArray = self.coredataContext.fetch(requestPresets)
-
-                guard let presets = presetsArray.first, let presetName = presets.name else {
-                    return
-                }
-                name = presetName
-            }
+        guard let lastOverride = overrideArray.first else {
+            return false
         }
-        return name
+        return lastOverride.enabled
     }
 
     func fetchPreset(_ name: String) -> (id: String?, preset: OverridePresets?) {
