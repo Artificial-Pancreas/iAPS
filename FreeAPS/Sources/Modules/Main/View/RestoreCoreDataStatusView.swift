@@ -31,7 +31,7 @@ struct PresetRestoreResults {
 
 /// Existing-user restore step: pull the CoreData-backed preset sets (meal / override /
 /// temp-target) and report what came back. Runs BEFORE the settings summary, because the
-/// Settings editors read these lists (e.g. the Hypo-Treatment picker fetches OverridePresets).
+/// Settings editors read these lists (e.g. the Hypo-Treatment picker fetches OverridePresetV2).
 ///
 /// It is a real, awaited step held by this screen — unlike the old fire-and-forget restore,
 /// whose fetches were cancelled when the flow's model deallocated (why presets silently didn't
@@ -243,44 +243,44 @@ extension RestoreCoreDataStatusView {
 
             // ids are kept: the Auto ISF block and the succeeding preset reference presets by id
             let restoredIds = Set(presets.map(\.id))
-            for p in presets {
+            // stored together: the storage links a successor that comes later in the backup
+            let drafts = presets.map { p -> OverridePresetsSnapshot in
                 let id = p.id.isEmpty ? UUID().uuidString : p.id
-                await overrideStorage.storeOverridePreset(
-                    .init(
-                        id: id,
-                        name: p.name,
-                        emoji: p.emoji,
-                        percentage: p.percentage,
-                        indefinite: p.indefininite,
-                        duration: p.duration,
-                        target: p.target,
-                        basal: p.basal,
-                        cr: p.cr,
-                        isf: p.isf,
-                        isfAndCr: p.isndAndCr,
-                        advancedSettings: p.advancedSettings,
-                        // Absent from older backups: entity defaults
-                        endWIthNewCarbs: p.endWIthNewCarbs ?? false,
-                        glucoseOverrideThreshold: p.glucoseOverrideThreshold,
-                        glucoseOverrideThresholdActive: p.glucoseOverrideThresholdActive ?? false,
-                        glucoseOverrideThresholdActiveDown: p.glucoseOverrideThresholdActiveDown ?? false,
-                        glucoseOverrideThresholdDown: p.glucoseOverrideThresholdDown,
-                        overrideMaxIOB: p.overrideMaxIOB,
-                        maxIOB: p.maxIOB,
-                        smbIsAlwaysOff: p.smbAlwaysOff,
-                        smbIsOff: p.smbIsOff,
-                        start: p.start,
-                        end: p.end,
-                        smbMinutes: p.smbMinutes,
-                        uamMinutes: p.uamMinutes,
-                        overrideAutoISF: p.overrideAutoISF ?? false,
-                        date: p.date,
-                        // drop a dangling reference to a preset that isn't part of the backup
-                        succeeding: p.succeeding.flatMap { restoredIds.contains($0) ? $0 : nil },
-                        aisf: p.autoISF.map { $0.asSettings(id: id) }
-                    )
+                return OverridePresetsSnapshot(
+                    id: id,
+                    name: p.name,
+                    emoji: p.emoji,
+                    percentage: p.percentage,
+                    indefinite: p.indefininite,
+                    duration: p.duration,
+                    target: p.target,
+                    basal: p.basal,
+                    cr: p.cr,
+                    isf: p.isf,
+                    isfAndCr: p.isndAndCr,
+                    advancedSettings: p.advancedSettings,
+                    // Absent from older backups: entity defaults
+                    endWIthNewCarbs: p.endWIthNewCarbs ?? false,
+                    glucoseOverrideThreshold: p.glucoseOverrideThreshold,
+                    glucoseOverrideThresholdActive: p.glucoseOverrideThresholdActive ?? false,
+                    glucoseOverrideThresholdActiveDown: p.glucoseOverrideThresholdActiveDown ?? false,
+                    glucoseOverrideThresholdDown: p.glucoseOverrideThresholdDown,
+                    overrideMaxIOB: p.overrideMaxIOB,
+                    maxIOB: p.maxIOB,
+                    smbIsAlwaysOff: p.smbAlwaysOff,
+                    smbIsOff: p.smbIsOff,
+                    start: p.start,
+                    end: p.end,
+                    smbMinutes: p.smbMinutes,
+                    uamMinutes: p.uamMinutes,
+                    overrideAutoISF: p.overrideAutoISF ?? false,
+                    date: p.date,
+                    // drop a dangling reference to a preset that isn't part of the backup
+                    succeeding: p.succeeding.flatMap { restoredIds.contains($0) ? $0 : nil },
+                    aisf: p.autoISF.map { $0.asSettings(id: id) }
                 )
             }
+            await overrideStorage.storeOverridePresets(drafts)
             return presets.count
         }
 

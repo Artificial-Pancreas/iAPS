@@ -294,6 +294,8 @@
 		38F3B2EF25ED8E2A005C48AA /* TempTargetsStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F3B2EE25ED8E2A005C48AA /* TempTargetsStorage.swift */; };
 		38FCF3D625E8FDF40078B0D1 /* MD5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38FCF3D525E8FDF40078B0D1 /* MD5.swift */; };
 		38FCF3F925E902C20078B0D1 /* FileStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38FCF3F825E902C20078B0D1 /* FileStorageTests.swift */; };
+		A1E7C0E525E902C20078B0D1 /* OverridePresetTemplateStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E7C0E425E902C20078B0D1 /* OverridePresetTemplateStorageTests.swift */; };
+		A1E7C0E325E902C20078B0D1 /* OverridePresetTemplateMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E7C0E225E902C20078B0D1 /* OverridePresetTemplateMigrationTests.swift */; };
 		38FCF3FD25E997A80078B0D1 /* PumpHistoryStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38FCF3FC25E997A80078B0D1 /* PumpHistoryStorage.swift */; };
 		38FE826A25CC82DB001FF17A /* NetworkService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38FE826925CC82DB001FF17A /* NetworkService.swift */; };
 		38FE826D25CC8461001FF17A /* NightscoutAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38FE826C25CC8461001FF17A /* NightscoutAPI.swift */; };
@@ -633,6 +635,7 @@
 		FEB27EA62E07D9310047CB66 /* NSUserDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEB27EA52E07D90F0047CB66 /* NSUserDefaults.swift */; };
 		FEFA5C0F299F810B00765C17 /* Core_Data.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = FEFA5C0D299F810B00765C17 /* Core_Data.xcdatamodeld */; };
 		FEFA5C11299F814A00765C17 /* CoreDataStack.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFA5C10299F814A00765C17 /* CoreDataStack.swift */; };
+		A1E7C0E1299F814A00765C17 /* CoreDataStoreLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E7C0E0299F814A00765C17 /* CoreDataStoreLoader.swift */; };
 		FEFFA7A22929FE49007B8193 /* UIDevice+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFFA7A12929FE49007B8193 /* UIDevice+Extensions.swift */; };
 /* End PBXBuildFile section */
 
@@ -1077,6 +1080,8 @@
 		38FCF3ED25E9028E0078B0D1 /* FreeAPSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FreeAPSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		38FCF3F125E9028E0078B0D1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		38FCF3F825E902C20078B0D1 /* FileStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileStorageTests.swift; sourceTree = "<group>"; };
+		A1E7C0E425E902C20078B0D1 /* OverridePresetTemplateStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverridePresetTemplateStorageTests.swift; sourceTree = "<group>"; };
+		A1E7C0E225E902C20078B0D1 /* OverridePresetTemplateMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverridePresetTemplateMigrationTests.swift; sourceTree = "<group>"; };
 		38FCF3FC25E997A80078B0D1 /* PumpHistoryStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PumpHistoryStorage.swift; sourceTree = "<group>"; };
 		38FE826925CC82DB001FF17A /* NetworkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkService.swift; sourceTree = "<group>"; };
 		38FE826C25CC8461001FF17A /* NightscoutAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NightscoutAPI.swift; sourceTree = "<group>"; };
@@ -1426,7 +1431,10 @@
 		FEB27EA52E07D90F0047CB66 /* NSUserDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSUserDefaults.swift; sourceTree = "<group>"; };
 		FEBEEC142E03F45B005473DC /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
 		FEFA5C0E299F810B00765C17 /* Core_Data.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = Core_Data.xcdatamodel; sourceTree = "<group>"; };
+		A1E7C0E6299F810B00765C17 /* PresetTemplatesStaged.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = PresetTemplatesStaged.xcdatamodel; sourceTree = "<group>"; };
+		A1E7C0E7299F810B00765C17 /* PresetTemplates.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = PresetTemplates.xcdatamodel; sourceTree = "<group>"; };
 		FEFA5C10299F814A00765C17 /* CoreDataStack.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CoreDataStack.swift; sourceTree = "<group>"; };
+		A1E7C0E0299F814A00765C17 /* CoreDataStoreLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreDataStoreLoader.swift; sourceTree = "<group>"; };
 		FEFFA7A12929FE49007B8193 /* UIDevice+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIDevice+Extensions.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -2403,6 +2411,7 @@
 				190141352CDB9D4600ABD925 /* Token.swift */,
 				F2C29E282FEAB38300E8630A /* BackgroundTasks.swift */,
 				FEFA5C10299F814A00765C17 /* CoreDataStack.swift */,
+				A1E7C0E0299F814A00765C17 /* CoreDataStoreLoader.swift */,
 				38F37827261260DC009DB701 /* Color+Extensions.swift */,
 				38192E0C261BAF980094D973 /* ConvenienceExtensions.swift */,
 				3871F39E25ED895A0013ECB5 /* Decimal+Extensions.swift */,
@@ -2626,6 +2635,8 @@
 			children = (
 				38FCF3F125E9028E0078B0D1 /* Info.plist */,
 				38FCF3F825E902C20078B0D1 /* FileStorageTests.swift */,
+				A1E7C0E425E902C20078B0D1 /* OverridePresetTemplateStorageTests.swift */,
+				A1E7C0E225E902C20078B0D1 /* OverridePresetTemplateMigrationTests.swift */,
 				F233892D3090A9B300D6581E /* LogFileWriterTests.swift */,
 				F233950F3090E52900D6581E /* GlucoseSmoothingTests.swift */,
 				F23395113091F46500D6581E /* LiveActivityUpdateGateTests.swift */,
@@ -3899,6 +3910,7 @@
 				38FCF3D625E8FDF40078B0D1 /* MD5.swift in Sources */,
 				3871F39C25ED892B0013ECB5 /* TempTarget.swift in Sources */,
 				FEFA5C11299F814A00765C17 /* CoreDataStack.swift in Sources */,
+				A1E7C0E1299F814A00765C17 /* CoreDataStoreLoader.swift in Sources */,
 				F2D4B1CD300AEA2F000105A7 /* BgTargetsScheduleStorage.swift in Sources */,
 				3811DEAB25C9D88300A708ED /* HTTPResponseStatus.swift in Sources */,
 				FEB27EA62E07D9310047CB66 /* NSUserDefaults.swift in Sources */,
@@ -4265,6 +4277,8 @@
 				F233A9E03092241400D6581E /* TempTargetHBTTests.swift in Sources */,
 				F233892E3090A9B300D6581E /* LogFileWriterTests.swift in Sources */,
 				38FCF3F925E902C20078B0D1 /* FileStorageTests.swift in Sources */,
+				A1E7C0E525E902C20078B0D1 /* OverridePresetTemplateStorageTests.swift in Sources */,
+				A1E7C0E325E902C20078B0D1 /* OverridePresetTemplateMigrationTests.swift in Sources */,
 				F23395103090E52900D6581E /* GlucoseSmoothingTests.swift in Sources */,
 				F2A1C00230950A0100D6581E /* AIFoodAnalysisTests.swift in Sources */,
 			);
@@ -5027,8 +5041,10 @@
 			isa = XCVersionGroup;
 			children = (
 				FEFA5C0E299F810B00765C17 /* Core_Data.xcdatamodel */,
+				A1E7C0E6299F810B00765C17 /* PresetTemplatesStaged.xcdatamodel */,
+				A1E7C0E7299F810B00765C17 /* PresetTemplates.xcdatamodel */,
 			);
-			currentVersion = FEFA5C0E299F810B00765C17 /* Core_Data.xcdatamodel */;
+			currentVersion = A1E7C0E7299F810B00765C17 /* PresetTemplates.xcdatamodel */;
 			path = Core_Data.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;
