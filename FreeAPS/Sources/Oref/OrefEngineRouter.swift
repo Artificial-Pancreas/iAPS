@@ -103,6 +103,10 @@ struct OrefShadowReport: Sendable {
 /// A call not served by JavaScript alone is logged, by function and implementation. Every routed call's run
 /// time, and a shadow run's outcome, is recorded in `metrics`; a shadow run's mismatch or Swift failure is
 /// written to `failedCases` with the stage's input and both results.
+///
+/// With the WebKit engine, every call first checks the stored choices: when no function is routed to JavaScript
+/// or both, the WebKit runtime is shut down once no call is using it (`WebKitRuntime.shutDownWhenIdle`). The
+/// next JavaScript call starts it again.
 final class OrefEngineRouter: OrefEngine {
     typealias Reporter = @Sendable(OrefShadowReport) -> Void
     /// Takes the line of a call that Swift alone serves: `oref profile [pump]: swift`.
@@ -115,6 +119,7 @@ final class OrefEngineRouter: OrefEngine {
     private let routeLog: RouteLog
     private let metrics: OrefEngineMetrics
     private let failedCases: OrefFailedCases
+    private let javaScriptRuntime: WebKitRuntime?
 
     /// `UserDefaults` is thread-safe, but not marked `Sendable`
     private struct Defaults: @unchecked Sendable {
@@ -137,10 +142,16 @@ final class OrefEngineRouter: OrefEngine {
         self.routeLog = routeLog
         self.metrics = metrics
         self.failedCases = failedCases
+        javaScriptRuntime = (javascript as? WebKitOrefEngine)?.runtime
     }
 
     func implementation(for function: OrefFunction) -> OrefImplementation {
         defaults.store.string(forKey: function.defaultsKey).flatMap(OrefImplementation.init(rawValue:)) ?? .javascript
+    }
+
+    /// Whether any function is routed to JavaScript or both.
+    func javaScriptNeeded() -> Bool {
+        OrefFunction.allCases.contains { implementation(for: $0) != .swift }
     }
 
     // MARK: - Routing
@@ -159,6 +170,9 @@ final class OrefEngineRouter: OrefEngine {
         javascript: () async throws -> Output,
         swift: @escaping @Sendable() async throws -> Output
     ) async throws -> Output {
+        if let javaScriptRuntime, !javaScriptNeeded() {
+            javaScriptRuntime.shutDownWhenIdle()
+        }
         let metrics = metrics
         let appState = metrics.appState()
         switch implementation(for: function) {

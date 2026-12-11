@@ -3251,6 +3251,186 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool, false)
     }
 
+    // MARK: - WebKit runtime
+
+    /// Stands in for the web view: answers each function with fixed JSON; the calls wait for `hold` when set.
+    private final class FakeScriptExecutor: OrefScriptExecutor, @unchecked Sendable {
+        private let lock = NSLock()
+        private var functions: [String] = []
+        private var shutdowns = 0
+        private let answers: [String: Data]
+        private let hold: Gate?
+
+        init(answers: [String: Data], hold: Gate?) {
+            self.answers = answers
+            self.hold = hold
+        }
+
+        func invoke<I: Encodable & Sendable, T: Decodable & Sendable>(
+            function: String,
+            with _: I,
+            as _: T.Type
+        ) async throws -> T {
+            lock.withLock { functions.append(function) }
+            if let hold { await hold.wait() }
+            return try JSONCoding.decoder.decode(T.self, from: answers[function] ?? Data("null".utf8))
+        }
+
+        @MainActor func shutdown() {
+            lock.withLock { shutdowns += 1 }
+        }
+
+        var calls: [String] { lock.withLock { functions } }
+        var shutdownCount: Int { lock.withLock { shutdowns } }
+    }
+
+    /// The executors a runtime made.
+    private final class Executors: Sendable {
+        private let made = OSAllocatedUnfairLock(initialState: [FakeScriptExecutor]())
+        private let answers: [String: Data]
+        private let hold: Gate?
+
+        init(answers: [String: Data], hold: Gate? = nil) {
+            self.answers = answers
+            self.hold = hold
+        }
+
+        func make() -> any OrefScriptExecutor {
+            let executor = FakeScriptExecutor(answers: answers, hold: hold)
+            made.withLock { $0.append(executor) }
+            return executor
+        }
+
+        var all: [FakeScriptExecutor] { made.withLock { $0 } }
+    }
+
+    private func executors(hold: Gate? = nil) throws -> Executors {
+        try Executors(answers: ["profile": JSONCoding.encoder.encode(profileA), "iob": Data("[]".utf8)], hold: hold)
+    }
+
+    private func webKitRouter(_ runtime: WebKitRuntime) -> OrefEngineRouter {
+        let lines: Calls = routeLines
+        return OrefEngineRouter(
+            javascript: WebKitOrefEngine(runtime: runtime), swift: swiftEngine { [profileA] _ in profileA! },
+            defaults: defaults, reporter: reports.reporter, routeLog: { lines.add($0) }, metrics: metrics,
+            failedCases: failedCases
+        )
+    }
+
+    private func setEveryFunction(_ mode: String?) {
+        for function in OrefFunction.allCases {
+            defaults.set(mode, forKey: function.defaultsKey)
+        }
+    }
+
+    /// Polls `condition` until it holds or `timeout` passes.
+    private func eventually(_ timeout: Duration = .seconds(3), _ condition: () -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    func testWebKitIsNotStartedByMakingTheEngineOrTheRouter() throws {
+        let executors = try executors()
+        let runtime = WebKitRuntime(makeExecutor: { executors.make() })
+        _ = webKitRouter(runtime)
+        XCTAssertEqual(executors.all.count, 0)
+        XCTAssertFalse(runtime.isRunning)
+        XCTAssertFalse(WebKitOrefEngine().runtime.isRunning)
+    }
+
+    func testCallsServedBySwiftDoNotStartWebKit() async throws {
+        let executors = try executors()
+        let runtime = WebKitRuntime(makeExecutor: { executors.make() })
+        let router = webKitRouter(runtime)
+        setEveryFunction("swift")
+        _ = try await Inputs().profile(from: router)
+        _ = try await iob(from: router)
+        XCTAssertEqual(executors.all.count, 0)
+        XCTAssertFalse(runtime.isRunning)
+    }
+
+    func testTheFirstJavaScriptCallStartsWebKitOnce() async throws {
+        let executors = try executors()
+        let runtime = WebKitRuntime(makeExecutor: { executors.make() })
+        let router = webKitRouter(runtime)
+        setEveryFunction(nil)
+        _ = try await Inputs().profile(from: router)
+        _ = try await Inputs().profile(from: router)
+        _ = try await iob(from: router)
+        XCTAssertEqual(executors.all.count, 1)
+        XCTAssertEqual(executors.all.first?.calls, ["profile", "profile", "iob"])
+        XCTAssertTrue(runtime.isRunning)
+    }
+
+    /// Every function switched to Swift while a JavaScript call is held: the next call shuts WebKit down only
+    /// once the held call is over, and only once; switched back, the next JavaScript call starts it again.
+    func testWebKitShutsDownAfterTheCallInProgressWhenNoFunctionUsesJavaScript() async throws {
+        let gate = Gate()
+        let executors = try executors(hold: gate)
+        let runtime = WebKitRuntime(makeExecutor: { executors.make() })
+        let router = webKitRouter(runtime)
+        setEveryFunction(nil)
+        let held = Task { try await Inputs().profile(from: router) }
+        let started = try await eventually { executors.all.first?.calls == ["profile"] }
+        XCTAssertTrue(started)
+        let first = try XCTUnwrap(executors.all.first)
+
+        setEveryFunction("swift")
+        _ = try await iob(from: router)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(first.shutdownCount, 0, "a call is in progress")
+        XCTAssertTrue(runtime.isRunning)
+
+        gate.open()
+        let answered = try await held.value
+        XCTAssertEqual(answered.currentBasal, profileA.currentBasal)
+        let shutDown = try await eventually { first.shutdownCount == 1 }
+        XCTAssertTrue(shutDown)
+        XCTAssertFalse(runtime.isRunning)
+
+        _ = try await iob(from: router)
+        _ = try await Inputs().profile(from: router)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(first.shutdownCount, 1)
+        XCTAssertEqual(executors.all.count, 1)
+
+        // back to JavaScript
+        setEveryFunction(nil)
+        _ = try await Inputs().profile(from: router)
+        XCTAssertEqual(executors.all.count, 2)
+        XCTAssertEqual(executors.all.last?.calls, ["profile"])
+        XCTAssertTrue(runtime.isRunning)
+        XCTAssertEqual(first.calls, ["profile"])
+        XCTAssertEqual(first.shutdownCount, 1)
+    }
+
+    func testWebKitStaysWhileAFunctionUsesJavaScriptOrBoth() async throws {
+        let executors = try executors()
+        let runtime = WebKitRuntime(makeExecutor: { executors.make() })
+        let router = webKitRouter(runtime)
+        setEveryFunction(nil)
+        _ = try await Inputs().profile(from: router)
+        let executor = try XCTUnwrap(executors.all.first)
+
+        setEveryFunction("swift")
+        for mode in ["javascript", "both", "unknown"] {
+            defaults.set(mode, forKey: OrefFunction.autotune.defaultsKey)
+            _ = try await iob(from: router)
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(executor.shutdownCount, 0, mode)
+            XCTAssertTrue(runtime.isRunning, mode)
+        }
+
+        defaults.set("swift", forKey: OrefFunction.autotune.defaultsKey)
+        _ = try await iob(from: router)
+        let shutDown = try await eventually { executor.shutdownCount == 1 }
+        XCTAssertTrue(shutDown)
+    }
+
     // MARK: - The real Swift implementation
 
     func testRealSwiftImplementationMakesAProfile() async throws {

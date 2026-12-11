@@ -2,8 +2,23 @@ import Foundation
 import OrefCore
 import OrefIAPS
 
+/// The oref bundle in a WebKit web view (`WebKitRuntime`), made by the first call.
 final class WebKitOrefEngine: OrefEngine, Sendable {
-    private let scriptExecutor = WebViewScriptExecutor()
+    let runtime: WebKitRuntime
+
+    init(runtime: WebKitRuntime = WebKitRuntime()) {
+        self.runtime = runtime
+    }
+
+    private func invoke<I: Encodable & Sendable, T: Decodable & Sendable>(
+        function: String,
+        with input: I,
+        as type: T.Type
+    ) async throws -> T {
+        let executor = runtime.acquire()
+        defer { runtime.release() }
+        return try await executor.invoke(function: function, with: input, as: type)
+    }
 
     /// Throws `ProfileError.basalRateBelowMinimum` for a basal schedule the profile cannot be made from: the
     /// script has no error of its own to show for it. With autotune it is autotune's schedule that is used.
@@ -29,7 +44,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         clock: Date
     ) async throws -> Profile {
         try Self.checkBasalRates(basalProfile: basalProfile, autotune: autotune)
-        return try await scriptExecutor.invoke(
+        return try await invoke(
             function: "profile",
             with: PrepareProfileInput(
                 preferences: preferences,
@@ -56,7 +71,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         autosens: Autosens?,
         clock: Date
     ) async throws -> [IOBEntry] {
-        try await scriptExecutor.invoke(
+        try await invoke(
             function: "iob",
             with: IobInput(
                 pump_history: pumpHistory, // TODO: ensure it's newest -> oldest
@@ -77,7 +92,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         temporaryCarbs: CarbsEntry?,
         clock: Date
     ) async throws -> RecentCarbs {
-        try await scriptExecutor.invoke(
+        try await invoke(
             function: "meal",
             with: MealInput(
                 pump_history: pumpHistory,
@@ -102,7 +117,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         tuneInsulinCurve: Bool,
         previousAutotuneResult: Profile
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
+        try await invoke(
             function: "autotune",
             with: AutotuneInput(
                 pump_history: pumpHistory,
@@ -130,7 +145,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         reservoir: Decimal,
         clock: Date
     ) async throws -> Suggestion {
-        try await scriptExecutor.invoke(
+        try await invoke(
             function: "determine_basal",
             with: DetermineBasalInput(
                 glucose: glucose,
@@ -157,7 +172,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         tempTargets: [TempTarget],
         clock: Date
     ) async throws -> Autosens {
-        try await scriptExecutor.invoke(
+        try await invoke(
             function: "autosens",
             with: AutosensInput(
                 glucose: glucose,
@@ -181,7 +196,7 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
         pumpHistory: [PumpHistoryEvent],
         clock: Date
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
+        try await invoke(
             function: "autoisf",
             with: AutoIsfInput(
                 glucose: glucose,
@@ -194,5 +209,87 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
             ),
             as: Profile.self
         )
+    }
+}
+
+/// What runs the oref bundle: `WebViewScriptExecutor`, or a test's stand-in.
+protocol OrefScriptExecutor: AnyObject, Sendable {
+    func invoke<I: Encodable & Sendable, T: Decodable & Sendable>(
+        function: String,
+        with input: I,
+        as _: T.Type
+    ) async throws -> T
+
+    /// Releases the executor's resources; it is not used again.
+    @MainActor func shutdown()
+}
+
+extension WebViewScriptExecutor: OrefScriptExecutor {}
+
+/// The WebKit executor: made by the first JavaScript call, shut down on request once no call is using it.
+///
+/// Nothing waits for the shutdown: it is handed to the main actor. A call that starts while a shutdown is
+/// pending cancels it; a call that starts after one gets a new executor.
+final class WebKitRuntime: @unchecked Sendable {
+    private let lock = NSLock()
+    private let makeExecutor: @Sendable() -> any OrefScriptExecutor
+    private var executor: (any OrefScriptExecutor)?
+    private var callsInProgress = 0
+    private var shutdownPending = false
+
+    init(makeExecutor: @escaping @Sendable() -> any OrefScriptExecutor = { WebViewScriptExecutor() }) {
+        self.makeExecutor = makeExecutor
+    }
+
+    var isRunning: Bool {
+        lock.withLock { executor != nil }
+    }
+
+    /// The executor for one call, made if there is none; `release()` when the call is over.
+    func acquire() -> any OrefScriptExecutor {
+        lock.withLock {
+            shutdownPending = false
+            callsInProgress += 1
+            if let executor { return executor }
+            debug(.openAPS, "starting the WebKit JavaScript runtime")
+            let made = makeExecutor()
+            executor = made
+            return made
+        }
+    }
+
+    func release() {
+        let idle: (any OrefScriptExecutor)? = lock.withLock {
+            callsInProgress -= 1
+            guard callsInProgress == 0, shutdownPending else { return nil }
+            return takeExecutor()
+        }
+        idle.map(Self.shutDown)
+    }
+
+    /// Shuts the executor down now if no call is using it, else when the last one is over.
+    func shutDownWhenIdle() {
+        let idle: (any OrefScriptExecutor)? = lock.withLock {
+            guard executor != nil else { return nil }
+            guard callsInProgress == 0 else {
+                shutdownPending = true
+                return nil
+            }
+            return takeExecutor()
+        }
+        idle.map(Self.shutDown)
+    }
+
+    private func takeExecutor() -> (any OrefScriptExecutor)? {
+        defer {
+            executor = nil
+            shutdownPending = false
+        }
+        return executor
+    }
+
+    private static func shutDown(_ executor: any OrefScriptExecutor) {
+        debug(.openAPS, "no oref function is routed to JavaScript: shutting down the WebKit JavaScript runtime")
+        Task { @MainActor in executor.shutdown() }
     }
 }
