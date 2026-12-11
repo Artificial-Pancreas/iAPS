@@ -1110,8 +1110,10 @@ private extension BaseDeviceDataManager {
     func setupCGM() {
         dispatchPrecondition(condition: .onQueue(.main))
 
-        cgmManager?.cgmManagerDelegate = self
+        // Queue first: a driver that notifies between the two assignments would otherwise deliver
+        // the callback on its default (main) queue, and the delegate methods trap off processQueue.
         cgmManager?.delegateQueue = processQueue
+        cgmManager?.cgmManagerDelegate = self
 
         updatePumpManagerBLEHeartbeatPreference()
         if let cgmManager = cgmManager {
@@ -1131,8 +1133,9 @@ private extension BaseDeviceDataManager {
     func setupPump() {
         dispatchPrecondition(condition: .onQueue(.main))
 
-        pumpManager?.pumpManagerDelegate = self
+        // Queue first, for the same reason as in setupCGM().
         pumpManager?.delegateQueue = processQueue
+        pumpManager?.pumpManagerDelegate = self
 
         if let pumpManager = pumpManager {
             updatePumpManagerBLEHeartbeatPreference()
