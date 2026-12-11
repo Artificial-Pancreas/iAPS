@@ -3011,7 +3011,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
     private func decide(_ profile: Profile) async throws -> Suggestion {
         let inputs = try await determineBasalInputs()
-        return try await SwiftOrefEngine().determineBasal(
+        return try SwiftOrefEngine().determineBasal(
             profile: profile, glucose: inputs.glucose, pumpHistory: [], currentTemp: Self.currentTemp,
             iob: inputs.iob, autosens: inputs.autosens, meal: inputs.meal, microBolusAllowed: true, reservoir: 100,
             clock: Self.clock
@@ -3020,7 +3020,7 @@ final class OrefEngineRouterTests: XCTestCase {
 
     private func autoISF(_ profile: Profile) async throws -> Profile {
         let inputs = try await determineBasalInputs()
-        return try await SwiftOrefEngine().autosISF(
+        return try SwiftOrefEngine().autosISF(
             profile: profile, glucose: inputs.glucose, glucoseFast: nil, iob: inputs.iob, autosens: inputs.autosens,
             pumpHistory: [], clock: Self.clock
         )
@@ -3194,6 +3194,61 @@ final class OrefEngineRouterTests: XCTestCase {
         XCTAssertEqual(profile.setBasal, true)
         XCTAssertEqual(profile.basalRate, 0.35)
         XCTAssertEqual(profile.mw, "basal")
+    }
+
+    // MARK: - Middleware on/off at the start
+
+    /// The stored choice after the start's normalization, with `saved` as the saved script (nil: none).
+    private func normalizedMiddlewareChoice(saved: String?, stored: Bool? = nil) async -> Bool? {
+        let files = IsolatedFileStorage()
+        if let saved { await files.save(saved, as: OpenAPS.Middleware.determineBasal) }
+        setMiddlewareEnabled(stored)
+        await DataMigrations.normalizeMiddlewareEnabled(storage: files, defaults: defaults)
+        await files.remove(OpenAPS.Middleware.determineBasal)
+        return defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool
+    }
+
+    func testMiddlewareIsOffWithoutAScriptOfTheUsers() async throws {
+        let bundled = try XCTUnwrap(OrefMiddleware.bundledScript)
+        let noChoice = await normalizedMiddlewareChoice(saved: nil)
+        XCTAssertEqual(noChoice, false, "no file")
+        let shipped = await normalizedMiddlewareChoice(saved: bundled)
+        XCTAssertEqual(shipped, false, "the shipped script")
+        let respaced = bundled.replacingOccurrences(of: "\n", with: "\r\n    ").replacingOccurrences(of: " ", with: "  ")
+        let whitespace = await normalizedMiddlewareChoice(saved: "\n" + respaced + "\n\n")
+        XCTAssertEqual(whitespace, false, "the shipped script, whitespace aside")
+        let empty = await normalizedMiddlewareChoice(saved: "")
+        XCTAssertEqual(empty, false, "empty")
+        let blank = await normalizedMiddlewareChoice(saved: " \n\t ")
+        XCTAssertEqual(blank, false, "blank")
+    }
+
+    func testMiddlewareIsOnForAScriptOfTheUsers() async throws {
+        let bundled = try XCTUnwrap(OrefMiddleware.bundledScript)
+        let custom = await normalizedMiddlewareChoice(
+            saved: "\(Self.middlewareFunction) profile.sens = 40; return \"ISF 40\"; }"
+        )
+        XCTAssertEqual(custom, true)
+        let changedAnswer = await normalizedMiddlewareChoice(
+            saved: bundled.replacingOccurrences(of: "Nothing changed", with: "Nothing changed at all")
+        )
+        XCTAssertEqual(changedAnswer, true)
+    }
+
+    func testMiddlewareChoiceAlreadyStoredIsKept() async throws {
+        let custom = "\(Self.middlewareFunction) return \"x\"; }"
+        let keptOff = await normalizedMiddlewareChoice(saved: custom, stored: false)
+        XCTAssertEqual(keptOff, false)
+        let keptOn = await normalizedMiddlewareChoice(saved: nil, stored: true)
+        XCTAssertEqual(keptOn, true)
+        // set once: a script saved later does not change it
+        let first = await normalizedMiddlewareChoice(saved: nil)
+        XCTAssertEqual(first, false)
+        let files = IsolatedFileStorage()
+        await files.save(custom, as: OpenAPS.Middleware.determineBasal)
+        await DataMigrations.normalizeMiddlewareEnabled(storage: files, defaults: defaults)
+        await files.remove(OpenAPS.Middleware.determineBasal)
+        XCTAssertEqual(defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool, false)
     }
 
     // MARK: - The real Swift implementation

@@ -235,6 +235,30 @@ enum DataMigrationPlan {
         }
         await Self.migrateDemographicsSharing(storage: BaseFileStorage())
         await Self.migrateCarbRatiosFromExchangesToGrams(storage: BaseFileStorage())
+        await Self.normalizeMiddlewareEnabled(storage: BaseFileStorage(), defaults: defaults)
+    }
+
+    /// The middleware on/off choice (`OpenAPS.Middleware.enabledKey`), set once when there is none: on only for a
+    /// saved script that is not empty and is not the one the app ships, whitespace aside; off otherwise.
+    nonisolated static func normalizeMiddlewareEnabled(
+        storage: FileStorage,
+        defaults: UserDefaults,
+        bundledScript: String? = OrefMiddleware.bundledScript
+    ) async {
+        let key = OpenAPS.Middleware.enabledKey
+        guard defaults.object(forKey: key) == nil else { return }
+        let saved = await storage.retrieveRaw(OpenAPS.Middleware.determineBasal)
+        let enabled = isCustomMiddleware(saved, bundledScript: bundledScript)
+        defaults.set(enabled, forKey: key)
+        debug(.service, "middleware turned \(enabled ? "on: a script of the user's is saved" : "off: no script of the user's")")
+    }
+
+    /// Whether `saved` is a script of the user's: not missing or empty, and not the shipped one, whitespace aside.
+    nonisolated static func isCustomMiddleware(_ saved: String?, bundledScript: String?) -> Bool {
+        guard let saved else { return false }
+        let script = saved.filter { !$0.isWhitespace }
+        guard !script.isEmpty else { return false }
+        return script != bundledScript?.filter { !$0.isWhitespace }
     }
 
     // -------------
