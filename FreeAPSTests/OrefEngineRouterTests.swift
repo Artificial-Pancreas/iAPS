@@ -129,15 +129,6 @@ final class OrefEngineRouterTests: XCTestCase {
             calls.add("autosISF")
             return try autoISF?() ?? otherProfile
         }
-
-        func middleware(
-            middlewareFunction _: String, glucose _: [OrefGlucoseRecord], currentTemp _: TempBasal,
-            iob _: [IOBEntry], profile _: Profile, autosens _: Autosens?, meal _: RecentCarbs,
-            microBolusAllowed _: Bool, reservoir _: Decimal, clock _: Date
-        ) async throws -> Profile {
-            calls.add("middleware")
-            return otherProfile
-        }
     }
 
     private final class Reports: Sendable {
@@ -2926,28 +2917,283 @@ final class OrefEngineRouterTests: XCTestCase {
         )
     }
 
-    // MARK: - Functions without a Swift implementation
+    // MARK: - Middleware
 
-    func testOtherFunctionsAlwaysGoToJavaScript() async throws {
-        let temp = TempBasal(duration: 0, rate: 0, temp: .absolute, timestamp: Self.clock)
-        for mode in [nil, "javascript", "swift", "both"] {
-            for function in OrefFunction.allCases {
-                defaults.set(mode, forKey: function.defaultsKey)
-            }
-            let javascript = javascript(.success(profileA))
-            let swift = swiftEngine { [profileA] _ in profileA! }
-            let router = router(javascript, swift)
+    private final class Count: Sendable {
+        private let value = OSAllocatedUnfairLock(initialState: 0)
 
-            _ = try await router.middleware(
-                middlewareFunction: "", glucose: [], currentTemp: temp, iob: [], profile: profileA, autosens: nil,
-                meal: Self.recentCarbs, microBolusAllowed: true, reservoir: 100, clock: Self.clock
-            )
+        func add() { value.withLock { $0 += 1 } }
+        var count: Int { value.withLock { $0 } }
+    }
 
-            XCTAssertEqual(javascript.calls.all, ["middleware"], mode ?? "nil")
-            XCTAssertEqual(swift.calls.all, [], mode ?? "nil")
+    /// The runners a stage made, and how many virtual machines they made.
+    private final class Runners: Sendable {
+        private let made = OSAllocatedUnfairLock(initialState: [MiddlewareScriptRunner]())
+
+        func make() -> MiddlewareScriptRunner {
+            let runner = MiddlewareScriptRunner()
+            made.withLock { $0.append(runner) }
+            return runner
         }
-        XCTAssertEqual(routeLines.all, [])
-        try await assertNoShadow()
+
+        var count: Int { made.withLock { $0.count } }
+        var virtualMachines: Int { made.withLock { $0.map(\.virtualMachinesCreated).reduce(0, +) } }
+    }
+
+    private static let middlewareFunction =
+        "function middleware(iob, currenttemp, glucose, profile, autosens, meal, reservoir, clock) {"
+
+    private func middlewareStage(timeLimit: Duration = .seconds(10), runners: Runners = Runners()) -> OrefMiddleware {
+        OrefMiddleware(defaults: defaults, timeLimit: timeLimit, makeRunner: { runners.make() })
+    }
+
+    private func setMiddlewareEnabled(_ value: Bool?) {
+        defaults.set(value, forKey: OpenAPS.Middleware.enabledKey)
+    }
+
+    private typealias DecisionInputs = (
+        profile: Profile, glucose: [OrefGlucoseRecord], iob: [IOBEntry], meal: RecentCarbs, autosens: Autosens
+    )
+
+    /// The stage on `profile` with the inputs of the decision tests, `source` as the user's function.
+    private func applyMiddleware(
+        _ stage: OrefMiddleware,
+        profile: Profile,
+        source: String?,
+        scriptReads: Count = Count(),
+        stuck: Count = Count()
+    ) async throws -> Profile {
+        try await Self.applyMiddleware(
+            stage, profile: profile, source: source, inputs: determineBasalInputs(), scriptReads: scriptReads,
+            stuck: stuck
+        )
+    }
+
+    private static func applyMiddleware(
+        _ stage: OrefMiddleware,
+        profile: Profile,
+        source: String?,
+        inputs: DecisionInputs,
+        scriptReads: Count = Count(),
+        stuck: Count = Count()
+    ) async throws -> Profile {
+        try await stage.apply(
+            profile: profile,
+            script: {
+                scriptReads.add()
+                return source
+            },
+            input: { profile in
+                try MiddlewareInput(
+                    glucose: inputs.glucose, current_temp: Self.currentTemp, iob: inputs.iob, profile: profile,
+                    autosens: inputs.autosens, meal: inputs.meal, microbolus_allowed: true, reservoir: 100,
+                    clock: Self.clock
+                ).jsonText()
+            },
+            stuck: { stuck.add() }
+        )
+    }
+
+    /// Profile A with an override of 80 % that applies to the basal.
+    private var overriddenProfile: Profile {
+        var profile: Profile = profileA
+        profile.dynamicVariables.useOverride = true
+        profile.dynamicVariables.overridePercentage = 80
+        profile.dynamicVariables.basal = true
+        return profile
+    }
+
+    private func jsonObject(_ profile: Profile, without keys: [String] = []) throws -> NSDictionary {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(profile)) as? [String: Any])
+        for key in keys { object[key] = nil }
+        return object as NSDictionary
+    }
+
+    private func decide(_ profile: Profile) async throws -> Suggestion {
+        let inputs = try await determineBasalInputs()
+        return try await SwiftOrefEngine().determineBasal(
+            profile: profile, glucose: inputs.glucose, pumpHistory: [], currentTemp: Self.currentTemp,
+            iob: inputs.iob, autosens: inputs.autosens, meal: inputs.meal, microBolusAllowed: true, reservoir: 100,
+            clock: Self.clock
+        )
+    }
+
+    private func autoISF(_ profile: Profile) async throws -> Profile {
+        let inputs = try await determineBasalInputs()
+        return try await SwiftOrefEngine().autosISF(
+            profile: profile, glucose: inputs.glucose, glucoseFast: nil, iob: inputs.iob, autosens: inputs.autosens,
+            pumpHistory: [], clock: Self.clock
+        )
+    }
+
+    /// Off, and on with the app's default function: the same profile but `mw`, the same Auto ISF profile and
+    /// the same decision, exactly; and the JSON round trip of the off path changes no decision.
+    func testMiddlewareOffAndTheDefaultFunctionGiveTheSameDecision() async throws {
+        let source = try XCTUnwrap(OrefMiddleware.bundledScript)
+        var autoISFProfile = overriddenProfile
+        autoISFProfile.iaps.autoisf = true
+        for (label, profile) in [("no override", profileA!), ("override", overriddenProfile), ("auto isf", autoISFProfile)] {
+            setMiddlewareEnabled(true)
+            let on = try await applyMiddleware(middlewareStage(), profile: profile, source: source)
+            setMiddlewareEnabled(false)
+            let off = try await applyMiddleware(middlewareStage(), profile: profile, source: source)
+
+            XCTAssertEqual(on.mw, "Nothing changed", label)
+            XCTAssertNil(off.mw, label)
+            XCTAssertEqual(try jsonObject(on, without: ["mw"]), try jsonObject(off, without: ["mw"]), label)
+            XCTAssertEqual(off.old_basal, 1, label)
+            XCTAssertEqual(off.currentBasal, label == "no override" ? 1 : 0.8, label)
+            XCTAssertEqual(off.oldCR, off.carbRatio, label)
+
+            let onAutoISF = try await autoISF(on)
+            let offAutoISF = try await autoISF(off)
+            XCTAssertEqual(try jsonObject(onAutoISF, without: ["mw"]), try jsonObject(offAutoISF, without: ["mw"]), label)
+
+            let onDecision = try await decide(onAutoISF)
+            let offDecision = try await decide(offAutoISF)
+            XCTAssertEqual(onDecision, offDecision, label)
+
+            // without the round trip
+            let direct = IAPSAlgorithm.middlewareAfter(IAPSAlgorithm.middlewareBefore(profile).profile, reason: nil).profile
+            let directDecision = try await decide(autoISF(direct))
+            XCTAssertEqual(directDecision, offDecision, label)
+        }
+    }
+
+    func testMiddlewareOffNeverReadsTheScriptOrMakesAVirtualMachine() async throws {
+        let runners = Runners()
+        let stage = middlewareStage(runners: runners)
+        let reads = Count()
+        setMiddlewareEnabled(false)
+        for _ in 0 ..< 3 {
+            let profile = try await applyMiddleware(stage, profile: overriddenProfile, source: "x", scriptReads: reads)
+            XCTAssertEqual(profile.currentBasal, 0.8)
+        }
+        XCTAssertEqual(reads.count, 0)
+        XCTAssertEqual(runners.count, 0)
+        XCTAssertFalse(stage.hasRunner)
+
+        setMiddlewareEnabled(true)
+        _ = try await applyMiddleware(stage, profile: profileA, source: OrefMiddleware.bundledScript, scriptReads: reads)
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(runners.count, 1)
+        XCTAssertEqual(runners.virtualMachines, 1)
+        XCTAssertTrue(stage.hasRunner)
+
+        // turned off: the runner is dropped, nothing new is made
+        setMiddlewareEnabled(false)
+        _ = try await applyMiddleware(stage, profile: profileA, source: "x", scriptReads: reads)
+        XCTAssertFalse(stage.hasRunner)
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(runners.count, 1)
+        XCTAssertEqual(runners.virtualMachines, 1)
+    }
+
+    func testMiddlewareWithoutAStoredChoiceRuns() async throws {
+        setMiddlewareEnabled(nil)
+        let reads = Count()
+        let stage = middlewareStage()
+        XCTAssertTrue(stage.isEnabled)
+        let profile = try await applyMiddleware(
+            stage, profile: profileA, source: OrefMiddleware.bundledScript, scriptReads: reads
+        )
+        XCTAssertEqual(profile.mw, "Nothing changed")
+        XCTAssertEqual(reads.count, 1)
+    }
+
+    /// Two loops behind a script that never ends: both fail at the limit, middleware is turned off, the user is
+    /// told once; the next loop runs without it, and turned on again it runs on a new runner at once.
+    func testAStuckScriptFailsTheLoopTurnsMiddlewareOffAndTellsTheUserOnce() async throws {
+        setMiddlewareEnabled(true)
+        let runners = Runners()
+        let stage = middlewareStage(timeLimit: .milliseconds(300), runners: runners)
+        let stuck = Count()
+        let reads = Count()
+        let source = "\(Self.middlewareFunction) while (true) {} }"
+        let profile: Profile = profileA
+
+        let inputs = try await determineBasalInputs()
+        let start = ContinuousClock.now
+        async let first = Self.applyMiddleware(stage, profile: profile, source: source, inputs: inputs, stuck: stuck)
+        async let second = Self.applyMiddleware(stage, profile: profile, source: source, inputs: inputs, stuck: stuck)
+        var errors: [any Error] = []
+        do { _ = try await first } catch { errors.append(error) }
+        do { _ = try await second } catch { errors.append(error) }
+        XCTAssertEqual(errors.count, 2)
+        for error in errors {
+            XCTAssertEqual(error as? MiddlewareScriptRunner.Failure, .timedOut(.milliseconds(300)))
+        }
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+        XCTAssertEqual(stuck.count, 1)
+        XCTAssertEqual(defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool, false)
+        XCTAssertFalse(stage.hasRunner)
+
+        // the next loop: middleware off, the built-in steps only
+        let next = ContinuousClock.now
+        let off = try await applyMiddleware(stage, profile: overriddenProfile, source: source, scriptReads: reads, stuck: stuck)
+        XCTAssertNil(off.mw)
+        XCTAssertEqual(off.currentBasal, 0.8)
+        XCTAssertEqual(reads.count, 0)
+        XCTAssertLessThan(ContinuousClock.now - next, .seconds(1))
+
+        // on again: a new runner, not queued behind the stuck script
+        setMiddlewareEnabled(true)
+        let again = ContinuousClock.now
+        let on = try await applyMiddleware(stage, profile: profileA, source: OrefMiddleware.bundledScript, stuck: stuck)
+        XCTAssertEqual(on.mw, "Nothing changed")
+        XCTAssertLessThan(ContinuousClock.now - again, .seconds(2))
+        XCTAssertEqual(runners.count, 2)
+        XCTAssertEqual(stuck.count, 1)
+    }
+
+    func testAnErrorInTheUsersFunctionIsTheReasonAndKeepsItsChanges() async throws {
+        setMiddlewareEnabled(true)
+        let profile = try await applyMiddleware(
+            middlewareStage(), profile: profileA,
+            source: "\(Self.middlewareFunction) profile.carb_ratio = 7; throw new Error(\"boom\"); }"
+        )
+        XCTAssertEqual(profile.mw, "Error: boom")
+        XCTAssertEqual(profile.carbRatio, 7)
+        XCTAssertEqual(profile.oldCR, 7)
+    }
+
+    func testAFailureOutsideTheFunctionOrAnUnreadableProfileFailsTheLoop() async throws {
+        setMiddlewareEnabled(true)
+        let stuck = Count()
+        let stage = middlewareStage()
+        do {
+            _ = try await applyMiddleware(
+                stage, profile: profileA, source: "\(Self.middlewareFunction) profile.dynamicVariables = null; }",
+                stuck: stuck
+            )
+            XCTFail("expected a failure")
+        } catch {
+            guard case .engineFailed? = error as? MiddlewareScriptRunner.Failure else {
+                return XCTFail("\(error)")
+            }
+        }
+        do {
+            _ = try await applyMiddleware(
+                stage, profile: profileA, source: "\(Self.middlewareFunction) profile.carb_ratio = \"ten\"; }",
+                stuck: stuck
+            )
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue(error is DecodingError, "\(error)")
+        }
+        XCTAssertEqual(stuck.count, 0)
+        XCTAssertTrue(stage.isEnabled)
+    }
+
+    func testTheUsersFunctionSetsABasal() async throws {
+        setMiddlewareEnabled(true)
+        let profile = try await applyMiddleware(
+            middlewareStage(), profile: profileA,
+            source: "\(Self.middlewareFunction) profile.set_basal = true; profile.basal_rate = 0.35; return \"basal\"; }"
+        )
+        XCTAssertEqual(profile.setBasal, true)
+        XCTAssertEqual(profile.basalRate, 0.35)
+        XCTAssertEqual(profile.mw, "basal")
     }
 
     // MARK: - The real Swift implementation

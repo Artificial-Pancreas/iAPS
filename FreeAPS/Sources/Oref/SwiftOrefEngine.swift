@@ -2,7 +2,7 @@ import Foundation
 import OrefCore
 import OrefIAPS
 
-/// Every stage is ported but the middleware, which throws `OrefCoreError.notImplemented`, here as in the package.
+/// Every routed stage in Swift. The middleware is not an engine stage: `OpenAPS` applies it (`OrefMiddleware`).
 struct SwiftOrefEngine: OrefEngine, OrefAutotuneAtTime {
     func makeProfile(
         preferences: Preferences,
@@ -199,22 +199,5 @@ struct SwiftOrefEngine: OrefEngine, OrefAutotuneAtTime {
             now: now,
             timeZone: .current
         )
-    }
-
-    // MARK: - Not ported
-
-    func middleware(
-        middlewareFunction _: String,
-        glucose _: [OrefGlucoseRecord],
-        currentTemp _: TempBasal,
-        iob _: [IOBEntry],
-        profile _: Profile,
-        autosens _: Autosens?,
-        meal _: RecentCarbs,
-        microBolusAllowed _: Bool,
-        reservoir _: Decimal,
-        clock _: Date
-    ) throws -> Profile {
-        throw OrefCoreError.notImplemented(function: "middleware")
     }
 }

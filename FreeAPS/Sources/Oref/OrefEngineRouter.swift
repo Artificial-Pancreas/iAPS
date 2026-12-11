@@ -718,32 +718,4 @@ final class OrefEngineRouter: OrefEngine {
             }
         )
     }
-
-    // MARK: - JavaScript only
-
-    func middleware(
-        middlewareFunction: String,
-        glucose: [OrefGlucoseRecord],
-        currentTemp: TempBasal,
-        iob: [IOBEntry],
-        profile: Profile,
-        autosens: Autosens?,
-        meal: RecentCarbs,
-        microBolusAllowed: Bool,
-        reservoir: Decimal,
-        clock: Date
-    ) async throws -> Profile {
-        try await javascript.middleware(
-            middlewareFunction: middlewareFunction,
-            glucose: glucose,
-            currentTemp: currentTemp,
-            iob: iob,
-            profile: profile,
-            autosens: autosens,
-            meal: meal,
-            microBolusAllowed: microBolusAllowed,
-            reservoir: reservoir,
-            clock: clock
-        )
-    }
 }

@@ -34,6 +34,7 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
         case noLoop240MinNotification = "FreeAPS.noLoop240MinNotification"
         case noLoop300MinNotification = "FreeAPS.noLoop300MinNotification"
         case bolusFailedNotification = "FreeAPS.bolusFailedNotification"
+        case middlewareStuckNotification = "FreeAPS.middlewareStuckNotification"
     }
 
     private let settingsManager: SettingsManager
@@ -93,6 +94,9 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
         }
         observe(appCoordinator.bolusFailures) { me, _ in
             await me.notifyBolusFailure()
+        }
+        observe(appCoordinator.middlewareStuck) { me, _ in
+            await me.notifyMiddlewareStuck()
         }
 
         observe(appCoordinator.lastLoopDate) { me, date in
@@ -274,6 +278,16 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
                 deleteOld: true
             )
         }
+    }
+
+    private func notifyMiddlewareStuck() async {
+        guard await ensureCanSendNotification() else { return }
+        let content = UNMutableNotificationContent()
+        content.interruptionLevel = .timeSensitive
+        content.title = NSLocalizedString("Middleware turned off", comment: "Middleware stuck notification title")
+        content.body = OrefMiddleware.stuckMessage
+        content.sound = .default
+        await addRequest(identifier: .middlewareStuckNotification, content: content, deleteOld: true)
     }
 
     private func sendGlucoseNotification() async {

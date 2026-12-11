@@ -146,7 +146,8 @@
                                 profile.highTemptargetRaisesSensitivity = switches & 1 != 0
                                 profile.exerciseMode = switches & 2 != 0
                                 profile.dynamicVariables.isEnabled = switches & 4 != 0
-                                let label = "flag \(flag), temp target \(String(describing: temptargetSet)), min \(minBG), switches \(switches)"
+                                let label =
+                                    "flag \(flag), temp target \(String(describing: temptargetSet)), min \(minBG), switches \(switches)"
 
                                 let before = IAPSAlgorithm.middlewareBefore(profile).profile
                                 let after = IAPSAlgorithm.middlewareAfter(
@@ -184,8 +185,11 @@
         // MARK: JSON numbers
 
         @Test func numbersAreWrittenAsJavaScriptWritesThem() {
-            #expect(IAPSAlgorithm.jsonWithJavaScriptNumbers(#"{"a":0.07000000000000001024,"b":"0.07000000000000001024","c":-0,"d":[1.50,2]}"#)
-                == #"{"a":0.07,"b":"0.07000000000000001024","c":0,"d":[1.5,2]}"#)
+            #expect(
+                IAPSAlgorithm
+                    .jsonWithJavaScriptNumbers(#"{"a":0.07000000000000001024,"b":"0.07000000000000001024","c":-0,"d":[1.50,2]}"#)
+                    == #"{"a":0.07,"b":"0.07000000000000001024","c":0,"d":[1.5,2]}"#
+            )
         }
 
         static var minimalProfile: Profile {

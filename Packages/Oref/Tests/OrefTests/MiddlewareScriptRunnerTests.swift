@@ -169,8 +169,16 @@
             #expect(try await reason("\(Self.function) profile.carb_ratio = 9; throw new Error(\"boom\"); }") == "Error: boom")
             #expect(try await reason("") == "Error: no middleware() function defined")
             #expect(try await reason("\(Self.function) return 42; }") == nil)
-            #expect(try await reason("\(Self.function) window.x = 1; return \"x\"; }") == "ReferenceError: Can't find variable: window")
-            let thrown = try await Self.applied(runner, input, base, source: "\(Self.function) profile.carb_ratio = 9; throw new Error(\"boom\"); }")
+            #expect(
+                try await reason("\(Self.function) window.x = 1; return \"x\"; }") ==
+                    "ReferenceError: Can't find variable: window"
+            )
+            let thrown = try await Self.applied(
+                runner,
+                input,
+                base,
+                source: "\(Self.function) profile.carb_ratio = 9; throw new Error(\"boom\"); }"
+            )
             #expect(thrown.carbRatio == 9)
             #expect(thrown.oldCR == 9)
 
@@ -190,7 +198,13 @@
             let runner = MiddlewareScriptRunner()
             let start = ContinuousClock.now
             await #expect(throws: MiddlewareScriptRunner.Failure.timedOut(.milliseconds(500))) {
-                _ = try await Self.applied(runner, input, base, source: "\(Self.function) while (true) {} }", timeLimit: .milliseconds(500))
+                _ = try await Self.applied(
+                    runner,
+                    input,
+                    base,
+                    source: "\(Self.function) while (true) {} }",
+                    timeLimit: .milliseconds(500)
+                )
             }
             let timedOutAfter = ContinuousClock.now - start
             #expect(timedOutAfter >= .milliseconds(500) && timedOutAfter < .seconds(3), "\(timedOutAfter)")

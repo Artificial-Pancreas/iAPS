@@ -78,17 +78,4 @@ protocol OrefEngine: Sendable {
         pumpHistory: [PumpHistoryEvent],
         clock: Date
     ) async throws -> Profile
-
-    func middleware(
-        middlewareFunction: String,
-        glucose: [OrefGlucoseRecord],
-        currentTemp: TempBasal,
-        iob: [IOBEntry],
-        profile: Profile,
-        autosens: Autosens?,
-        meal: RecentCarbs,
-        microBolusAllowed: Bool, // not passed to the middleware function
-        reservoir: Decimal,
-        clock: Date
-    ) async throws -> Profile
 }

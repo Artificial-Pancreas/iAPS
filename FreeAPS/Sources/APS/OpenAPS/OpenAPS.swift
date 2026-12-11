@@ -790,6 +790,7 @@ actor OpenAPS: Sendable {
         )
     }
 
+    /// The middleware stage (`OrefMiddleware`), for every engine path alike.
     private func middleware(
         glucose: [OrefGlucoseRecord],
         currentTemp: TempBasal,
@@ -801,21 +802,26 @@ actor OpenAPS: Sendable {
         reservoir: Decimal,
         clock: Date
     ) async throws -> Profile {
-        guard let script = try await middlewareScript(name: OpenAPS.Middleware.determineBasal)?.body else {
-            return profile
-        }
-
-        return try await orefEngine.middleware(
-            middlewareFunction: script,
-            glucose: glucose,
-            currentTemp: currentTemp,
-            iob: iob,
+        try await OrefMiddleware.shared.apply(
             profile: profile,
-            autosens: autosens,
-            meal: meal,
-            microBolusAllowed: microBolusAllowed,
-            reservoir: reservoir,
-            clock: clock
+            script: { [storage] in await Self.middlewareScript(storage: storage) },
+            input: { profile in
+                try MiddlewareInput(
+                    glucose: glucose,
+                    current_temp: currentTemp,
+                    iob: iob,
+                    profile: profile,
+                    autosens: autosens,
+                    meal: meal,
+                    microbolus_allowed: microBolusAllowed,
+                    reservoir: reservoir,
+                    clock: clock
+                ).jsonText()
+            },
+            stuck: { [appCoordinator] in
+                info(.openAPS, OrefMiddleware.stuckMessage, type: .warning)
+                appCoordinator.sendMiddlewareStuck()
+            }
         )
     }
 
@@ -839,15 +845,144 @@ actor OpenAPS: Sendable {
         )
     }
 
-    private func middlewareScript(name: String) async throws -> Script? {
-        if let body = await storage.retrieveRaw(name) {
-            return Script(name: "Middleware", body: body)
+    /// The user's saved middleware, else the one the app ships (which changes nothing).
+    private static func middlewareScript(storage: FileStorage) async -> String? {
+        if let body = await storage.retrieveRaw(OpenAPS.Middleware.determineBasal) {
+            return body
+        }
+        return OrefMiddleware.bundledScript
+    }
+}
+
+/// The middleware stage (`prepare/middleware.js`): the built-in steps (`IAPSAlgorithm.middlewareBefore` /
+/// `middlewareAfter`) always, and between them the user's middleware function in JavaScriptCore
+/// (`MiddlewareScriptRunner`) when it is on (`OpenAPS.Middleware.enabledKey`, missing: on).
+///
+/// Off, the script is not read and no runner or virtual machine is made; the profile goes through a JSON round
+/// trip as it does through JavaScript, so the stages after it get the same values either way.
+///
+/// A function that throws gives its error as the reason, as in the bundle. A call that times out, fails outside
+/// the function, or leaves a profile the app cannot read throws: the loop fails this cycle. A timeout also turns
+/// middleware off (`stuck` is called once, by the call that turned it off), and the stuck runner is dropped.
+final class OrefMiddleware: @unchecked Sendable {
+    static let shared = OrefMiddleware()
+
+    static let defaultTimeLimit: Duration = .seconds(10)
+
+    static let stuckMessage = NSLocalizedString(
+        "Your middleware script got stuck and has been turned off. Restart iAPS: the script may keep running in the background until then. You can turn it on again in the middleware editor.",
+        comment: "Alert when the middleware script timed out"
+    )
+
+    /// The middleware the app ships (`javascript/middleware/determine_basal.js`), which changes nothing.
+    static let bundledScript: String? = Foundation.Bundle.main
+        .url(forResource: "javascript/\(OpenAPS.Middleware.determineBasal)", withExtension: "")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+
+    private let lock = NSLock()
+    private let defaults: UserDefaults
+    private let timeLimit: Duration
+    private let makeRunner: @Sendable() -> MiddlewareScriptRunner
+    private var runner: MiddlewareScriptRunner?
+
+    init(
+        defaults: UserDefaults = .standard,
+        timeLimit: Duration = OrefMiddleware.defaultTimeLimit,
+        makeRunner: @escaping @Sendable() -> MiddlewareScriptRunner = {
+            MiddlewareScriptRunner(log: { line in
+                if line.count > 3 { debug(.openAPS, "JavaScript log: \(line)") }
+            })
+        }
+    ) {
+        self.defaults = defaults
+        self.timeLimit = timeLimit
+        self.makeRunner = makeRunner
+    }
+
+    var isEnabled: Bool {
+        defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool ?? true
+    }
+
+    /// Whether a runner is held (and with it, possibly, a virtual machine).
+    var hasRunner: Bool {
+        lock.withLock { runner != nil }
+    }
+
+    /// Drops the runner; the next call that needs one makes a new one.
+    func discard() {
+        lock.withLock { runner = nil }
+    }
+
+    /// - Parameters:
+    ///   - script: the user's function's source; read only when middleware is on
+    ///   - input: the `MiddlewareInput` JSON for the profile the step before gave
+    ///   - stuck: tells the user middleware was turned off for a timeout
+    func apply(
+        profile: Profile,
+        script: @Sendable() async -> String?,
+        input: @Sendable(Profile) throws -> String,
+        stuck: @Sendable() -> Void
+    ) async throws -> Profile {
+        let (before, beforeLog) = IAPSAlgorithm.middlewareBefore(profile)
+        beforeLog.forEach { debug(.openAPS, $0) }
+
+        guard isEnabled, let source = await script() else {
+            discard()
+            return try finish(Self.asReadFromJavaScript(before), reason: nil, dynamicVariablesUseNewFormula: false)
         }
 
-        if let url = Foundation.Bundle.main.url(forResource: "javascript/\(name)", withExtension: "") {
-            return Script(name: "Middleware", body: try! String(contentsOf: url))
+        let runner = currentRunner()
+        let output: MiddlewareScriptRunner.Output
+        do {
+            output = try await runner.run(source: source, inputJSON: input(before), timeLimit: timeLimit)
+        } catch {
+            warning(.openAPS, "middleware failed: \(error)")
+            if case MiddlewareScriptRunner.Failure.timedOut = error, turnOffAfterTimeout(runner) {
+                stuck()
+            }
+            throw error
         }
+        let changed = try Profile.decodeFrom(jsonData: Data(output.profileJSON.utf8))
+        return finish(changed, reason: output.reason, dynamicVariablesUseNewFormula: output.dynamicVariablesUseNewFormula)
+    }
 
-        return nil
+    private func finish(_ profile: Profile, reason: String?, dynamicVariablesUseNewFormula: Bool) -> Profile {
+        let (after, afterLog) = IAPSAlgorithm.middlewareAfter(
+            profile,
+            reason: reason,
+            dynamicVariablesUseNewFormula: dynamicVariablesUseNewFormula
+        )
+        afterLog.forEach { debug(.openAPS, $0) }
+        return after
+    }
+
+    /// The profile as the app reads it back from JavaScript's `JSON.stringify`.
+    static func asReadFromJavaScript(_ profile: Profile) throws -> Profile {
+        let text = String(decoding: try JSONCoding.encoder.encode(profile), as: UTF8.self)
+        return try JSONCoding.decoder.decode(
+            Profile.self,
+            from: Data(IAPSAlgorithm.jsonWithJavaScriptNumbers(text).utf8)
+        )
+    }
+
+    private func currentRunner() -> MiddlewareScriptRunner {
+        lock.withLock {
+            if let runner { return runner }
+            let made = makeRunner()
+            runner = made
+            return made
+        }
+    }
+
+    /// Turns middleware off and drops `stuck`, which may still be running the script. True when this call
+    /// turned it off: only the first of the calls stuck behind the same script tells the user.
+    private func turnOffAfterTimeout(_ stuck: MiddlewareScriptRunner) -> Bool {
+        lock.withLock {
+            stuck.discard()
+            if runner === stuck { runner = nil }
+            guard defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool ?? true else { return false }
+            defaults.set(false, forKey: OpenAPS.Middleware.enabledKey)
+            return true
+        }
     }
 }

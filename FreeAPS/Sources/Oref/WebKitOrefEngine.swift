@@ -195,34 +195,4 @@ final class WebKitOrefEngine: OrefEngine, Sendable {
             as: Profile.self
         )
     }
-
-    func middleware(
-        middlewareFunction: String,
-        glucose: [OrefGlucoseRecord],
-        currentTemp: TempBasal,
-        iob: [IOBEntry],
-        profile: Profile,
-        autosens: Autosens?,
-        meal: RecentCarbs,
-        microBolusAllowed: Bool, // not passed to the middleware function
-        reservoir: Decimal,
-        clock: Date
-    ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "middleware",
-            with: MiddlewareInput(
-                middleware_fn: middlewareFunction,
-                glucose: glucose,
-                current_temp: currentTemp,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                meal: meal,
-                microbolus_allowed: microBolusAllowed,
-                reservoir: reservoir,
-                clock: clock
-            ),
-            as: Profile.self
-        )
-    }
 }
