@@ -275,19 +275,11 @@ struct DetermineBasalCaseGenerator {
 
     // MARK: Stages
 
-    /// `prepare/middleware.js` with the app's default middleware (which changes nothing): the basal before
-    /// the override, the override's basal percentage applied, the carb ratio before any change, the answer.
+    /// `prepare/middleware.js` with the app's default middleware (which changes nothing): the built-in steps
+    /// before and after it, and its answer.
     static func middleware(_ profile: Profile) -> Profile {
-        var profile = profile
-        profile.old_basal = profile.currentBasal
-        let variables = profile.dynamicVariables
-        let factor = variables.overridePercentage.double / 100
-        if factor != 1, variables.useOverride, variables.basal {
-            profile.currentBasal = IAPSAlgorithm.overrideScaled(profile.currentBasal, by: factor)
-        }
-        profile.oldCR = profile.carbRatio
-        profile.mw = "Nothing changed"
-        return profile
+        let before = IAPSAlgorithm.middlewareBefore(profile).profile
+        return IAPSAlgorithm.middlewareAfter(before, reason: "Nothing changed").profile
     }
 
     /// Autosens as the app gets it: worked out on the case's data, or a ratio picked (a cached one, or

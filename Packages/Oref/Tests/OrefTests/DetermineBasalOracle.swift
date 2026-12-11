@@ -103,10 +103,14 @@
             return "\(found.count) difference(s), swift ≠ js: " + found.prefix(6).joined(separator: "; ")
         }
 
-        /// The profile the bundle's `middleware` gives for the profile the profile stage gave, with the app's
-        /// default middleware function; nil where it fails.
-        func middlewareProfile(for input: DetermineBasalCase, profile: Profile) throws -> (Profile, text: String)? {
-            let source = try String(contentsOf: Self.defaultMiddlewareURL, encoding: .utf8)
+        /// The profile the bundle's `middleware` gives for the profile the profile stage gave, with `source` as the
+        /// middleware function (nil: the app's default one); nil where it fails.
+        func middlewareProfile(
+            for input: DetermineBasalCase,
+            profile: Profile,
+            source: String? = nil
+        ) throws -> (Profile, text: String)? {
+            let source = try source ?? String(contentsOf: Self.defaultMiddlewareURL, encoding: .utf8)
             let middlewareInput = MiddlewareInput(
                 middleware_fn: source, glucose: input.glucose, current_temp: input.currentTemp, iob: input.iob,
                 profile: profile, autosens: input.autosens, meal: input.meal, microbolus_allowed: input.microBolusAllowed,
