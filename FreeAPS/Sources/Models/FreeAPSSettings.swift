@@ -31,6 +31,8 @@ struct FreeAPSSettings: JSON, Equatable {
     var minuteInterval: Int = 30
     var delay: Int = 60
     var useAppleHealth: Bool = false
+    /// Opt-in: write Apple Health sleep periods and workouts to the app log (read only, no dosing effect)
+    var logHealthSleepWorkouts: Bool = false
     var smoothGlucose: Bool = false
     var displayOnWatch: AwConfig = .BGTarget
     var overrideHbA1cUnit: Bool = false
@@ -271,6 +273,10 @@ extension FreeAPSSettings: Decodable {
 
         if let useAppleHealth = try? container.decode(Bool.self, forKey: .useAppleHealth) {
             settings.useAppleHealth = useAppleHealth
+        }
+
+        if let logHealthSleepWorkouts = try? container.decode(Bool.self, forKey: .logHealthSleepWorkouts) {
+            settings.logHealthSleepWorkouts = logHealthSleepWorkouts
         }
 
         if let glucoseBadge = try? container.decode(Bool.self, forKey: .glucoseBadge) {
