@@ -102,6 +102,11 @@ final class OpenAPS {
                     if let iobEntries = IOBTick0.parseArrayFromJSON(from: iob) {
                         let cd = CoreDataStorage()
                         _ = cd.saveInsulinData(iobEntries: iobEntries)
+                        // The suggestion carries BGI rounded for display (to 0.1 in mmol/L). Log this
+                        // loop's insulin activity unrounded, so log analysis can rebuild BGI exactly.
+                        if let current = iobEntries.first {
+                            debug(.openAPS, "Insulin activity: \(current.activity) U/min, iob: \(current.iob)")
+                        }
                     }
 
                     print(
