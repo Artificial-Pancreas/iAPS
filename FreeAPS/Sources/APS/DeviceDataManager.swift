@@ -23,6 +23,14 @@ protocol DeviceDataManager {
     var pumpExpiresAtDate: CurrentValueSubject<Date?, Never> { get }
     var recommendsLoop: AnyPublisher<Void, Never> { get }
 
+    /// A pod change waiting for the user to name the new site (and, if the old pod came off early, why).
+    /// Set on the device manager's queue when a pod is paired; cleared by `resolvePodChangeRequest`.
+    var podChangeRequest: CurrentValueSubject<PodChangeRequest?, Never> { get }
+    /// The site picked for the previous pod, to preselect the other side next time.
+    var lastPodSite: PodSite? { get }
+    /// Logs the answers (nil = not answered) and clears the request. Call on the main thread.
+    func resolvePodChangeRequest(site: PodSite?, reason: PodEarlyRemovalReason?)
+
     // notify device manager when the app becomes active
     func didBecomeActive()
 
@@ -129,6 +137,19 @@ final class BaseDeviceDataManager: Injectable, DeviceDataManager {
 
     @Protected private var lastSavedPumpActivationDate: Date? = nil
 
+    // MARK: - Pod change sheet
+
+    let podChangeRequest = CurrentValueSubject<PodChangeRequest?, Never>(nil)
+    @Persisted(key: "BaseDeviceDataManager.podChangeRequest") private var persistedPodChangeRequest: PodChangeRequest? = nil
+    @Persisted(key: "BaseDeviceDataManager.lastPodSite") private(set) var lastPodSite: PodSite? = nil
+    /// The pod we last saw (in memory, updated on every pump state update) and the copy in UserDefaults.
+    @Protected private var podSnapshot: PodSnapshot? = nil
+    @Protected private var storedPodSnapshot: PodSnapshot? = nil
+    @Persisted(key: "BaseDeviceDataManager.podSnapshot") private var persistedPodSnapshot: PodSnapshot? = nil
+    /// The pod tracked before `podSnapshot`, kept in case the new pod is seen with an activation date
+    /// before the driver reports the replacement.
+    @Persisted(key: "BaseDeviceDataManager.retiredPodSnapshot") private var retiredPodSnapshot: PodSnapshot? = nil
+
     // MARK: - CGM
 
     @PersistedProperty(key: "CGMManagerState") var rawCGMManager: CGMManager.RawValue?
@@ -198,6 +219,11 @@ final class BaseDeviceDataManager: Injectable, DeviceDataManager {
 
     init(resolver: Resolver) {
         injectServices(resolver)
+
+        // Before the pump manager is restored: its first state update compares against these.
+        podSnapshot = persistedPodSnapshot
+        storedPodSnapshot = podSnapshot
+        podChangeRequest.send(persistedPodChangeRequest)
 
         if let pumpManagerRawValue = rawPumpManager ?? UserDefaults.standard.legacyPumpManagerRawValue {
             pumpManager = pumpManagerFromRawValue(pumpManagerRawValue)
@@ -609,8 +635,9 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         return f
     }()
 
-    func pumpManagerPumpWasReplaced(_: PumpManager) {
+    func pumpManagerPumpWasReplaced(_ pumpManager: PumpManager) {
         debug(.deviceManager, "pumpManagerPumpWasReplaced")
+        preparePodChangeRequest(for: pumpManager)
     }
 
     var detectedSystemTimeOffset: TimeInterval {
@@ -631,6 +658,7 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         }
         pumpName.send(pumpManager.localizedTitle)
         refreshPumpExpirationInfo(from: pumpManager)
+        trackPodSnapshot(from: pumpManager)
     }
 
     func pumpManagerBLEHeartbeatDidFire(_: PumpManager) {
@@ -1161,6 +1189,166 @@ private extension BaseDeviceDataManager {
             lastSavedPumpActivationDate = activatedAt
             storage.save(activatedAt, as: OpenAPS.Monitor.podAge)
         }
+    }
+
+    // MARK: - Pod change sheet
+
+    /// Remembers the pod in place so the next pod change can tell whether it came off early. The in-memory
+    /// copy follows every state update; UserDefaults is written only when something other than the
+    /// last-seen time changed, when the stored last-seen time is over 30 min old, or when the pod goes away.
+    /// Omnipod only - other pumps return at the first guard. Not guaranteed to be on `processQueue`.
+    private func trackPodSnapshot(from pumpManager: PumpManager) {
+        guard KnownPlugins.isOmnipod(pumpManager) else { return }
+
+        let tracked = podSnapshot
+        guard let current = KnownPlugins.omnipodSnapshot(
+            pumpManager,
+            seenAt: Date(),
+            knownFaulted: tracked?.faulted == true
+        ) else {
+            // No pod (deactivated, discarded, or the new one is still pairing): store the last sighting
+            // of the old pod so a restart before the replacement does not lose it.
+            if let tracked, tracked != storedPodSnapshot {
+                persistedPodSnapshot = tracked
+                storedPodSnapshot = tracked
+            }
+            return
+        }
+
+        if let tracked, tracked.activatedAt != current.activatedAt {
+            // A different pod is in place before the replacement was handled: keep the old one for it.
+            retiredPodSnapshot = tracked
+        }
+        podSnapshot = current
+
+        let stored = storedPodSnapshot
+        let needsWrite: Bool
+        if let stored {
+            needsWrite = !stored.sameState(as: current) || current.lastSeen.timeIntervalSince(stored.lastSeen) > 30 * 60
+        } else {
+            needsWrite = true
+        }
+        if needsWrite {
+            persistedPodSnapshot = current
+            storedPodSnapshot = current
+        }
+    }
+
+    /// A new pod was paired: decide whether to ask why the previous one came off, then raise the sheet.
+    /// Called on `processQueue`. Never touches dosing.
+    private func preparePodChangeRequest(for pumpManager: PumpManager) {
+        guard KnownPlugins.isOmnipod(pumpManager) else { return }
+
+        let now = Date()
+        let newActivatedAt = KnownPlugins.pumpActivationDate(pumpManager)
+        let tracked = podSnapshot
+        let retired = retiredPodSnapshot
+        let previous: PodSnapshot?
+        if let tracked, tracked.activatedAt != newActivatedAt {
+            previous = tracked
+        } else if let retired, retired.activatedAt != newActivatedAt {
+            previous = retired
+        } else {
+            previous = nil
+        }
+
+        var earlyRemoval: PodEarlyRemoval?
+        if let previous, previous.wasRemovedEarly(asOf: now) {
+            earlyRemoval = PodEarlyRemoval(
+                activatedAt: previous.activatedAt,
+                ageHours: max(0, Int(previous.lastSeen.timeIntervalSince(previous.activatedAt) / 3600))
+            )
+        }
+        // A pairing retried after a failure reports the replacement again; keep the first answer's question.
+        if earlyRemoval == nil, let pending = podChangeRequest.value, !pending.isExpired(at: now) {
+            earlyRemoval = pending.earlyRemoval
+        }
+
+        // From here on the snapshot follows the new pod.
+        podSnapshot = nil
+        storedPodSnapshot = nil
+        persistedPodSnapshot = nil
+        retiredPodSnapshot = nil
+
+        guard settingsManager.settings.askPodSite else {
+            persistedPodChangeRequest = nil
+            podChangeRequest.send(nil)
+            return
+        }
+
+        let request = PodChangeRequest(requestedAt: now, earlyRemoval: earlyRemoval)
+        persistedPodChangeRequest = request
+        podChangeRequest.send(request)
+        debug(.deviceManager, "Pod change sheet requested, early removal question: \(earlyRemoval != nil)")
+    }
+}
+
+extension BaseDeviceDataManager {
+    func resolvePodChangeRequest(site: PodSite?, reason: PodEarlyRemovalReason?) {
+        let request = podChangeRequest.value
+
+        if let site {
+            let activatedAt = pumpManager.flatMap { KnownPlugins.pumpActivationDate($0) }
+            let activated = activatedAt.map { Self.lifecycleDateFormatter.string(from: $0) } ?? "unknown"
+            debug(.deviceManager, "Pod site: \(site.rawValue) for pod activated \(activated)")
+            lastPodSite = site
+        }
+
+        if let reason, let early = request?.earlyRemoval {
+            debug(
+                .deviceManager,
+                "Pod early removal: \(reason.rawValue), pod activated \(Self.lifecycleDateFormatter.string(from: early.activatedAt)), age \(early.ageHours) h"
+            )
+        }
+
+        persistedPodChangeRequest = nil
+        podChangeRequest.send(nil)
+    }
+}
+
+/// The pod the pod-change sheet last saw (Omnipod only).
+struct PodSnapshot: Codable, Equatable {
+    var activatedAt: Date
+    var expiresAt: Date?
+    var faulted: Bool
+    /// Units, only when the pod reports a level (at or below 50 U).
+    var reservoir: Double?
+    var lastSeen: Date
+
+    /// Same pod state apart from when it was seen.
+    func sameState(as other: PodSnapshot) -> Bool {
+        activatedAt == other.activatedAt && expiresAt == other.expiresAt && faulted == other.faulted &&
+            reservoir == other.reservoir
+    }
+
+    /// Came off early without a known cause: not faulted, last seen more than 8 h before its nominal end,
+    /// not (nearly) empty, and seen within the last 24 h (older sightings are too stale to ask about).
+    func wasRemovedEarly(asOf now: Date) -> Bool {
+        guard !faulted,
+              let expiresAt,
+              now.timeIntervalSince(lastSeen) <= 24 * 3600,
+              lastSeen < expiresAt.addingTimeInterval(-8 * 3600)
+        else { return false }
+        if let reservoir, reservoir <= 5 {
+            return false
+        }
+        return true
+    }
+}
+
+struct PodEarlyRemoval: Codable, Equatable {
+    let activatedAt: Date
+    let ageHours: Int
+}
+
+struct PodChangeRequest: Codable, Equatable {
+    let requestedAt: Date
+    /// Set when the previous pod came off early without a known cause: ask why.
+    let earlyRemoval: PodEarlyRemoval?
+
+    /// Not shown within 12 h: the moment has passed.
+    func isExpired(at date: Date) -> Bool {
+        date.timeIntervalSince(requestedAt) > 12 * 3600
     }
 }
 

@@ -153,6 +153,46 @@ enum KnownPlugins {
         }
     }
 
+    /// The pod-change sheet only knows how to read Omnipod (Eros and DASH both run through `OmniPumpManager`).
+    static func isOmnipod(_ pumpManager: PumpManager) -> Bool {
+        pumpManager.pluginIdentifier == OmniPumpManager.pluginIdentifier
+    }
+
+    /// What the pod-change sheet remembers about the pod in place, or nil when the pump is not an Omnipod,
+    /// there is no pod, or the pod has no activation date yet (still pairing).
+    ///
+    /// `fault` and `setupProgress` are internal to OmnipodKit, so they are read from the public `rawValue`
+    /// (`PodState.rawValue` writes "fault" only when the pod has faulted; setupProgress 9 / 10 are
+    /// activationTimeout / podIncompatible, which `PodState.isFaulted` also counts). Building `rawValue`
+    /// is skipped once this pod is known to be faulted - a fault never clears on the same pod.
+    static func omnipodSnapshot(_ pumpManager: PumpManager, seenAt date: Date, knownFaulted: Bool) -> PodSnapshot? {
+        guard isOmnipod(pumpManager),
+              let podState = (pumpManager as? OmniPumpManager)?.state.podState,
+              let activatedAt = podState.activatedAt
+        else { return nil }
+
+        var faulted = knownFaulted
+        if !faulted {
+            let raw = podState.rawValue
+            let setupProgress = raw["setupProgress"] as? Int ?? 0
+            faulted = raw["fault"] != nil || setupProgress == 9 || setupProgress == 10
+        }
+
+        // The pod reports its level only at or below 50 U; above that it sends a sentinel (51.15).
+        var reservoir = podState.lastInsulinMeasurements?.reservoirLevel
+        if let level = reservoir, level > 50 {
+            reservoir = nil
+        }
+
+        return PodSnapshot(
+            activatedAt: activatedAt,
+            expiresAt: podState.expiresAt,
+            faulted: faulted,
+            reservoir: reservoir,
+            lastSeen: date
+        )
+    }
+
     static func cgmInfo(for cgmManager: CGMManager) -> GlucoseSourceInfo? {
         switch cgmManager.pluginIdentifier {
         case G5CGMManager.pluginIdentifier:
