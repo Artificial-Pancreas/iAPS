@@ -88,6 +88,7 @@ extension Home {
         @Published var insulinStatistics: InsulinStatistics = .empty
         @Published var skipGlucoseChart: Bool = false
         @Published var dontHideButtons: Bool = false
+        @Published var glassButtonBar: Bool = false
         @Published var displayDelta: Bool = false
         @Published var maxIOB: Decimal = 0
         @Published var maxCOB: Decimal = 0
@@ -853,6 +854,7 @@ extension Home.StateModel {
         data.useCarbBars = settings.useCarbBars
         skipGlucoseChart = settings.skipGlucoseChart
         dontHideButtons = settings.dontHideButtons
+        glassButtonBar = settings.glassButtonBar
         displayDelta = settings.displayDelta
         autoisf = settings.autoisfEffective
         hours = max(min(settings.hours, 24), 2)

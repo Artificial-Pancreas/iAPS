@@ -1193,18 +1193,7 @@ extension Home {
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .padding(5)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 16)
-                shape
-                    .fill(.ultraThickMaterial)
-                    .overlay {
-                        shape.strokeBorder(
-                            colorScheme == .light ? Color.white : Color.black.opacity(0.8),
-                            lineWidth: colorScheme == .light ? 1 : 0.6
-                        )
-                    }
-                    .allowsHitTesting(false)
-            }
+            .modifier(BottomActionBarBackground(glass: state.glassButtonBar, colorScheme: colorScheme))
             .opacity(shouldHideBottomBar ? 0 : 1)
             .allowsHitTesting(!shouldHideBottomBar)
             .accessibilityHidden(shouldHideBottomBar)
@@ -1634,6 +1623,31 @@ private struct HomeScrollActivityModifier: ViewModifier {
                     scrollEndTask = nil
                     isScrolling = false
                 }
+        }
+    }
+}
+
+/// Glass only where the system provides it; otherwise the material background with a border.
+private struct BottomActionBarBackground: ViewModifier {
+    let glass: Bool
+    let colorScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), glass {
+            content.glassEffectWhenAvailable(.regular, in: RoundedRectangle(cornerRadius: 16))
+        } else {
+            content.background {
+                let shape = RoundedRectangle(cornerRadius: 16)
+                shape
+                    .fill(.ultraThickMaterial)
+                    .overlay {
+                        shape.strokeBorder(
+                            colorScheme == .light ? Color.white : Color.black.opacity(0.8),
+                            lineWidth: colorScheme == .light ? 1 : 0.6
+                        )
+                    }
+                    .allowsHitTesting(false)
+            }
         }
     }
 }

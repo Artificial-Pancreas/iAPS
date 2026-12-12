@@ -22,6 +22,7 @@ extension UIUX {
         @Published var mealViewMicronutrients: Bool = true
         @Published var animatedBackground: Bool = false
         @Published var dontHideButtons: Bool = false
+        @Published var glassButtonBar: Bool = false
 
         var units: GlucoseUnits = .mmolL
 
@@ -47,6 +48,7 @@ extension UIUX {
             subscribeSetting(\.mealViewMicronutrients, on: $mealViewMicronutrients) { self.mealViewMicronutrients = $0 }
             subscribeSetting(\.animatedBackground, on: $animatedBackground) { self.animatedBackground = $0 }
             subscribeSetting(\.dontHideButtons, on: $dontHideButtons) { self.dontHideButtons = $0 }
+            subscribeSetting(\.glassButtonBar, on: $glassButtonBar) { self.glassButtonBar = $0 }
 
             subscribeSetting(\.low, on: $low, initial: {
                 let value = max(min($0, 90), 40)
