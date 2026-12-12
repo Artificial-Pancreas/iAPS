@@ -165,7 +165,12 @@ enum KnownPlugins {
     /// (`PodState.rawValue` writes "fault" only when the pod has faulted; setupProgress 9 / 10 are
     /// activationTimeout / podIncompatible, which `PodState.isFaulted` also counts). Building `rawValue`
     /// is skipped once this pod is known to be faulted - a fault never clears on the same pod.
-    static func omnipodSnapshot(_ pumpManager: PumpManager, seenAt date: Date, knownFaulted: Bool) -> PodSnapshot? {
+    static func omnipodSnapshot(
+        _ pumpManager: PumpManager,
+        seenAt date: Date,
+        knownFaulted: Bool,
+        podRaw: [String: Any]? = nil
+    ) -> PodSnapshot? {
         guard isOmnipod(pumpManager),
               let podState = (pumpManager as? OmniPumpManager)?.state.podState,
               let activatedAt = podState.activatedAt
@@ -173,7 +178,8 @@ enum KnownPlugins {
 
         var faulted = knownFaulted
         if !faulted {
-            let raw = podState.rawValue
+            // `podRaw` is the pod's part of a pump state the caller has already serialised.
+            let raw = podRaw ?? podState.rawValue
             let setupProgress = raw["setupProgress"] as? Int ?? 0
             faulted = raw["fault"] != nil || setupProgress == 9 || setupProgress == 10
         }

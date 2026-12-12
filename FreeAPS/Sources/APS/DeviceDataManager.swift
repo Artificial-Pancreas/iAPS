@@ -652,13 +652,15 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
     }
 
     func pumpManagerDidUpdateState(_ pumpManager: PumpManager) {
-        rawPumpManager = pumpManager.rawValue
+        let raw = pumpManager.rawValue
+        rawPumpManager = raw
         if self.pumpManager == nil, let newPumpManager = pumpManager as? PumpManagerUI {
             self.pumpManager = newPumpManager
         }
         pumpName.send(pumpManager.localizedTitle)
         refreshPumpExpirationInfo(from: pumpManager)
-        trackPodSnapshot(from: pumpManager)
+        // The pod's state was serialised just above; hand that copy on rather than building it again.
+        trackPodSnapshot(from: pumpManager, podRaw: (raw["state"] as? [String: Any])?["podState"] as? [String: Any])
     }
 
     func pumpManagerBLEHeartbeatDidFire(_: PumpManager) {
@@ -1197,14 +1199,15 @@ private extension BaseDeviceDataManager {
     /// copy follows every state update; UserDefaults is written only when something other than the
     /// last-seen time changed, when the stored last-seen time is over 30 min old, or when the pod goes away.
     /// Omnipod only - other pumps return at the first guard. Not guaranteed to be on `processQueue`.
-    private func trackPodSnapshot(from pumpManager: PumpManager) {
+    private func trackPodSnapshot(from pumpManager: PumpManager, podRaw: [String: Any]? = nil) {
         guard KnownPlugins.isOmnipod(pumpManager) else { return }
 
         let tracked = podSnapshot
         guard let current = KnownPlugins.omnipodSnapshot(
             pumpManager,
             seenAt: Date(),
-            knownFaulted: tracked?.faulted == true
+            knownFaulted: tracked?.faulted == true,
+            podRaw: podRaw
         ) else {
             // No pod (deactivated, discarded, or the new one is still pairing): store the last sighting
             // of the old pod so a restart before the replacement does not lose it.

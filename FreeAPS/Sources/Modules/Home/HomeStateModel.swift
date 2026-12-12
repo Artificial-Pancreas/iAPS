@@ -213,7 +213,10 @@ extension Home {
                 return
             }
             let defaults = UserDefaults.standard
-            guard router.mainModalScreen.value == nil,
+            // The driver reports the replacement when pairing starts. Ask only once the new pod is running,
+            // so an abandoned pairing does not ask about a pod that is not there (the request then expires).
+            guard deviceDataManager.pumpManager.flatMap({ KnownPlugins.pumpActivationDate($0) }) != nil,
+                  router.mainModalScreen.value == nil,
                   router.mainSecondaryModalView.value == nil,
                   !showVersionAlert,
                   defaults.bool(forKey: IAPSconfig.hasSeenWelcome),
