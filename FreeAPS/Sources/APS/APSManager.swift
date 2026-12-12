@@ -458,7 +458,8 @@ actor BaseAPSManager: APSManager, LifetimeOwner, AppService {
             dynamicVariables: dynamicVariables,
             tempTargets: tempTargets,
             useAutotune: settings.useAutotune,
-            settings: settings
+            settings: settings,
+            insulinConcentration: await concentration.concentration
         )
         appCoordinator.setProfile(profiles.profile)
         appCoordinator.setPumpProfile(profiles.pumpProfile)
