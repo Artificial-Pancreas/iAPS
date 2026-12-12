@@ -75,6 +75,7 @@ extension Home {
         @Published var hours: Int = 6
         @Published var iobData: [IOBData] = []
         @Published var dontHideButtons: Bool = false
+        @Published var glassButtonBar: Bool = false
         @Published var displayDelta: Bool = false
         @Published var maxIOB: Decimal = 0
         @Published var maxCOB: Decimal = 0
@@ -458,7 +459,8 @@ extension Home {
 
         private func updateSensorDays() {
             guard let settings else { return }
-            sensorDays = cgmSensorDays ?? settings.sensorDays
+            // seconds: the CGM reports its lifetime in seconds, the setting is a number of days
+            sensorDays = HomeCGMView.sensorLifetime(cgmLifetime: cgmSensorDays, settingsDays: settings.sensorDays)
         }
 
         func addCarbs() {
@@ -1417,6 +1419,7 @@ extension Home.StateModel {
         data.hidePredictions = settings.hidePredictions
         data.useCarbBars = settings.useCarbBars
         dontHideButtons = settings.dontHideButtons
+        glassButtonBar = settings.glassButtonBar
         displayDelta = settings.displayDelta
         autoisf = settings.autoisfEffective
         hours = max(min(settings.hours, 24), 2)
