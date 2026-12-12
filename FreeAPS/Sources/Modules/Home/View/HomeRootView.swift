@@ -96,9 +96,6 @@ extension Home {
                     highGlucose: state.data.highGlucose,
                     alwaysUseColors: state.alwaysUseColors,
                     displayDelta: state.displayDelta,
-                    displaySAGE: state.displaySAGE,
-                    displayExpiration: state.displayExpiration,
-                    sensordays: state.sensorDays,
                     timerDate: date
                 )
             }
@@ -120,16 +117,56 @@ extension Home {
             }
         }
 
-        var pumpView: some View {
-            ForegroundTimelineView(interval: 5) { date in
-                PumpView(
-                    hideInsulinBadge: state.settings?.hideInsulinBadge == true,
-                    timerDate: date
-                )
+        /// The sensor ring / the CGM's name in the header's top trailing corner, where the glucose view used to draw
+        /// the ring. Opens the CGM screen (the list of CGMs when none is configured), or the CGM's status when it has
+        /// one: the glucose value's tap keeps the alarm snooze.
+        var cgmView: some View {
+            HomeDeviceStatusView(
+                highlight: appUIState.cgmStatus?.highlight,
+                alignment: .top,
+                // the middle of the 36 pt ring
+                iconOffsetY: 9,
+                settingsTitle: NSLocalizedString(
+                    "CGM Settings",
+                    comment: "Home header, button under a CGM's status message: opens the CGM's settings"
+                ),
+                openSettings: { state.showModal(for: .cgm) }
+            ) { tap in
+                ForegroundTimelineView(interval: 5) { date in
+                    HomeCGMView(
+                        cgmInfo: appUIState.cgmInfo,
+                        cgmStatus: appUIState.cgmStatus,
+                        recentGlucoseSessionStart: state.recentGlucose?.sessionStartDate,
+                        displaySAGE: state.displaySAGE,
+                        displayExpiration: state.displayExpiration,
+                        sensorLifetime: state.sensorDays,
+                        timerDate: date,
+                        action: tap
+                    )
+                }
             }
-            .onTapGesture {
-                if appUIState.pumpInfo != nil {
-                    state.setupPump = true
+        }
+
+        var pumpView: some View {
+            HomeDeviceStatusView(
+                highlight: appUIState.pumpInfo == nil ? nil : appUIState.pumpStatus?.highlight,
+                // the pump element is drawn 5 pt below its frame
+                iconOffsetY: 5,
+                settingsTitle: NSLocalizedString("Pump Settings", comment: ""),
+                openSettings: {
+                    if appUIState.pumpInfo != nil {
+                        state.setupPump = true
+                    } else {
+                        // "No Pump": the list of pumps to add one
+                        state.showModal(for: .pumpConfig)
+                    }
+                }
+            ) { _ in
+                ForegroundTimelineView(interval: 5) { date in
+                    PumpView(
+                        hideInsulinBadge: state.settings?.hideInsulinBadge == true,
+                        timerDate: date
+                    )
                 }
             }
             .offset(y: 2)
@@ -514,6 +551,11 @@ extension Home {
                             .dynamicTypeSize(...DynamicTypeSize.xLarge)
                             .padding(.horizontal, 10)
                             .padding(.bottom, 5)
+                            // the glucose view's own place and offsets: the ring stays where it was
+                            cgmView
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                .padding(20)
+                                .offset(x: -5, y: isIphoneDuoScreen(for: geo) ? 5 : -5)
                         }
 
                         infoPanelView
@@ -837,18 +879,7 @@ extension Home {
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .padding(5)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 16)
-                shape
-                    .fill(.ultraThickMaterial)
-                    .overlay {
-                        shape.strokeBorder(
-                            colorScheme == .light ? Color.white : Color.black.opacity(0.8),
-                            lineWidth: colorScheme == .light ? 1 : 0.6
-                        )
-                    }
-                    .allowsHitTesting(false)
-            }
+            .modifier(BottomActionBarBackground(glass: state.glassButtonBar, colorScheme: colorScheme))
             .opacity(shouldHideBottomBar ? 0 : 1)
             .allowsHitTesting(!shouldHideBottomBar)
             .accessibilityHidden(shouldHideBottomBar)
@@ -1278,6 +1309,31 @@ private struct HomeScrollActivityModifier: ViewModifier {
                     scrollEndTask = nil
                     isScrolling = false
                 }
+        }
+    }
+}
+
+/// Glass only where the system provides it; otherwise the material background with a border.
+private struct BottomActionBarBackground: ViewModifier {
+    let glass: Bool
+    let colorScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), glass {
+            content.glassEffectWhenAvailable(.regular, in: RoundedRectangle(cornerRadius: 16))
+        } else {
+            content.background {
+                let shape = RoundedRectangle(cornerRadius: 16)
+                shape
+                    .fill(.ultraThickMaterial)
+                    .overlay {
+                        shape.strokeBorder(
+                            colorScheme == .light ? Color.white : Color.black.opacity(0.8),
+                            lineWidth: colorScheme == .light ? 1 : 0.6
+                        )
+                    }
+                    .allowsHitTesting(false)
+            }
         }
     }
 }
