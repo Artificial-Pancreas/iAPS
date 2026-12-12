@@ -272,17 +272,87 @@ extension Bolus {
             unlockmanager.unlock()
                 .sink { _ in } receiveValue: { [weak self] _ in
                     guard let self = self else { return }
-                    self.save()
+                    self.save(bolusGiven: Decimal(maxAmount))
                     self.apsManager.enactBolus(amount: maxAmount, isSMB: false)
                     self.showModal(for: nil)
                 }
                 .store(in: &lifetime)
         }
 
-        func save() {
+        /// Called when the user commits from a calculator screen: from `add()` with the bolus that is
+        /// about to be enacted, and from the "Save Meal / Continue without bolus" buttons with 0.
+        func save(bolusGiven: Decimal = 0) {
+            logCalculatorDecision(given: bolusGiven)
             guard !empty else { return }
             CoreDataStorage().updateLatestMeal(to: true)
             carbsStorage.storeCarbs(carbToStore)
+        }
+
+        /// One "Bolus calculator:" log line per commit, built from the values the calculator last used.
+        /// Glucose, target, ISF, eventual glucose and delta are in `units` (the reason fields ISF/target are
+        /// written by oref in the profile's out_units, and currentBG/evBG are converted on read). The
+        /// recalculation on each keystroke or glucose update does not log.
+        private func logCalculatorDecision(given: Decimal) {
+            guard useCalc else { return }
+            let carbsEntered = carbToStore.first?.carbs ?? 0
+            // The "without bolus" exit only matters when there was something to decline.
+            guard given > 0 || carbsEntered > 0 || insulinCalculated > 0 else { return }
+
+            let mmol = units == .mmolL
+            func num(_ value: Decimal, _ digits: Int) -> String {
+                String(format: "%.\(digits)f", Double(value))
+            }
+            func bg(_ value: Decimal) -> String { num(value, mmol ? 1 : 0) }
+
+            let glucoseSource: String
+            let glucoseUsed: Decimal
+            if manualGlucose > 0 {
+                glucoseSource = "manual"
+                glucoseUsed = mmol ? manualGlucose.asMmolL : manualGlucose
+            } else if currentBG > 0 {
+                glucoseSource = "cgm"
+                glucoseUsed = currentBG
+            } else {
+                glucoseSource = "none"
+                glucoseUsed = 0
+            }
+
+            let fattyFactor: Decimal = useFattyMealCorrectionFactor ? fattyMealFactor : 1
+            let uncapped = (eventualBG ? insulin : wholeCalc) * fraction * fattyFactor
+            let minPredGate = minimumPrediction && minPredBG < threshold
+            let capped = !minPredGate && roundBolus(uncapped) > maxBolus
+
+            let mode = eventualBG ? "eventual_bg" : "calculator"
+            let trend = disable15MinTrend ? "off" : "on"
+            let fields: [String] = [
+                "recommended \(num(insulinCalculated, 2)) U",
+                "given \(num(given, 2)) U",
+                "mode: \(mode)",
+                "glucose: \(bg(glucoseUsed))",
+                "glucose_source: \(glucoseSource)",
+                "eventual_bg: \(bg(evBG))",
+                "target: \(bg(target))",
+                "isf: \(num(isf, mmol ? 2 : 1))",
+                "cr: \(num(carbRatio, 1))",
+                "cob: \(num(cob, 0))",
+                "iob: \(num(iob, 2))",
+                "carbs: \(num(carbsEntered, 0))",
+                "delta: \(num(deltaBG * conversion, mmol ? 2 : 1))",
+                "trend: \(trend)",
+                "glucose_insulin: \(num(targetDifferenceInsulin, 2))",
+                "iob_insulin: \(num(iobInsulinReduction, 2))",
+                "carb_insulin: \(num(wholeCobInsulin, 2))",
+                "trend_insulin: \(num(fifteenMinInsulin, 2))",
+                "fraction: \(num(fraction, 2))",
+                "fatty: \(useFattyMealCorrectionFactor)",
+                "fatty_factor: \(num(fattyMealFactor, 2))",
+                "min_pred_gate: \(minPredGate)",
+                "uncapped: \(num(uncapped, 2))",
+                "max_bolus: \(num(maxBolus, 2))",
+                "capped: \(capped)",
+                "units: \(units.rawValue)"
+            ]
+            debug(.apsManager, "Bolus calculator: " + fields.joined(separator: ", "))
         }
 
         func saveMeal() {
