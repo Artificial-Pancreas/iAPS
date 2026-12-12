@@ -3633,6 +3633,9 @@ Enact a temp Basal or a temp target */
 "Always Display Buttons" = "Always Display Buttons";
 
 /* UI/UX option */
+"Glass Button Bar" = "Glass Button Bar";
+
+/* UI/UX option */
 "Use insulin bars" = "Use insulin bars";
 
 /* UI/UX option */

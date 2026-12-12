@@ -45,6 +45,7 @@ struct FreeAPSSettings: JSON, Equatable, Sendable {
     /// sharing toggles: a crash report needs nothing else to be useful.
     var uploadCrashReports: Bool = false
     var dontHideButtons: Bool = false
+    var glassButtonBar: Bool = false
     var hours: Int = 6
     var xGridLines: Bool = true
     var yGridLines: Bool = true
@@ -847,6 +848,10 @@ extension FreeAPSSettings: Decodable {
 
         if let dontHideButtons = try? container.decode(Bool.self, forKey: .dontHideButtons) {
             settings.dontHideButtons = dontHideButtons
+        }
+
+        if let glassButtonBar = try? container.decode(Bool.self, forKey: .glassButtonBar) {
+            settings.glassButtonBar = glassButtonBar
         }
 
         if let nightTime = try? container.decode(NightTimeConfiguration.self, forKey: .nightTime) {

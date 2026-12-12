@@ -33,6 +33,7 @@ extension UIUX {
                     Toggle("Display Profile Override Button", isOn: $state.profileButton)
                     Toggle("Display Meal Button", isOn: $state.carbButton)
                     Toggle("Always Display Buttons", isOn: $state.dontHideButtons)
+                    Toggle("Glass Button Bar", isOn: $state.glassButtonBar)
                 } header: { Text("Home View Button Panel ") }
 
                 Section {
