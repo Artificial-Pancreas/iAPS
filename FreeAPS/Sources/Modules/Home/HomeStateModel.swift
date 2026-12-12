@@ -91,6 +91,9 @@ extension Home {
         @Published var ai: Bool = false
         @Published var individual = Individual.default
         @Published var selectedMealInterval: DateFilter = .today
+        /// The pod-change sheet and the request it is showing.
+        @Published var showPodChangeSheet = false
+        @Published private(set) var podChangeRequest: PodChangeRequest?
 
         // Chart data
         var data = ChartModel(
@@ -192,6 +195,56 @@ extension Home {
                 UserDefaults.standard.set(offered, forKey: IAPSconfig.versionAlertShown)
             }
             showVersionAlert = false
+            presentPodChangeSheetIfDue()
+        }
+
+        // MARK: - Pod change sheet
+
+        var lastPodSite: PodSite? { deviceDataManager.lastPodSite }
+
+        /// Shows the pod-change sheet for a pending request once nothing else is presented: the driver's
+        /// pairing UI lives in Main's modal sheets (Settings → Pump, or the pump sheet from Home), and
+        /// SwiftUI cannot present a second sheet over them. Re-checked when a request arrives, when those
+        /// sheets close, when Home appears and when the app becomes active - no polling.
+        func presentPodChangeSheetIfDue() {
+            guard !showPodChangeSheet, let request = deviceDataManager.podChangeRequest.value else { return }
+            guard settingsManager.settings.askPodSite, !request.isExpired(at: Date()) else {
+                deviceDataManager.resolvePodChangeRequest(site: nil, reason: nil)
+                return
+            }
+            let defaults = UserDefaults.standard
+            // The driver reports the replacement when pairing starts. Ask only once the new pod is running,
+            // so an abandoned pairing does not ask about a pod that is not there (the request then expires).
+            guard deviceDataManager.pumpManager.flatMap({ KnownPlugins.pumpActivationDate($0) }) != nil,
+                  router.mainModalScreen.value == nil,
+                  router.mainSecondaryModalView.value == nil,
+                  !showVersionAlert,
+                  defaults.bool(forKey: IAPSconfig.hasSeenWelcome),
+                  defaults.bool(forKey: IAPSconfig.hasSeenSharingSetup),
+                  !defaults.bool(forKey: IAPSconfig.showUpgradeNotice)
+            else { return }
+            podChangeRequest = request
+            showPodChangeSheet = true
+        }
+
+        func savePodChange(site: PodSite?, reason: PodEarlyRemovalReason?) {
+            deviceDataManager.resolvePodChangeRequest(site: site, reason: reason)
+            // `podChangeRequest` is cleared in `podChangeSheetDismissed`, so the sheet keeps its layout while it slides away.
+            showPodChangeSheet = false
+        }
+
+        func skipPodChange() {
+            deviceDataManager.resolvePodChangeRequest(site: nil, reason: nil)
+            // `podChangeRequest` is cleared in `podChangeSheetDismissed`, so the sheet keeps its layout while it slides away.
+            showPodChangeSheet = false
+        }
+
+        /// Swiping the sheet away counts as Skip. After Save / Skip the request is already resolved.
+        func podChangeSheetDismissed() {
+            if let shown = podChangeRequest, deviceDataManager.podChangeRequest.value == shown {
+                deviceDataManager.resolvePodChangeRequest(site: nil, reason: nil)
+            }
+            podChangeRequest = nil
         }
 
         func dismissVersionBanner() {
@@ -387,6 +440,19 @@ extension Home {
                     }
                 }
                 .store(in: &lifetime)
+
+            // The 1 s debounce lets a closing pump sheet finish its dismissal before ours is presented.
+            Publishers.CombineLatest3(
+                deviceDataManager.podChangeRequest,
+                router.mainModalScreen.map { $0 != nil },
+                router.mainSecondaryModalView.map { $0 != nil }
+            )
+            .receive(on: DispatchQueue.main)
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.presentPodChangeSheetIfDue()
+            }
+            .store(in: &lifetime)
 
             $setupPump
                 .sink { [weak self] show in
