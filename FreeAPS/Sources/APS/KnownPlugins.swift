@@ -34,7 +34,7 @@ enum KnownPlugins {
 
     private static let secondsOfDay = 8.64E4
 
-    static func cgmExpirationByPluginIdentifier(_ cgmManager: CGMManager?) -> TimeInterval? {
+    static func cgmSensorLifetime(_ cgmManager: CGMManager?) -> TimeInterval? {
         guard let cgmManager else { return nil }
 
         return switch cgmManager {
@@ -82,18 +82,6 @@ enum KnownPlugins {
             return cgmManager.state.activatedAt
         default:
             return nil
-        }
-    }
-
-    static func appURLByPluginIdentifier(cgmManager: CGMManager) -> URL? {
-        switch cgmManager {
-        case is G5CGMManager:
-            URL(string: "dexcomgcgm://")!
-        case is G6CGMManager:
-            URL(string: "dexcomg6://")!
-        case is G7CGMManager:
-            URL(string: "dexcomg7://")!
-        default: nil
         }
     }
 

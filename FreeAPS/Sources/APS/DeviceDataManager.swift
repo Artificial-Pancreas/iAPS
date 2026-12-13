@@ -1591,7 +1591,7 @@ private extension BaseDeviceDataManager {
             shouldUploadGlucose: cgmManager.shouldSyncToRemoteService || ConfigOverrides.allowUploadsFromNightscoutCGM,
             oneMinuteReadings: KnownPlugins.isOneMinuteReadingsEnabled(for: cgmManager),
             // here, not in CgmDisplayInfo: the G7 lifetime (10 vs 15 days) is known only after the sensor connects
-            sensorDays: KnownPlugins.cgmExpirationByPluginIdentifier(cgmManager)
+            sensorDays: KnownPlugins.cgmSensorLifetime(cgmManager)
         )
 
         appCoordinator.setCgmStatus(status)
