@@ -118,6 +118,12 @@ extension WeakSynchronizedSet: @retroactive @unchecked Sendable {}
 private let lastEventDateKey = "BaseDeviceDataManager.lastEventDate"
 private let lastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
 
+/// A manager's raw state: in the app's documents, or in `directory` (tests).
+private func rawStateStore(key: String, in directory: URL?) -> PersistedProperty<[String: Any]> {
+    guard let directory else { return PersistedProperty(key: key) }
+    return PersistedProperty(key: key, storageURL: directory.appendingPathComponent(key + ".plist"))
+}
+
 private enum ConfigOverrides {
     static let allowUploadsFromNightscoutCGM = {
         // can be overriden in ConfigOverride.xcconfig
@@ -170,7 +176,9 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
 
     @MainActor private let displayGlucosePreference = DisplayGlucosePreference(displayGlucoseUnit: .milligramsPerDeciliter)
 
-    private let lastEventDateStore = Locked<Date?>(UserDefaults.standard.object(forKey: lastEventDateKey) as? Date)
+    private let defaults: UserDefaults
+
+    private let lastEventDateStore: Locked<Date?>
 
     private var lastEventDate: Date? {
         get {
@@ -181,9 +189,9 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
                 $0 = newValue
             }
             if let date {
-                UserDefaults.standard.set(date, forKey: lastEventDateKey)
+                defaults.set(date, forKey: lastEventDateKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: lastEventDateKey)
+                defaults.removeObject(forKey: lastEventDateKey)
             }
         }
     }
@@ -191,7 +199,7 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
     private let latestCgmReadingDate: Locked<Date?> = Locked(nil)
 
     // not using @PersistedProperty as an annotation directly because using a var breaks Sendable for DeviceDataManager
-    private let rawCGMManagerStore = PersistedProperty<CGMManager.RawValue>(key: "CGMManagerState")
+    private let rawCGMManagerStore: PersistedProperty<CGMManager.RawValue>
     private var rawCGMManager: CGMManager.RawValue? {
         get { rawCGMManagerStore.wrappedValue }
         set { rawCGMManagerStore.wrappedValue = newValue }
@@ -204,7 +212,7 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
     }
 
     // not using @PersistedProperty as an annotation directly because using a var breaks Sendable for DeviceDataManager
-    private let rawPumpManagerStore = PersistedProperty<PumpManager.RawValue>(key: "PumpManagerState")
+    private let rawPumpManagerStore: PersistedProperty<PumpManager.RawValue>
     private var rawPumpManager: PumpManager.RawValue? {
         get { rawPumpManagerStore.wrappedValue }
         set {
@@ -222,11 +230,7 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
         pumpManagerLocked.value
     }
 
-    private let lastKnownReservoirStore = Locked<ReservoirReading?>(
-        ReservoirReading(
-            from: UserDefaults.standard.object(forKey: lastKnownReservoirKey) as? ReservoirReading.RawValue
-        )
-    )
+    private let lastKnownReservoirStore: Locked<ReservoirReading?>
     private var lastKnownReservoir: ReservoirReading? {
         get {
             lastKnownReservoirStore.value
@@ -236,9 +240,9 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
                 $0 = newValue
             }
             if let updated {
-                UserDefaults.standard.set(updated.rawValue, forKey: lastKnownReservoirKey)
+                defaults.set(updated.rawValue, forKey: lastKnownReservoirKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: lastKnownReservoirKey)
+                defaults.removeObject(forKey: lastKnownReservoirKey)
             }
         }
     }
@@ -274,7 +278,9 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
         calibrationService: CalibrationService,
         router: Router,
         appCoordinator: AppCoordinator,
-        loopEventsStorage: LoopEventsStorage
+        loopEventsStorage: LoopEventsStorage,
+        stateDirectory: URL? = nil,
+        defaults: UserDefaults = .standard
     ) {
         self.pumpHistoryStorage = pumpHistoryStorage
         self.deviceAlertManager = deviceAlertManager
@@ -287,6 +293,14 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
         self.router = router
         self.appCoordinator = appCoordinator
         self.loopEventsStorage = loopEventsStorage
+        self.defaults = defaults
+
+        lastEventDateStore = Locked(defaults.object(forKey: lastEventDateKey) as? Date)
+        lastKnownReservoirStore = Locked(
+            ReservoirReading(from: defaults.object(forKey: lastKnownReservoirKey) as? ReservoirReading.RawValue)
+        )
+        rawPumpManagerStore = rawStateStore(key: "PumpManagerState", in: stateDirectory)
+        rawCGMManagerStore = rawStateStore(key: "CGMManagerState", in: stateDirectory)
 
         // initial managers restoration happens in start() which is called at the start of the app
 
