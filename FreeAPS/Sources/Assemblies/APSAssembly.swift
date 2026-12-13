@@ -34,13 +34,50 @@ final class APSAssembly: Assembly {
                 overrideStorage: r.resolve(OverrideStorage.self)!
             )
         }
+        container.register(BoostSettingsStore.self) { r in
+            let coordinator = r.resolve(AppCoordinator.self)!
+            return BoostSettingsStore(storage: r.resolve(FileStorage.self)!) { settings in
+                coordinator.updateBoostHome { $0.apply(settings) }
+            }
+        }
+        container.register(BoostDecisionHistoryStore.self) { r in
+            let coordinator = r.resolve(AppCoordinator.self)!
+            return BoostDecisionHistoryStore(storage: r.resolve(FileStorage.self)!) { history in
+                coordinator.updateBoostHome { $0.update(history: history, now: Date()) }
+            }
+        }
+        container.register(BoostModelLogStore.self) { r in BoostModelLogStore(storage: r.resolve(FileStorage.self)!) }
+        container.register(BoostAutoConfigService.self) { r in
+            BoostAutoConfigService(
+                storage: r.resolve(FileStorage.self)!,
+                settingsStore: r.resolve(BoostSettingsStore.self)!,
+                reader: BoostHistoryReader(
+                    insulinStats: r.resolve(InsulinStatsService.self)!,
+                    glucoseStatistics: r.resolve(GlucoseStatistics.self)!,
+                    coreData: CoreDataStorage(),
+                    modelLog: r.resolve(BoostModelLogStore.self)!
+                ),
+                appCoordinator: r.resolve(AppCoordinator.self)!
+            )
+        }
+        container.register(BoostRunner.self) { r in
+            BoostRunner(
+                storage: r.resolve(FileStorage.self)!,
+                settingsStore: r.resolve(BoostSettingsStore.self)!,
+                history: r.resolve(BoostDecisionHistoryStore.self)!,
+                modelLog: r.resolve(BoostModelLogStore.self)!,
+                autoConfig: r.resolve(BoostAutoConfigService.self)!,
+                glucoseHistory: CoreDataStorage()
+            )
+        }
         container.register(OpenAPS.self) { r in
             OpenAPS(
                 storage: r.resolve(FileStorage.self)!,
                 glucoseStorage: r.resolve(GlucoseStorage.self)!,
                 pumpStorage: r.resolve(PumpHistoryStorage.self)!,
                 settingsManager: r.resolve(SettingsManager.self)!,
-                appCoordinator: r.resolve(AppCoordinator.self)!
+                appCoordinator: r.resolve(AppCoordinator.self)!,
+                boostRunner: r.resolve(BoostRunner.self)!
             )
         }
         container.register(APSManager.self) { r in
