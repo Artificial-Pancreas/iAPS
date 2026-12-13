@@ -15,15 +15,11 @@ enum NightscoutInsulinQuery: Sendable, CaseIterable {
     case profileSwitches
     /// `"Site Change"`, every uploader's: a pod's, patch's or set's change (the pump sessions)
     case siteChanges
-    /// `"Announcement"` with `notes` starting "Alarm": iAPS's pump alarms, a pod's or patch's end. The server matches
-    /// the prefix (v1 passes `find[]` to Mongo as it is: `$regex`), the titles are matched here
-    /// (`NightscoutInsulinTreatment.alarm()`).
-    case announcements
 
     /// The queries whose treatments become insulin records (the profile switches are the schedules').
     static let insulin: [NightscoutInsulinQuery] = [.tempBasals, .boluses, .comboBoluses, .suspendNotes, .resumeNotes]
     /// The queries whose treatments become the Nightscout pump sessions (`NightscoutSessionsInput`).
-    static let sessions: [NightscoutInsulinQuery] = [.siteChanges, .announcements]
+    static let sessions: [NightscoutInsulinQuery] = [.siteChanges]
 
     var queryItems: [URLQueryItem] {
         switch self {
@@ -41,11 +37,6 @@ enum NightscoutInsulinQuery: Sendable, CaseIterable {
             [URLQueryItem(name: "find[eventType]", value: "Profile Switch")]
         case .siteChanges:
             [URLQueryItem(name: "find[eventType]", value: "Site Change")]
-        case .announcements:
-            [
-                URLQueryItem(name: "find[eventType]", value: "Announcement"),
-                URLQueryItem(name: "find[notes][$regex]", value: "^Alarm")
-            ]
         }
     }
 }
@@ -343,136 +334,6 @@ struct NightscoutInsulinTreatment: Decodable, Sendable, Equatable {
         return createdAt
     }
 
-    /// A pod's or patch's end from iAPS's alarm `"Announcement"` (`NightscoutConversions`: `notes` "Alarm
-    /// Optional(\"<title>\") pumpAlarm", the title in the phone's language): MedtrumKit's "Reservoir empty" ran empty,
-    /// "Occlusion" and "Patch fault" an occlusion or fault, in any of its languages (`alarmTitles`). Any other
-    /// announcement or alarm (a limit, the base restarted, a remote command, the user's) is none: it ends nothing.
-    func alarm() -> NightscoutAlarm? {
-        guard isValid != false, eventType == "Announcement", let createdAt,
-              let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines), notes.hasPrefix("Alarm")
-        else { return nil }
-        guard let reason = Self.alarmTitles.first(where: { notes.contains($0.title) })?.reason else { return nil }
-        return NightscoutAlarm(date: createdAt, reason: reason)
-    }
-
-    /// MedtrumKit's alert titles that end a patch (`MedtrumAlert.title`), in every language of its string catalog
-    /// (`MedtrumKit/Localization/Localizable.xcstrings`), its earlier values too (the catalog's history: an alarm
-    /// uploaded within the backfill's 120 days carries the title of its day). None is part of another alert's title
-    /// (the limits, the base restarted) in any revision. OmnipodKit uploads no alarms.
-    static let alarmTitles: [(title: String, reason: PatchEndReason)] =
-        ranEmptyTitles.map { (title: $0, reason: PatchEndReason.ranEmpty) } +
-        occlusionOrFaultTitles.map { (title: $0, reason: PatchEndReason.occlusionOrFault) }
-
-    private static let ranEmptyTitles: [String] = [
-        "Alert: Reservoir empty",
-        "تنبيه: الخزان فارغ",
-        "Upozornění: Prázdná nádržka",
-        "Advarsel: Beholderen er tom",
-        "Warnung: Reservoir leer",
-        "Aviso: Depósito vacío",
-        "Hälytys: Säiliö tyhjä",
-        "Avertissement : réservoir vide",
-        "התראה: מאגר ריק",
-        "Figyelem: A tartály üres",
-        "Avviso: serbatoio vuoto",
-        "警告：貯水タンクが空です",
-        "경고: 저수조 비움",
-        "Varsel: Tomt reservoar",
-        "Waarschuwing: Reservoir leeg",
-        "Ostrzeżenie: Zbiornik pusty",
-        "Aviso: Reservatório vazio",
-        "Avertisment: Rezervorul este gol",
-        "Предупреждение: резервуар пуст",
-        "Upozornenie: Nádrž je prázdna",
-        "Opozorilo: Rezervoar je prazen",
-        "Varning: Reservoaren är tom",
-        "Uyarı: Depo boş",
-        "Попередження: резервуар порожній",
-        "Cảnh báo: Hồ chứa trống",
-        "警报：水箱已空",
-        // earlier catalog values (de, nb until September 2026; cs, sv until November)
-        "Warnung: Behälter leer",
-        "Varsel: Beholderen er tom",
-        "Upozornění: Nádrž je prázdná",
-        "Varning: Behållaren är tom"
-    ]
-
-    private static let occlusionOrFaultTitles: [String] = [
-        "Alert: Occlusion",
-        "تنبيه: انسداد",
-        "Upozornění: Uzávěr",
-        "Advarsel: Blokering",
-        "Warnung: Verstopfung",
-        "Aviso: Oclusión",
-        "Varoitus: Tukos",
-        "Avertissement : occlusion",
-        "התראה: חסימה",
-        "Figyelem: elzáródás",
-        "Avviso: occlusione",
-        "警告：閉塞",
-        "경고: 폐색",
-        "Varsel: Blokkering",
-        "Waarschuwing: verstopping",
-        "Ostrzeżenie: niedrożność",
-        "Aviso: Oclusão",
-        "Avertisment: Ocluzie",
-        "Предупреждение: окклюзия",
-        "Upozornenie: Okluzia",
-        "Opozorilo: zapora",
-        "Varning: Blockering",
-        "Uyarı: Tıkanma",
-        "Попередження: Оклюзія",
-        "Cảnh báo: Tắc nghẽn",
-        "警报：阻塞",
-        "Alert: Patch fault",
-        "تنبيه: خطأ في التصحيح",
-        "Upozornění: Porucha patche",
-        "Advarsel: Fejl i opdateringen",
-        "Warnung: Patch-Fehler",
-        "Aviso: Error en el parche",
-        "Hälytys: Päivitysvirhe",
-        "Alerte : erreur de mise à jour",
-        "התראה: תקלה בתיקון",
-        "Figyelem: Frissítési hiba",
-        "Avviso: errore di patch",
-        "警告：パッチの不具合",
-        "경고: 패치 오류",
-        "Varsel: Feil med patch",
-        "Waarschuwing: Fout in patch",
-        "Ostrzeżenie: Błąd aktualizacji",
-        "Aviso: Falha na atualização",
-        "Avertisment: Eroare la aplicarea pompei",
-        "Предупреждение: Ошибка установки исправления",
-        "Upozornenie: Chyba aktualizácie",
-        "Opozorilo: Napaka pri namestitvi popravka",
-        "Varning: Fel i patchen",
-        "Uyarı: Yama hatası",
-        "Попередження: Помилка оновлення",
-        "Cảnh báo: lỗi vá",
-        "警报：贴泵硬件故障",
-        // earlier catalog values (de, nb until September 2026; ro until August; zh-Hans until August; cs, sv until
-        // November)
-        "Warnung: Okklusion",
-        "Warnung: Fehler beim Patch",
-        "Varsel: Feil i oppdateringen",
-        "Avertisment: Eroare la aplicarea patch-ului",
-        "警报：储药器故障",
-        "警报：储药贴故障",
-        "警报：补丁故障",
-        "Upozornění: Chyba v opravě",
-        "Varning: Fel i uppdateringen",
-        // the first key, "Alert: Occlussion" (12-14 June 2026), in its languages
-        "Alert: Occlussion",
-        "Upozornění: Okluze",
-        "Aviso: oclusión",
-        "התראה: סתירה",
-        "Advarsel: Blokkering",
-        "Waarschuwing: Occlusie",
-        "Ostrzeżenie: zablokowanie",
-        "Varning: Ocklusion",
-        "Cảnh báo: Occlussion"
-    ]
-
     /// The store rows of the fetched treatments (several queries, merged), newest first, one per identity (the
     /// store's `(kind, second)`): a document fetched by two queries counts once (by `pagingKey`); of two temps in
     /// one second the one with a duration wins (a zero-length cancel next to the new temp); otherwise the first.
@@ -513,23 +374,20 @@ struct NightscoutInsulinBackfill: Sendable, Equatable {
     }
 }
 
-/// What the Nightscout pump sessions are built from (`PumpSessionRules.nightscoutSessions`): the Site Changes, the end
-/// alarms and the evidence (the insulin treatments' coverage) of the time every insulin and session query fetched
-/// completely (`FetchedInsulin.sessionsComplete`).
+/// What the Nightscout pump sessions are built from (`PumpSessionRules.nightscoutSessions`): the Site Changes and the
+/// evidence (the insulin treatments' coverage) of the time every insulin and session query fetched completely
+/// (`FetchedInsulin.sessionsComplete`).
 struct NightscoutSessionsInput: Sendable, Equatable {
     /// both upload schemes, every uploader's (`NightscoutInsulinTreatment.siteChange`), oldest first
     let siteChanges: [Date]
-    /// oldest first
-    let alarms: [NightscoutAlarm]
     /// `NightscoutInsulinTreatment.coverage`
     let evidence: [DateInterval]
-    /// The window's start: the oldest record fetched (a treatment, a Site Change, an alarm Announcement) inside the
-    /// complete time. Before it the server returned nothing (pruned history): the sessions stored there stay.
+    /// The window's start: the oldest record fetched (a treatment, a Site Change) inside the complete time. Before it
+    /// the server returned nothing (pruned history): the sessions stored there stay.
     let from: Date
 
-    init(siteChanges: [Date], alarms: [NightscoutAlarm], evidence: [DateInterval], from: Date) {
+    init(siteChanges: [Date], evidence: [DateInterval], from: Date) {
         self.siteChanges = siteChanges
-        self.alarms = alarms
         self.evidence = evidence
         self.from = from
     }
@@ -540,9 +398,6 @@ struct NightscoutSessionsInput: Sendable, Equatable {
         let inside = { (date: Date?) -> Date? in date.flatMap { $0 >= complete.start ? $0 : nil } }
         let lifecycle = fetched.sessionTreatments
         siteChanges = lifecycle.compactMap { inside($0.siteChange) }.sorted()
-        alarms = lifecycle.compactMap { treatment in
-            treatment.alarm().flatMap { inside($0.date) != nil ? $0 : nil }
-        }.sorted { $0.date < $1.date }
         let oldest = (fetched.treatments + lifecycle).compactMap { inside($0.createdAt) }.min()
         guard let oldest else { return nil }
         self.evidence = evidence

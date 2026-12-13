@@ -616,7 +616,7 @@ actor PumpEventStore: AppService, LifetimeOwner {
         let input = request.input
         let window = result.window.map { "\(logDate($0.start))–\(logDate($0.end))" } ?? "none"
         return "Pump event store: Nightscout sessions of \(request.plugin ?? "no pump") from " +
-            "\(input.siteChanges.count) Site Changes, \(input.alarms.count) alarms over \(window): " +
+            "\(input.siteChanges.count) Site Changes over \(window): " +
             "\(result.sessions) sessions (\(result.inserted) new, \(result.updated) changed), \(result.deleted) deleted, " +
             "\(result.kept) kept for the user's fields" + (result.prefixed ? ", the oldest pump session's prefix" : "")
     }
@@ -1701,7 +1701,6 @@ struct CoreDataPumpEventDatabase: PumpEventDatabase {
         let input = request.input
         let built = PumpSessionRules.nightscoutSessions(
             siteChanges: input.siteChanges,
-            alarms: input.alarms,
             evidence: input.evidence,
             from: input.from,
             to: to,
@@ -1931,7 +1930,7 @@ struct PumpSessionValue: Sendable, Equatable, Identifiable {
     var localStart: Date?
     /// covered until: the last heartbeat while its unit delivered, or the end of the Nightscout evidence
     var lastSeen: Date
-    /// nil while it can go on; set when it closed, or from a Nightscout alarm or bound
+    /// nil while it can go on; set when it closed, or from a Nightscout bound
     var end: Date?
     /// inside `[start, lastSeen]`, sorted
     var gaps: [DateInterval] = []
@@ -2061,12 +2060,6 @@ enum PumpSessionChange: Sendable, Equatable {
     case start(PumpSessionValue, closing: PumpSessionValue?)
 }
 
-/// A Nightscout alarm Announcement that ends a pod or patch, its text already mapped (unknown alarms dropped).
-struct NightscoutAlarm: Sendable, Equatable {
-    let date: Date
-    let reason: PatchEndReason
-}
-
 /// What a Nightscout import writes (`PumpSessionRules.nightscoutSessions`).
 struct NightscoutSessions: Sendable, Equatable {
     /// the window the import replaces: the stored Nightscout sessions starting in it go, except `kept`; nil: none
@@ -2112,8 +2105,6 @@ enum PumpSessionRules {
         /// primes of one set change; also a local site's re-send window (`dedupWindow`), the sameness of a stored
         /// Nightscout session and of the seed's adoption
         static let siteChangeCluster: TimeInterval = .minutes(15)
-        /// a Nightscout alarm ends a pod or patch up to this long after its `maxLife`; a later one is another unit's
-        static let alarmMargin: TimeInterval = .hours(12)
     }
 
     /// Medtrum and Omnipod: activated, worn, replaced.
@@ -2474,7 +2465,7 @@ enum PumpSessionRules {
         adopted.id = nightscout.id
         adopted.end = nil
         adopted = withEnteredFields(of: nightscout, in: adopted)
-        // open: Nightscout's end reason (an alarm of its piece) isn't this session's; the pump's or the user's stays
+        // open: a Nightscout end reason isn't this session's; the pump's or the user's stays
         if adopted.endReasonSource == .nightscout {
             adopted.endReason = nil
             adopted.endReasonSource = .none
@@ -2559,11 +2550,10 @@ enum PumpSessionRules {
     }
 
     /// A piece of the window: one change's from its activation, or one without (before the first activation, after a
-    /// `maxLife` without an alarm). `alarmsUntil`: a pod's or patch's alarms count before it; nil: none count.
+    /// `maxLife`).
     private struct Piece {
         let span: DateInterval
         let activation: Date?
-        let alarmsUntil: Date?
         /// the piece before the first activation
         let isFirst: Bool
     }
@@ -2572,16 +2562,12 @@ enum PumpSessionRules {
     /// - The window is split at the activations (`activations`) and the oldest pump session's activation. A piece
     ///   with an activation is that change's: a pod's or patch's (at most its `maxLife`), or a tube pump's site
     ///   (`site`). The plugin is the current pump's (`pluginAssumed`). Before the first activation, and after a
-    ///   `maxLife` without an alarm up to the next one, are pieces without an activation.
+    ///   `maxLife` up to the next one, are pieces without an activation.
     /// - Every piece is covered by the evidence in it, its gaps the time between longer than the slack; it starts at
     ///   its activation when the evidence does within the slack of it, otherwise at the evidence (partial).
-    /// - A pod's or patch's first alarm at or after its first evidence, before the next activation and at most
-    ///   `alarmMargin` after its `maxLife`, ends it there with its reason (the alarm repeats; a later one is another
-    ///   unit's or none; the time from the last evidence a gap when longer than the slack). After it nothing is written
-    ///   up to the next activation (the stopped unit's loops, or an unrecorded unit's: no piece between two pods).
-    ///   Without one it ends at its last evidence, `endApproximate`. A tube pump's alarms end nothing.
+    /// - A session ends at its last evidence, `endApproximate`, without an end reason.
     /// - A Nightscout session is never open. A piece without evidence makes no session; nothing before the retention's
-    ///   `cutoff` is written. An alarm after its piece's `maxLife` ends it there, `endApproximate`.
+    ///   `cutoff` is written.
     /// - A re-run whose evidence ends earlier (the server pruned, an upload deleted) shrinks the sessions' tails: their
     ///   `lastSeen` and `end` move back, the store's change signal covering the time between (`touched`); the time
     ///   after the new `lastSeen` stays as uncovered as the server now says.
@@ -2604,7 +2590,6 @@ enum PumpSessionRules {
     ///   - cutoff: the retention's start
     static func nightscoutSessions(
         siteChanges: [Date],
-        alarms: [NightscoutAlarm],
         evidence: [DateInterval],
         from: Date,
         to: Date,
@@ -2637,18 +2622,12 @@ enum PumpSessionRules {
         var result = NightscoutSessions(window: window)
 
         let evidence = PumpEventStore.merge(PumpEventStore.intersect(evidence, with: window))
-        let alarms = life == nil ? [] : alarms.sorted { $0.date < $1.date }
 
         var pieces: [Piece] = []
         let cuts = allCuts.filter { (window.start ..< window.end).contains($0) }
         let firstCut = cuts.first ?? window.end
         if firstCut > window.start {
-            pieces.append(Piece(
-                span: DateInterval(start: window.start, end: firstCut),
-                activation: nil,
-                alarmsUntil: life == nil ? nil : firstCut,
-                isFirst: true
-            ))
+            pieces.append(Piece(span: DateInterval(start: window.start, end: firstCut), activation: nil, isFirst: true))
         }
         for (index, activation) in cuts.enumerated() {
             let next = index + 1 < cuts.count ? cuts[index + 1] : window.end
@@ -2657,30 +2636,13 @@ enum PumpSessionRules {
                 ?? false
             let pieceLife = isLocal ? maxLife(local?.plugin) : life
             guard let life = pieceLife else {
-                pieces
-                    .append(Piece(
-                        span: DateInterval(start: activation, end: next),
-                        activation: activation,
-                        alarmsUntil: nil,
-                        isFirst: false
-                    ))
+                pieces.append(Piece(span: DateInterval(start: activation, end: next), activation: activation, isFirst: false))
                 continue
             }
-            let expiry = activation.addingTimeInterval(life)
-            let end = Swift.min(next, expiry)
-            let until = Swift.min(next, expiry.addingTimeInterval(Config.alarmMargin))
-            pieces
-                .append(Piece(
-                    span: DateInterval(start: activation, end: end),
-                    activation: activation,
-                    alarmsUntil: until,
-                    isFirst: false
-                ))
-            // the same alarm as its session takes: from its first evidence on
-            let firstEvidence = evidence.first { $0.end > activation && $0.start < end }.map { Swift.max($0.start, activation) }
-            let alarmed = alarms.contains { $0.date >= (firstEvidence ?? activation) && $0.date < until }
-            if !alarmed, end < next {
-                pieces.append(Piece(span: DateInterval(start: end, end: next), activation: nil, alarmsUntil: nil, isFirst: false))
+            let end = Swift.min(next, activation.addingTimeInterval(life))
+            pieces.append(Piece(span: DateInterval(start: activation, end: end), activation: activation, isFirst: false))
+            if end < next {
+                pieces.append(Piece(span: DateInterval(start: end, end: next), activation: nil, isFirst: false))
             }
         }
 
@@ -2727,11 +2689,7 @@ enum PumpSessionRules {
                 continue
             }
 
-            guard let start = begin, let first = covered.first, var lastSeen = covered.last?.end else { continue }
-            let alarm = piece.alarmsUntil.flatMap { until in alarms.first { $0.date >= first.start && $0.date < until } }
-            if let alarm {
-                lastSeen = Swift.min(alarm.date, piece.span.end)
-            }
+            guard let start = begin, let lastSeen = covered.last?.end else { continue }
             let span = DateInterval(start: start, end: Swift.max(start, lastSeen))
             var session = PumpSessionValue(
                 id: UUID(),
@@ -2743,18 +2701,8 @@ enum PumpSessionRules {
                 gaps: gaps(span),
                 flags: plugin == nil ? [] : kind(plugin).union(.pluginAssumed)
             )
-            if let alarm {
-                session.end = alarm.date
-                session.endReason = alarm.reason
-                session.endReasonSource = .nightscout
-                // after its `maxLife` (within `alarmMargin`): the time between is unknown
-                if alarm.date > session.lastSeen {
-                    session.flags.insert(.endApproximate)
-                }
-            } else {
-                session.end = session.lastSeen
-                session.flags.insert(.endApproximate)
-            }
+            session.end = session.lastSeen
+            session.flags.insert(.endApproximate)
             if let cutoff {
                 guard session.lastSeen >= cutoff else { continue }
                 if session.start < cutoff {
@@ -2816,7 +2764,7 @@ enum PumpSessionRules {
     }
 
     /// A stored Nightscout session's entered fields as a rebuilt one or a prefix takes them: without a Nightscout end
-    /// reason (the rebuilt piece has its own alarm or none; an open pump session has no end).
+    /// reason (a rebuilt session has none; an open pump session has no end).
     static func withoutNightscoutReason(_ session: PumpSessionValue) -> PumpSessionValue {
         guard session.endReasonSource == .nightscout else { return session }
         var result = session
