@@ -36,12 +36,12 @@ public final class AppGroupCGMSettingsViewController: UIHostingController<AppGro
         let onDelete = viewModel.onDelete
             .sink { [weak self] in
                 guard let self = self else { return }
-                self.cgmManager.notifyDelegateOfDeletion {
+                Task { @MainActor in
+                    nonisolated(unsafe) let cgmManager = self.cgmManager
+                    await cgmManager.delete()
                     self.cgmManager.deleted()
-                    DispatchQueue.main.async {
-                        self.completionDelegate?.completionNotifyingDidComplete(self)
-                        self.dismiss(animated: true)
-                    }
+                    self.completionDelegate?.completionNotifyingDidComplete(self)
+                    self.dismiss(animated: true)
                 }
             }
 

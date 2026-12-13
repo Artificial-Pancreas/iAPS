@@ -7,7 +7,7 @@ import LoopKitUI
 import Swinject
 
 public class AppGroupCGM: CGMManager {
-    public static let pluginIdentifier = "AppGroupCGM"
+    public let pluginIdentifier = "AppGroupCGM"
 
     public static let localizedTitle = NSLocalizedString(
         "Shared App Group CGM",
@@ -28,12 +28,11 @@ public class AppGroupCGM: CGMManager {
         true
     }
 
-    public let delegate = WeakSynchronizedDelegate<CGMManagerDelegate>()
+    public var inSignalLoss: Bool { false }
 
-    public var delegateQueue: DispatchQueue! {
-        get { delegate.queue }
-        set { delegate.queue = newValue }
-    }
+    public var isInoperable: Bool { false }
+
+    public let delegate = WeakSynchronizedDelegate<CGMManagerDelegate>()
 
     public var cgmManagerDelegate: CGMManagerDelegate? {
         get { delegate.delegate }
@@ -100,7 +99,7 @@ public class AppGroupCGM: CGMManager {
             self.fetchNewDataIfNeeded { result in
                 guard case .newData = result else { return }
                 self.delegate.notify { delegate in
-                    delegate?.cgmManager(self, hasNew: result)
+                    await delegate?.cgmManager(self, hasNew: result)
                 }
             }
         }
@@ -122,9 +121,7 @@ private final class HeartbeatRelay: AppGroupCGMHeartBeatDelegate, @unchecked Sen
 // MARK: - AlertResponder implementation
 
 public extension AppGroupCGM {
-    func acknowledgeAlert(alertIdentifier _: Alert.AlertIdentifier, completion: @escaping (Error?) -> Void) {
-        completion(nil)
-    }
+    func acknowledgeAlert(alertIdentifier _: Alert.AlertIdentifier) async throws {}
 }
 
 // MARK: - AlertSoundVendor implementation
