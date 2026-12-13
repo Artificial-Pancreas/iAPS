@@ -173,18 +173,12 @@ enum KnownPlugins {
         }
     }
 
-    /// Medtrum's status reports 0 for a reservoir flagged empty, the mock pump's reports 50 U and above as above the
-    /// threshold: both keep their own reading.
-    private static let ownReservoirReading: Set<String> = [PluginID.medtrum, PluginID.mockPump]
-
     /// The pump status' reservoir level; the driver's own state when the status carries none.
     static func pumpReservoir(_ pumpManager: PumpManager) -> ReservoirReading? {
-        if !ownReservoirReading.contains(pumpManager.pluginIdentifier) {
-            switch pumpManager.status.reservoirLevel {
-            case let .measured(units): return .units(Decimal(units))
-            case .aboveThreshold: return .aboveThreshold
-            case nil: break
-            }
+        switch pumpManager.status.reservoirLevel {
+        case let .measured(units): return .units(Decimal(units))
+        case .aboveThreshold: return .aboveThreshold
+        case nil: break
         }
 
         switch pumpManager.pluginIdentifier {

@@ -1186,11 +1186,12 @@ final class KnownPluginsReservoirTests: XCTestCase {
         XCTAssertNil(reading(level: nil))
     }
 
-    func testTheMockPumpKeepsItsOwnReading() throws {
-        for units in [20.0, 200.0] {
+    func testTheMockPumpIsReadFromItsStatus() throws {
+        let expected: [(Double, ReservoirReading)] = [(20, .units(20)), (50, .aboveThreshold), (200, .aboveThreshold)]
+        for (units, reading) in expected {
             let state = MockPumpManagerState(reservoirUnitsRemaining: units)
             let pump = try XCTUnwrap(MockPumpManager(rawState: ["state": state.rawValue]))
-            XCTAssertEqual(KnownPlugins.pumpReservoir(pump), .units(Decimal(units)))
+            XCTAssertEqual(KnownPlugins.pumpReservoir(pump), reading, "\(units) U")
         }
     }
 }
