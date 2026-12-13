@@ -149,7 +149,7 @@ final class KnownPluginsDanaDetectionTests: XCTestCase {
     }
 
     func testDanaIsDetectedByPluginIdentifier() {
-        // DanaKitPumpManager.pluginIdentifier, as stored with the pump manager's raw state
+        // PluginID.dana, as stored with the pump manager's raw state
         XCTAssertTrue(KnownPlugins.isDanaPump(pluginIdentifier: "Dana"))
     }
 

@@ -12,19 +12,39 @@ import MockKit
 import NightscoutRemoteCGM
 import OmnipodKit
 
+/// The device managers' plugin identifiers. Literals, not read from the kits: they key the saved manager state,
+/// so a kit renaming its identifier must not change them silently.
+enum PluginID {
+    static let omnipod = "Omni"
+    static let medtrum = "Medtrum"
+    static let dana = "Dana"
+    static let minimed = "Minimed500"
+    static let mockPump = "MockPumpManager"
+    static let mockCGM = "MockCGMManager"
+    static let dexcomG5 = "DexG5Transmitter"
+    static let dexcomG6 = "DexG6Transmitter"
+    static let dexcomG7 = "G7CGMManager"
+    static let libreTransmitter = "LibreTransmitterManagerV3"
+    static let libreLoop = "LibreLoopCGMManager"
+    static let eversense = "EversenseKit"
+    static let nightscout = "NightscoutRemoteCGM"
+    static let dexcomShare = "DexShareClient"
+    static let appGroupCGM = "AppGroupCGM"
+}
+
 enum KnownPlugins {
     static func allowCalibrations(for cgmManager: CGMManager) -> Bool {
-        cgmManager.pluginIdentifier == LibreTransmitterManagerV3.pluginIdentifier ||
-            cgmManager.pluginIdentifier == LibreLoopCGMManager.pluginIdentifier ||
-            cgmManager.pluginIdentifier == G6CGMManager.pluginIdentifier ||
-            cgmManager.pluginIdentifier == G7CGMManager.pluginIdentifier ||
-            cgmManager.pluginIdentifier == EversenseCGMManager.pluginIdentifier
+        cgmManager.pluginIdentifier == PluginID.libreTransmitter ||
+            cgmManager.pluginIdentifier == PluginID.libreLoop ||
+            cgmManager.pluginIdentifier == PluginID.dexcomG6 ||
+            cgmManager.pluginIdentifier == PluginID.dexcomG7 ||
+            cgmManager.pluginIdentifier == PluginID.eversense
     }
 
     static func glucoseUploadingAvailable(for cgmManager: CGMManager) -> Bool {
         switch cgmManager.pluginIdentifier {
-        case MockCGMManager.pluginIdentifier: return false
-        case NightscoutRemoteCGM.pluginIdentifier: return false
+        case PluginID.mockCGM: return false
+        case PluginID.nightscout: return false
         default: return true
         }
     }
@@ -35,15 +55,14 @@ enum KnownPlugins {
         guard let cgmManager else { return nil }
 
         return switch cgmManager.pluginIdentifier {
-        case G6CGMManager.pluginIdentifier: 10 * secondsOfDay
-        case G7CGMManager.pluginIdentifier: g7SessionSpan(cgmManager as? G7CGMManager)
-        case LibreTransmitterManagerV3.pluginIdentifier: libreExpirationSeconds
-        case LibreLoopCGMManager.pluginIdentifier:
+        case PluginID.dexcomG6: 10 * secondsOfDay
+        case PluginID.dexcomG7: g7SessionSpan(cgmManager as? G7CGMManager)
+        case PluginID.libreTransmitter: libreExpirationSeconds
+        case PluginID.libreLoop:
             (cgmManager as? LibreLoopCGMManager)?.state.wearDurationMinutes.map { TimeInterval($0) * 60 }
                 ?? LibreLoopSensorLifecycle.activeDuration
-        case MinimedPumpManager.pluginIdentifier: 6 * secondsOfDay
-        case EversenseCGMManager
-            .pluginIdentifier: (((cgmManager as? EversenseCGMManager)?.state.is365 ?? false) ? 365 : 180) * secondsOfDay
+        case PluginID.minimed: 6 * secondsOfDay
+        case PluginID.eversense: (((cgmManager as? EversenseCGMManager)?.state.is365 ?? false) ? 365 : 180) * secondsOfDay
         default: nil
         }
     }
@@ -66,17 +85,17 @@ enum KnownPlugins {
 
     static func sessionStart(cgmManager: CGMManager) -> Date? {
         switch cgmManager.pluginIdentifier {
-        case G5CGMManager.pluginIdentifier:
+        case PluginID.dexcomG5:
             return (cgmManager as? G5CGMManager)?.latestReading?.sessionStartDate
-        case G6CGMManager.pluginIdentifier:
+        case PluginID.dexcomG6:
             return (cgmManager as? G6CGMManager)?.latestReading?.sessionStartDate
-        case G7CGMManager.pluginIdentifier:
+        case PluginID.dexcomG7:
             return (cgmManager as? G7CGMManager)?.sensorFinishesWarmupAt
-        case LibreTransmitterManagerV3.pluginIdentifier:
+        case PluginID.libreTransmitter:
             return (cgmManager as? LibreTransmitterManagerV3)?.sensorInfoObservable.activatedAt
-        case LibreLoopCGMManager.pluginIdentifier:
+        case PluginID.libreLoop:
             return (cgmManager as? LibreLoopCGMManager)?.state.activatedAt
-        case EversenseCGMManager.pluginIdentifier:
+        case PluginID.eversense:
             return (cgmManager as? EversenseCGMManager)?.state.activatedAt
         default:
             return nil
@@ -85,11 +104,11 @@ enum KnownPlugins {
 
     static func appURLByPluginIdentifier(pluginIdentifier: String) -> URL? {
         switch pluginIdentifier {
-        case G5CGMManager.pluginIdentifier:
+        case PluginID.dexcomG5:
             URL(string: "dexcomgcgm://")!
-        case G6CGMManager.pluginIdentifier:
+        case PluginID.dexcomG6:
             URL(string: "dexcomg6://")!
-        case G7CGMManager.pluginIdentifier:
+        case PluginID.dexcomG7:
             URL(string: "dexcomg7://")!
         default: nil
         }
@@ -99,16 +118,16 @@ enum KnownPlugins {
         guard let cgmManager else { return nil }
 
         switch cgmManager.pluginIdentifier {
-        case G5CGMManager.pluginIdentifier: return "dexcomG5"
-        case G6CGMManager.pluginIdentifier: return "dexcomG6"
-        case G7CGMManager.pluginIdentifier: return "dexcomG7"
-        case EversenseCGMManager.pluginIdentifier: return "eversense"
-        case LibreTransmitterManagerV3.pluginIdentifier: return "libreTransmitter"
-        case LibreLoopCGMManager.pluginIdentifier: return "libre3"
-        case NightscoutRemoteCGM.pluginIdentifier: return "nightscout"
-        case MockCGMManager.pluginIdentifier: return "simulator"
-        case MinimedPumpManager.pluginIdentifier: return "enlite"
-        case AppGroupCGM.pluginIdentifier:
+        case PluginID.dexcomG5: return "dexcomG5"
+        case PluginID.dexcomG6: return "dexcomG6"
+        case PluginID.dexcomG7: return "dexcomG7"
+        case PluginID.eversense: return "eversense"
+        case PluginID.libreTransmitter: return "libreTransmitter"
+        case PluginID.libreLoop: return "libre3"
+        case PluginID.nightscout: return "nightscout"
+        case PluginID.mockCGM: return "simulator"
+        case PluginID.minimed: return "enlite"
+        case PluginID.appGroupCGM:
             guard let cgmManager = cgmManager as? AppGroupCGM else {
                 return nil
             }
@@ -121,10 +140,10 @@ enum KnownPlugins {
     /// The kind of pump the Home header draws, by the pump manager's plugin identifier (`PumpDisplayInfo.identifier`).
     static func headerPump(pluginIdentifier: String) -> HeaderPump {
         switch pluginIdentifier {
-        case OmniPumpManager.pluginIdentifier: .pod
-        case MedtrumPumpManager.pluginIdentifier: .medtrum
-        case DanaKitPumpManager.pluginIdentifier: .dana
-        case MinimedPumpManager.pluginIdentifier: .medtronic
+        case PluginID.omnipod: .pod
+        case PluginID.medtrum: .medtrum
+        case PluginID.dana: .dana
+        case PluginID.minimed: .medtronic
         default: .other
         }
     }
@@ -136,9 +155,9 @@ enum KnownPlugins {
 
     static func pumpActivationDate(_ pumpManager: PumpManager) -> Date? {
         switch pumpManager.pluginIdentifier {
-        case MedtrumPumpManager.pluginIdentifier:
+        case PluginID.medtrum:
             return (pumpManager as? MedtrumPumpManager)?.state.patchActivatedAt
-        case OmniPumpManager.pluginIdentifier:
+        case PluginID.omnipod:
             return (pumpManager as? OmniPumpManager)?.state.podState?.activatedAt
         default: return nil
         }
@@ -146,9 +165,9 @@ enum KnownPlugins {
 
     static func pumpExpirationDate(_ pumpManager: PumpManager) -> Date? {
         switch pumpManager.pluginIdentifier {
-        case MedtrumPumpManager.pluginIdentifier:
+        case PluginID.medtrum:
             return (pumpManager as? MedtrumPumpManager)?.state.patchExpiresAt
-        case OmniPumpManager.pluginIdentifier:
+        case PluginID.omnipod:
             return (pumpManager as? OmniPumpManager)?.state.podState?.expiresAt
         default: return nil
         }
@@ -156,7 +175,7 @@ enum KnownPlugins {
 
     static func pumpReservoir(_ pumpManager: PumpManager) -> ReservoirReading? {
         switch pumpManager.pluginIdentifier {
-        case OmniPumpManager.pluginIdentifier:
+        case PluginID.omnipod:
             if let reservoirVal = (pumpManager as? OmniPumpManager)?.state.podState?.lastInsulinMeasurements?.reservoirLevel,
                reservoirVal <= 50
             {
@@ -164,13 +183,13 @@ enum KnownPlugins {
             } else {
                 return .aboveThreshold
             }
-        case MedtrumPumpManager.pluginIdentifier:
+        case PluginID.medtrum:
             guard let reservoir = (pumpManager as? MedtrumPumpManager)?.state.reservoir else { return nil }
             return .units(Decimal(reservoir))
-        case DanaKitPumpManager.pluginIdentifier:
+        case PluginID.dana:
             guard let reservoir = (pumpManager as? DanaKitPumpManager)?.state.reservoirLevel else { return nil }
             return .units(Decimal(reservoir))
-        case MockPumpManager.pluginIdentifier:
+        case PluginID.mockPump:
             guard let reservoir = (pumpManager as? MockPumpManager)?.state.reservoirUnitsRemaining else { return nil }
             return .units(Decimal(reservoir))
         default: return nil
@@ -179,22 +198,22 @@ enum KnownPlugins {
 
     static func cgmInfo(for cgmManager: CGMManager) -> GlucoseSourceInfo? {
         switch cgmManager.pluginIdentifier {
-        case G5CGMManager.pluginIdentifier:
+        case PluginID.dexcomG5:
             guard let cgmManager = cgmManager as? G5CGMManager else { return nil }
             let description = "Dexcom tramsmitter ID: \(cgmManager.transmitter.ID)"
             return GlucoseSourceInfo(description: description, transmitterBattery: nil)
 
-        case G6CGMManager.pluginIdentifier:
+        case PluginID.dexcomG6:
             guard let cgmManager = cgmManager as? G6CGMManager else { return nil }
             let description = "Dexcom tramsmitter ID: \(cgmManager.transmitter.ID)"
             return GlucoseSourceInfo(description: description, transmitterBattery: nil)
 
-        case LibreTransmitterManagerV3.pluginIdentifier:
+        case PluginID.libreTransmitter:
             guard let cgmManager = cgmManager as? LibreTransmitterManagerV3,
                   let batteryLevel = cgmManager.batteryLevel else { return nil }
             return GlucoseSourceInfo(description: nil, transmitterBattery: batteryLevel)
 
-        case AppGroupCGM.pluginIdentifier:
+        case PluginID.appGroupCGM:
             var description = "Group ID: \(Bundle.main.appGroupSuiteName ?? "Not set")"
             if let cgmManager = cgmManager as? AppGroupCGM,
                let app = cgmManager.appGroupSource.latestReadingFrom?.displayName ?? cgmManager.appGroupSource
@@ -210,9 +229,9 @@ enum KnownPlugins {
 
     static func isOneMinuteReadingsEnabled(for cgmManager: CGMManager) -> Bool {
         switch cgmManager.pluginIdentifier {
-        case LibreTransmitterManagerV3.pluginIdentifier:
-            return (cgmManager as? LibreTransmitterManagerV3)?.allowOneMinuteReadings ?? false
-        case LibreLoopCGMManager.pluginIdentifier:
+        case PluginID.libreTransmitter:
+            return cgmManager is LibreTransmitterManagerV3 && Features.allowOneMinuteReadings
+        case PluginID.libreLoop:
             return (cgmManager as? LibreLoopCGMManager)?.state.experimentalMinuteByMinuteForwarding ?? false
         default: return false
         }
@@ -221,12 +240,12 @@ enum KnownPlugins {
     /// A Dana pump keeps its max basal and max bolus in its own (doctor's) settings: they can be read, not set.
     /// `pluginIdentifier` is the pump manager's (`PumpDisplayInfo.identifier`), `nil` with no pump.
     static func isDanaPump(pluginIdentifier: String?) -> Bool {
-        pluginIdentifier == DanaKitPumpManager.pluginIdentifier
+        pluginIdentifier == PluginID.dana
     }
 
     static func pumpModel(_ pumpManager: PumpManager) -> String? {
         switch pumpManager.pluginIdentifier {
-        case MinimedPumpManager.pluginIdentifier:
+        case PluginID.minimed:
             return (pumpManager as? MinimedPumpManager)?.state.pumpModel.rawValue
         default: return nil
         }

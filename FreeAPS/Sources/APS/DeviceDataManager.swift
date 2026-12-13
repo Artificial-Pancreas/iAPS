@@ -82,13 +82,13 @@ private let accessLock = NSRecursiveLock(label: "BaseDeviceDataManager.accessLoc
 
 private let staticCGMManagers: [CGMManagerDescriptor] = [
     CGMManagerDescriptor(
-        identifier: MockCGMManager.pluginIdentifier,
+        identifier: PluginID.mockCGM,
         localizedTitle: MockCGMManager.localizedTitle,
         manufacturer: nil,
         image: nil
     ),
     CGMManagerDescriptor(
-        identifier: AppGroupCGM.pluginIdentifier,
+        identifier: PluginID.appGroupCGM,
         localizedTitle: AppGroupCGM.localizedTitle,
         manufacturer: nil,
         image: nil
@@ -96,17 +96,17 @@ private let staticCGMManagers: [CGMManagerDescriptor] = [
 ]
 
 private let staticCGMManagersByIdentifier: [String: CGMManager.Type] = [
-    MockCGMManager.pluginIdentifier: MockCGMManager.self,
-    AppGroupCGM.pluginIdentifier: AppGroupCGM.self
+    PluginID.mockCGM: MockCGMManager.self,
+    PluginID.appGroupCGM: AppGroupCGM.self
 ]
 
 private let staticPumpManagersByIdentifier: [String: PumpManagerUI.Type] = [
-    MockPumpManager.pluginIdentifier: MockPumpManager.self
+    PluginID.mockPump: MockPumpManager.self
 ]
 
 private let availableStaticPumpManagers: [PumpManagerDescriptor] = [
     PumpManagerDescriptor(
-        identifier: MockPumpManager.pluginIdentifier,
+        identifier: PluginID.mockPump,
         localizedTitle: MockPumpManager.localizedTitle,
         manufacturer: nil,
         image: nil
