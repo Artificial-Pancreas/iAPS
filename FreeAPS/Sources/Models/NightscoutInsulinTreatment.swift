@@ -366,7 +366,7 @@ struct NightscoutInsulinTreatment: Decodable, Sendable, Equatable {
     private static let ranEmptyTitles: [String] = [
         "Alert: Reservoir empty",
         "تنبيه: الخزان فارغ",
-        "Upozornění: Nádrž je prázdná",
+        "Upozornění: Prázdná nádržka",
         "Advarsel: Beholderen er tom",
         "Warnung: Reservoir leer",
         "Aviso: Depósito vacío",
@@ -385,14 +385,16 @@ struct NightscoutInsulinTreatment: Decodable, Sendable, Equatable {
         "Предупреждение: резервуар пуст",
         "Upozornenie: Nádrž je prázdna",
         "Opozorilo: Rezervoar je prazen",
-        "Varning: Behållaren är tom",
+        "Varning: Reservoaren är tom",
         "Uyarı: Depo boş",
         "Попередження: резервуар порожній",
         "Cảnh báo: Hồ chứa trống",
         "警报：水箱已空",
-        // earlier catalog values (de, nb until September 2026)
+        // earlier catalog values (de, nb until September 2026; cs, sv until November)
         "Warnung: Behälter leer",
-        "Varsel: Beholderen er tom"
+        "Varsel: Beholderen er tom",
+        "Upozornění: Nádrž je prázdná",
+        "Varning: Behållaren är tom"
     ]
 
     private static let occlusionOrFaultTitles: [String] = [
@@ -424,7 +426,7 @@ struct NightscoutInsulinTreatment: Decodable, Sendable, Equatable {
         "警报：阻塞",
         "Alert: Patch fault",
         "تنبيه: خطأ في التصحيح",
-        "Upozornění: Chyba v opravě",
+        "Upozornění: Porucha patche",
         "Advarsel: Fejl i opdateringen",
         "Warnung: Patch-Fehler",
         "Aviso: Error en el parche",
@@ -443,12 +445,13 @@ struct NightscoutInsulinTreatment: Decodable, Sendable, Equatable {
         "Предупреждение: Ошибка установки исправления",
         "Upozornenie: Chyba aktualizácie",
         "Opozorilo: Napaka pri namestitvi popravka",
-        "Varning: Fel i uppdateringen",
+        "Varning: Fel i patchen",
         "Uyarı: Yama hatası",
         "Попередження: Помилка оновлення",
         "Cảnh báo: lỗi vá",
         "警报：贴泵硬件故障",
-        // earlier catalog values (de, nb until September 2026; ro until August; zh-Hans until August)
+        // earlier catalog values (de, nb until September 2026; ro until August; zh-Hans until August; cs, sv until
+        // November)
         "Warnung: Okklusion",
         "Warnung: Fehler beim Patch",
         "Varsel: Feil i oppdateringen",
@@ -456,6 +459,8 @@ struct NightscoutInsulinTreatment: Decodable, Sendable, Equatable {
         "警报：储药器故障",
         "警报：储药贴故障",
         "警报：补丁故障",
+        "Upozornění: Chyba v opravě",
+        "Varning: Fel i uppdateringen",
         // the first key, "Alert: Occlussion" (12-14 June 2026), in its languages
         "Alert: Occlussion",
         "Upozornění: Okluze",
