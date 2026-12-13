@@ -81,8 +81,18 @@ protocol DeviceDataManager: Sendable {
 private let accessLock = NSRecursiveLock(label: "BaseDeviceDataManager.accessLock")
 
 private let staticCGMManagers: [CGMManagerDescriptor] = [
-    CGMManagerDescriptor(identifier: MockCGMManager.pluginIdentifier, localizedTitle: MockCGMManager.localizedTitle),
-    CGMManagerDescriptor(identifier: AppGroupCGM.pluginIdentifier, localizedTitle: AppGroupCGM.localizedTitle)
+    CGMManagerDescriptor(
+        identifier: MockCGMManager.pluginIdentifier,
+        localizedTitle: MockCGMManager.localizedTitle,
+        manufacturer: nil,
+        image: nil
+    ),
+    CGMManagerDescriptor(
+        identifier: AppGroupCGM.pluginIdentifier,
+        localizedTitle: AppGroupCGM.localizedTitle,
+        manufacturer: nil,
+        image: nil
+    )
 ]
 
 private let staticCGMManagersByIdentifier: [String: CGMManager.Type] = [
@@ -95,7 +105,12 @@ private let staticPumpManagersByIdentifier: [String: PumpManagerUI.Type] = [
 ]
 
 private let availableStaticPumpManagers: [PumpManagerDescriptor] = [
-    PumpManagerDescriptor(identifier: MockPumpManager.pluginIdentifier, localizedTitle: MockPumpManager.localizedTitle)
+    PumpManagerDescriptor(
+        identifier: MockPumpManager.pluginIdentifier,
+        localizedTitle: MockPumpManager.localizedTitle,
+        manufacturer: nil,
+        image: nil
+    )
 ]
 
 extension WeakSynchronizedSet: @retroactive @unchecked Sendable {}
@@ -379,7 +394,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         appCoordinator.settings.map(\.units).removeDuplicates()
             .receive(on: DispatchQueue.main) // important to be on main because of MainActor.assumeIsolated below
             .sink { units in
-                let loopkitUnit: HKUnit = units == .mmolL ? .millimolesPerLiter : .milligramsPerDeciliter
+                let loopkitUnit: LoopUnit = units == .mmolL ? .millimolesPerLiter : .milligramsPerDeciliter
                 MainActor.assumeIsolated {
                     self.displayGlucosePreference.unitDidChange(to: loopkitUnit)
                     self.notifyObserversOfDisplayGlucoseUnitChange(to: loopkitUnit)
@@ -567,7 +582,9 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         if let pumpManagerAsCGMManager = pumpManager as? CGMManager {
             availableCGMManagers.append(CGMManagerDescriptor(
                 identifier: pumpManagerAsCGMManager.pluginIdentifier,
-                localizedTitle: pumpManagerAsCGMManager.localizedTitle
+                localizedTitle: pumpManagerAsCGMManager.localizedTitle,
+                manufacturer: nil,
+                image: nil
             ))
         }
         return availableCGMManagers.sorted(by: { $0.localizedTitle < $1.localizedTitle })
@@ -797,7 +814,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         displayGlucoseUnitObservers.removeElement(observer)
     }
 
-    private func notifyObserversOfDisplayGlucoseUnitChange(to displayGlucoseUnit: HKUnit) {
+    private func notifyObserversOfDisplayGlucoseUnitChange(to displayGlucoseUnit: LoopUnit) {
         displayGlucoseUnitObservers.forEach {
             $0.unitDidChange(to: displayGlucoseUnit)
         }
@@ -1823,8 +1840,8 @@ extension BaseDeviceDataManager {
     func syncDeliveryLimits(pumpSettings: PumpSettings) async throws -> (maximumBolus: Double?, maximumBasalRate: Double?)? {
         guard let pump = pumpManager else { return nil }
         let limits = DeliveryLimits(
-            maximumBasalRate: HKQuantity(unit: .internationalUnitsPerHour, doubleValue: Double(pumpSettings.maxBasal)),
-            maximumBolus: HKQuantity(unit: .internationalUnit(), doubleValue: Double(pumpSettings.maxBolus))
+            maximumBasalRate: LoopQuantity(unit: .internationalUnitsPerHour, doubleValue: Double(pumpSettings.maxBasal)),
+            maximumBolus: LoopQuantity(unit: .internationalUnit, doubleValue: Double(pumpSettings.maxBolus))
         )
         return try await withCheckedThrowingContinuation { continuation in
             pump.syncDeliveryLimits(limits: limits) { result in
@@ -1834,7 +1851,7 @@ extension BaseDeviceDataManager {
                     // Example: Dana pumps don't allow to set these limits, only to fetch them
                     // This will ensure we always have the correct values stored
                     let settings = (
-                        maximumBolus: actual.maximumBolus?.doubleValue(for: .internationalUnit()),
+                        maximumBolus: actual.maximumBolus?.doubleValue(for: .internationalUnit),
                         maximumBasalRate: actual.maximumBasalRate?.doubleValue(for: .internationalUnitsPerHour)
                     )
 
