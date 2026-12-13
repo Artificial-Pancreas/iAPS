@@ -143,25 +143,6 @@ final class PersistedPropertyTests: XCTestCase {
     }
 }
 
-final class KnownPluginsDanaDetectionTests: XCTestCase {
-    func testNoPumpIsNotADanaPump() {
-        XCTAssertFalse(KnownPlugins.isDanaPump(pluginIdentifier: nil))
-    }
-
-    func testDanaIsDetectedByPluginIdentifier() {
-        // PluginID.dana, as stored with the pump manager's raw state
-        XCTAssertTrue(KnownPlugins.isDanaPump(pluginIdentifier: "Dana"))
-    }
-
-    func testOtherPumpsAndPumpNamesAreNotDana() {
-        XCTAssertFalse(KnownPlugins.isDanaPump(pluginIdentifier: "Omnipod-Dash"))
-        XCTAssertFalse(KnownPlugins.isDanaPump(pluginIdentifier: "Medtrum"))
-        // a display name is not an identifier
-        XCTAssertFalse(KnownPlugins.isDanaPump(pluginIdentifier: "Dana-i/RS"))
-        XCTAssertFalse(KnownPlugins.isDanaPump(pluginIdentifier: ""))
-    }
-}
-
 /// `DataMigrations`' registry and records: what runs at a start, what is recorded, and the downgrade paths (a newer
 /// build's records: the warning that waits for the user, or the blocked start).
 final class DataMigrationsRegistryTests: XCTestCase {

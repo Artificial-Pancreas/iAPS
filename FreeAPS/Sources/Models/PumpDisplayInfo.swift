@@ -3,6 +3,7 @@ import UIKit
 
 struct PumpDisplayInfo: Equatable, @unchecked Sendable {
     let identifier: String
+    let kind: HeaderPump
     let name: String
     let isOnboarded: Bool
     let image: UIImage?

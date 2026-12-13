@@ -247,6 +247,7 @@ final class DeviceDataManagerRemovalTests: XCTestCase {
         XCTAssertEqual(saved["managerIdentifier"] as? String, "NewPump")
         XCTAssertNil(old.pumpManagerDelegate)
         XCTAssertEqual(env.appCoordinator.pumpInfo.value?.identifier, "NewPump")
+        XCTAssertEqual(env.appCoordinator.pumpInfo.value?.kind, .other)
         XCTAssertEqual(env.pumpHistory.storedTitles, [["new"], ["old"]])
         let storedDate = try XCTUnwrap(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey) as? Date)
         XCTAssertEqual(storedDate.timeIntervalSince1970, newEventDate.timeIntervalSince1970, accuracy: 0.001)
@@ -1177,9 +1178,18 @@ final class KnownPluginsReservoirTests: XCTestCase {
         XCTAssertEqual(reading(level: .aboveThreshold(units: 50)), .aboveThreshold)
     }
 
-    func testWithNoLevelTheDriverReadingIsUsed() {
-        // a pod with no reading yet: above threshold
-        XCTAssertEqual(reading(PluginID.omnipod, level: nil), .aboveThreshold)
+    func testAPodsDriverReading() {
+        // a pod with no reading yet, or one above 50 U: above threshold
+        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: nil), .aboveThreshold)
+        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: 50.05), .aboveThreshold)
+        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: 50), .units(50))
+        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: 12.5), .units(12.5))
+    }
+
+    func testTheDriverReadingIsChosenByTypeNotByIdentifier() {
+        XCTAssertNil(reading("Omni", level: nil))
+        XCTAssertNil(reading("Medtrum", level: nil))
+        XCTAssertNil(reading("Dana", level: nil))
     }
 
     func testWithNoLevelAndNoDriverReadingThereIsNone() {
@@ -1193,6 +1203,35 @@ final class KnownPluginsReservoirTests: XCTestCase {
             let pump = try XCTUnwrap(MockPumpManager(rawState: ["state": state.rawValue]))
             XCTAssertEqual(KnownPlugins.pumpReservoir(pump), reading, "\(units) U")
         }
+    }
+}
+
+// MARK: - Pump kind and built-in managers
+
+final class KnownPluginsPumpKindTests: XCTestCase {
+    func testTheMockPumpIsAnOtherPump() throws {
+        let pump = try XCTUnwrap(MockPumpManager(rawState: [:]))
+        XCTAssertEqual(KnownPlugins.headerPump(for: pump), .other)
+    }
+
+    func testThePumpKindIsChosenByTypeNotByIdentifier() {
+        for identifier in ["Omni", "Medtrum", "Dana", "Minimed500"] {
+            XCTAssertEqual(KnownPlugins.headerPump(for: FakePumpManager(identifier: identifier)), .other, identifier)
+        }
+    }
+}
+
+final class BuiltInManagerIdentifierTests: XCTestCase {
+    // they key the saved manager state
+    func testTheIdentifiersOfTheListsAreTheInstancesAndTheHistoricalOnes() throws {
+        XCTAssertEqual(MockPumpManager.managerIdentifier, "MockPumpManager")
+        XCTAssertEqual(try XCTUnwrap(MockPumpManager(rawState: [:])).pluginIdentifier, MockPumpManager.managerIdentifier)
+
+        XCTAssertEqual(AppGroupCGM.managerIdentifier, "AppGroupCGM")
+        XCTAssertEqual(AppGroupCGM().pluginIdentifier, AppGroupCGM.managerIdentifier)
+
+        // an instance starts a Bluetooth central manager: its `pluginIdentifier` is `Self.managerIdentifier`
+        XCTAssertEqual(MockCGMManager.managerIdentifier, "MockCGMManager")
     }
 }
 

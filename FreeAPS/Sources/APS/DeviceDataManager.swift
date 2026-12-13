@@ -82,13 +82,13 @@ private let accessLock = NSRecursiveLock(label: "BaseDeviceDataManager.accessLoc
 
 private let staticCGMManagers: [CGMManagerDescriptor] = [
     CGMManagerDescriptor(
-        identifier: PluginID.mockCGM,
+        identifier: MockCGMManager.managerIdentifier,
         localizedTitle: MockCGMManager.localizedTitle,
         manufacturer: nil,
         image: nil
     ),
     CGMManagerDescriptor(
-        identifier: PluginID.appGroupCGM,
+        identifier: AppGroupCGM.managerIdentifier,
         localizedTitle: AppGroupCGM.localizedTitle,
         manufacturer: nil,
         image: nil
@@ -96,17 +96,17 @@ private let staticCGMManagers: [CGMManagerDescriptor] = [
 ]
 
 private let staticCGMManagersByIdentifier: [String: CGMManager.Type] = [
-    PluginID.mockCGM: MockCGMManager.self,
-    PluginID.appGroupCGM: AppGroupCGM.self
+    MockCGMManager.managerIdentifier: MockCGMManager.self,
+    AppGroupCGM.managerIdentifier: AppGroupCGM.self
 ]
 
 private let staticPumpManagersByIdentifier: [String: PumpManagerUI.Type] = [
-    PluginID.mockPump: MockPumpManager.self
+    MockPumpManager.managerIdentifier: MockPumpManager.self
 ]
 
 private let availableStaticPumpManagers: [PumpManagerDescriptor] = [
     PumpManagerDescriptor(
-        identifier: PluginID.mockPump,
+        identifier: MockPumpManager.managerIdentifier,
         localizedTitle: MockPumpManager.localizedTitle,
         manufacturer: nil,
         image: nil
@@ -1513,6 +1513,7 @@ private extension BaseDeviceDataManager {
 
         let info = PumpDisplayInfo(
             identifier: pumpManager.pluginIdentifier,
+            kind: KnownPlugins.headerPump(for: pumpManager),
             name: pumpManager.localizedTitle,
             isOnboarded: pumpManager.isOnboarded,
             image: pumpManager.smallImage,

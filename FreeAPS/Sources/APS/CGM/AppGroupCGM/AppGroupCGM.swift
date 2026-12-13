@@ -7,7 +7,10 @@ import LoopKitUI
 import Swinject
 
 public class AppGroupCGM: CGMManager {
-    public let pluginIdentifier = "AppGroupCGM"
+    /// Keys the saved manager state: never change it.
+    public static let managerIdentifier = "AppGroupCGM"
+
+    public let pluginIdentifier = AppGroupCGM.managerIdentifier
 
     public static let localizedTitle = NSLocalizedString(
         "Shared App Group CGM",
