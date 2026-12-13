@@ -701,6 +701,464 @@ final class RawStateBackupTests: XCTestCase {
     }
 }
 
+// MARK: - Back-pressure from a held store
+
+final class DeviceDataManagerBackPressureTests: XCTestCase {
+    private var environment: DeviceTestEnvironment!
+    private var gate: Gate?
+
+    override func setUp() async throws {
+        environment = try await DeviceTestEnvironment()
+    }
+
+    override func tearDown() async throws {
+        gate?.open()
+        environment.cleanUp()
+        environment = nil
+    }
+
+    /// The driver's chain waits for the held store; the rest of the manager does not.
+    func testCallsBehindAHeldStoreWaitAndKeepTheirOrder() async throws {
+        let env = environment!
+        let cgm = FakeCGMManager(fetchResult: .noData)
+        let cgmDelegate = await env.setCGM(cgm)
+        let pump = FakePumpManager(log: env.log)
+        _ = await env.setPump(pump)
+        env.appCoordinator.deliveryUncertain
+            .sink { [log = env.log] in log.mutate { $0.append("status") } }
+            .store(in: &env.cancellables)
+        let gate = Gate()
+        self.gate = gate
+        env.pumpHistory.gate = gate
+        env.log.value = []
+
+        let uncertain = FakePumpManager.status(uncertain: true)
+        let certain = FakePumpManager.status(uncertain: false)
+        pump.chain.notify { delegate in
+            try? await delegate?.pumpManager(
+                pump,
+                hasNewPumpEvents: [pumpEvent("first")],
+                lastReconciliation: nil,
+                replacePendingEvents: false
+            )
+        }
+        pump.chain.notify { await $0?.pumpManagerDidUpdateState(pump) }
+        pump.chain.notify { delegate in
+            delegate?.pumpManager(pump, didUpdate: uncertain, oldStatus: certain)
+            try? await delegate?.pumpManager(
+                pump,
+                hasNewPumpEvents: [pumpEvent("second")],
+                lastReconciliation: nil,
+                replacePendingEvents: false
+            )
+        }
+        let last = pump.chain.notify { delegate in
+            delegate?.pumpManager(pump, didUpdate: uncertain, oldStatus: certain)
+            await delegate?.pumpManagerDidUpdateState(pump)
+        }
+        await fulfillment(of: [gate.entered], timeout: 5)
+
+        // meanwhile: a CGM call, the queue itself, a synchronous read
+        let cgmReadsBefore = try cgmStateReads()
+        let other = Task { () async throws in
+            await cgmDelegate.cgmManagerDidUpdateState(cgm)
+            env.manager.bolusCancelStarted(1)
+            await env.manager.drain()
+        }
+        try await finish(other, within: 2, "a CGM call while the store is held")
+        XCTAssertGreaterThan(try cgmStateReads(), cgmReadsBefore, "the CGM state was saved")
+        XCTAssertNotNil(env.manager.currentPumpStatus())
+
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(env.log.value, ["events-first"], "nothing else from the driver while its store is held")
+        XCTAssertTrue(env.pumpHistory.storedTitles.isEmpty)
+
+        gate.open()
+        try await finish(Task { () async throws in await last.value }, within: 5, "the driver's chain")
+        await env.manager.drain()
+        XCTAssertEqual(env.log.value, ["events-first", "state", "status", "events-second", "status", "state"])
+        XCTAssertEqual(env.pumpHistory.storedTitles, [["first"], ["second"]])
+    }
+
+    private func cgmStateReads() throws -> Int {
+        let saved = try XCTUnwrap(environment.savedState(DeviceTestEnvironment.cgmStateKey))
+        return try XCTUnwrap((saved["state"] as? [String: Any])?["reads"] as? Int)
+    }
+}
+
+// MARK: - Main thread blocked
+
+final class DeviceDataManagerMainThreadTests: XCTestCase {
+    private var environment: DeviceTestEnvironment!
+    private var gate: Gate?
+    private var hold: MainThreadHold?
+
+    override func setUp() async throws {
+        environment = try await DeviceTestEnvironment()
+    }
+
+    override func tearDown() async throws {
+        gate?.open()
+        if let hold {
+            hold.release()
+            await fulfillment(of: [hold.finished], timeout: 5)
+        }
+        environment.cleanUp()
+        environment = nil
+    }
+
+    func testAlertsReturnPromptlyAndInOrderWithTheMainThreadBlocked() async throws {
+        let env = environment!
+        let pump = FakePumpManager()
+        _ = await env.setPump(pump)
+        let hold = MainThreadHold(for: 1)
+        self.hold = hold
+
+        let sent = try await onAPlainThread(after: hold) { () -> (delivered: Bool, elapsed: Duration, mainHeld: Bool) in
+            let started = ContinuousClock.now
+            for index in 0 ..< 5 {
+                pump.chain.notify { await $0?.issueAlert(testAlert("a\(index)")) }
+                pump.chain.notify { await $0?.retractAlert(identifier: testAlert("a\(index)").identifier) }
+            }
+            let delivered = DispatchSemaphore(value: 0)
+            pump.chain.notify { _ in delivered.signal() }
+            let done = delivered.wait(timeout: .now() + 3) == .success
+            return (done, ContinuousClock.now - started, hold.isHeld)
+        }
+        hold.release()
+
+        XCTAssertTrue(sent.delivered)
+        XCTAssertLessThan(sent.elapsed, .milliseconds(500))
+        XCTAssertTrue(sent.mainHeld, "all taken while the main thread was still blocked")
+        XCTAssertEqual(env.alerts.calls, (0 ..< 5).flatMap { ["issue-a\($0)", "retract-a\($0)"] })
+    }
+
+    func testHandOverWithTheMainThreadBlocked() async throws {
+        try await assertHandOver(mainBlocked: true, midEnact: nil)
+    }
+
+    func testHandOverWhileATempBasalIsBeingEnacted() async throws {
+        try await assertHandOver(mainBlocked: false, midEnact: .tempBasal)
+    }
+
+    func testHandOverWhileABolusIsBeingEnacted() async throws {
+        try await assertHandOver(mainBlocked: false, midEnact: .bolus)
+    }
+
+    func testHandOverWithTheMainThreadBlockedWhileABolusIsBeingEnacted() async throws {
+        try await assertHandOver(mainBlocked: true, midEnact: .bolus)
+    }
+
+    private enum Command {
+        case tempBasal
+        case bolus
+    }
+
+    private struct HandOver {
+        let succeeded: Bool
+        let elapsed: Duration
+        let readsAfter: Int
+        let mainHeld: Bool
+    }
+
+    /// As a driver hands its state over before a dose: from its own thread, through its delegate chain, waiting up to
+    /// 3 s for the call to finish.
+    private func assertHandOver(mainBlocked: Bool, midEnact command: Command?) async throws {
+        let env = environment!
+        let pump = FakePumpManager()
+        _ = await env.setPump(pump)
+
+        var enactCall: Task<Void, Error>?
+        let enactReturned = Locked(false)
+        if let command {
+            let gate = Gate()
+            self.gate = gate
+            pump.state.mutate { $0.enactGate = gate }
+            enactCall = Task {
+                switch command {
+                case .tempBasal:
+                    try await env.manager.enactTempBasal(unitsPerHour: 1, for: .minutes(30), concentration: 1)
+                case .bolus:
+                    _ = try await env.manager.enactBolus(units: 1, automatic: true, concentration: 1)
+                }
+                enactReturned.value = true
+            }
+            await fulfillment(of: [gate.entered], timeout: 5)
+        }
+        let hold = mainBlocked ? MainThreadHold(for: 1) : nil
+        self.hold = hold
+        let readsBefore = pump.rawStateReads
+
+        let handOver = try await onAPlainThread(after: hold) { () -> HandOver in
+            let handedOver = DispatchSemaphore(value: 0)
+            let started = ContinuousClock.now
+            pump.chain.notify { delegate in
+                await delegate?.pumpManagerDidUpdateState(pump)
+                handedOver.signal()
+            }
+            let succeeded = handedOver.wait(timeout: .now() + 3) == .success
+            return HandOver(
+                succeeded: succeeded,
+                elapsed: ContinuousClock.now - started,
+                readsAfter: pump.rawStateReads,
+                mainHeld: hold?.isHeld ?? false
+            )
+        }
+        hold?.release()
+
+        XCTAssertTrue(handOver.succeeded, "the state must be taken within the driver's 3 s")
+        XCTAssertLessThan(handOver.elapsed, .milliseconds(500))
+        if mainBlocked {
+            XCTAssertTrue(handOver.mainHeld, "taken while the main thread was still blocked")
+        }
+        XCTAssertGreaterThan(handOver.readsAfter, readsBefore)
+        let saved = try XCTUnwrap(env.savedState(DeviceTestEnvironment.pumpStateKey))
+        XCTAssertEqual((saved["state"] as? [String: Any])?["reads"] as? Int, handOver.readsAfter)
+
+        if let enactCall, let gate {
+            XCTAssertFalse(enactReturned.value, "the hand-over happened while the command was held")
+            gate.open()
+            try await finish(enactCall, within: 5, "the held command")
+            XCTAssertEqual(pump.bolusDoseIds.count + pump.tempBasalDoseIds.count, 1)
+        }
+    }
+}
+
+// MARK: - Removal during a held store
+
+final class DeviceDataManagerRemovalDuringStoreTests: XCTestCase {
+    private var environment: DeviceTestEnvironment!
+    private var gate: Gate?
+
+    override func setUp() async throws {
+        environment = try await DeviceTestEnvironment()
+    }
+
+    override func tearDown() async throws {
+        gate?.open()
+        environment.cleanUp()
+        environment = nil
+    }
+
+    private func storeEvents(
+        _ delegate: PumpManagerDelegate,
+        _ pump: FakePumpManager,
+        _ title: String,
+        date: Date
+    ) -> Task<Void, Error> {
+        Task {
+            try await delegate.pumpManager(
+                pump,
+                hasNewPumpEvents: [pumpEvent(title, date: date)],
+                lastReconciliation: nil,
+                replacePendingEvents: false
+            )
+        }
+    }
+
+    func testAPumpRemovedDuringItsStore() async throws {
+        let env = environment!
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+        let earlier = Date().addingTimeInterval(-TimeInterval.minutes(10))
+        try await finish(storeEvents(delegate, pump, "earlier", date: earlier), within: 5, "the first store")
+        XCTAssertNotNil(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey))
+
+        let gate = Gate()
+        self.gate = gate
+        env.pumpHistory.gate = gate
+        let heldDate = Date().addingTimeInterval(-60)
+        let held = storeEvents(delegate, pump, "held", date: heldDate)
+        await fulfillment(of: [gate.entered], timeout: 5)
+
+        await pump.delete()
+        XCTAssertNil(pump.pumpManagerDelegate)
+        XCTAssertNil(try env.savedState(DeviceTestEnvironment.pumpStateKey))
+        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey))
+
+        gate.open()
+        try await finish(held, within: 5, "the held store")
+        await env.manager.drain()
+
+        XCTAssertEqual(env.pumpHistory.storedTitles, [["earlier"], ["held"]], "the insulin was delivered: its events are stored")
+        XCTAssertNil(pump.pumpManagerDelegate, "the pump is not adopted again")
+        XCTAssertNil(env.manager.currentPumpStatus())
+        XCTAssertNil(env.appCoordinator.pumpInfo.value)
+        XCTAssertNil(try env.savedState(DeviceTestEnvironment.pumpStateKey), "no raw state for the removed pump")
+        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey))
+        let filterStart = await delegate.startDateToFilterNewPumpEvents(for: pump)
+        XCTAssertLessThan(filterStart, heldDate.addingTimeInterval(-TimeInterval.hours(1)))
+    }
+
+    func testAPumpReplacedDuringItsStore() async throws {
+        let env = environment!
+        let old = FakePumpManager(identifier: "OldPump")
+        let oldDelegate = await env.setPump(old)
+
+        let gate = Gate()
+        self.gate = gate
+        env.pumpHistory.gate = gate
+        let held = storeEvents(oldDelegate, old, "old", date: Date().addingTimeInterval(-30))
+        await fulfillment(of: [gate.entered], timeout: 5)
+        env.pumpHistory.gate = nil
+
+        let new = FakePumpManager(identifier: "NewPump")
+        let newDelegate = await env.setPump(new)
+        XCTAssertNil(old.pumpManagerDelegate)
+        await newDelegate.pumpManagerDidUpdateState(new)
+        let newEventDate = Date().addingTimeInterval(-120)
+        try await finish(storeEvents(newDelegate, new, "new", date: newEventDate), within: 5, "the new pump's store")
+        let stateURL = env.directory.appendingPathComponent(DeviceTestEnvironment.pumpStateKey + ".plist")
+        let newState = try Data(contentsOf: stateURL)
+
+        gate.open()
+        try await finish(held, within: 5, "the held store")
+        await env.manager.drain()
+
+        XCTAssertEqual(env.pumpHistory.storedTitles, [["new"], ["old"]], "the old pump's insulin was delivered")
+        XCTAssertNil(old.pumpManagerDelegate, "the old pump is not adopted again")
+        XCTAssertNotNil(new.pumpManagerDelegate)
+        XCTAssertEqual(try Data(contentsOf: stateURL), newState, "the new pump's raw state is left as it was")
+        let saved = try XCTUnwrap(env.savedState(DeviceTestEnvironment.pumpStateKey))
+        XCTAssertEqual(saved["managerIdentifier"] as? String, "NewPump")
+        XCTAssertEqual(env.appCoordinator.pumpInfo.value?.identifier, "NewPump")
+        XCTAssertNotNil(env.manager.currentPumpStatus())
+        let storedDate = try XCTUnwrap(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey) as? Date)
+        XCTAssertEqual(storedDate.timeIntervalSince1970, newEventDate.timeIntervalSince1970, accuracy: 0.001)
+        let filterStart = await newDelegate.startDateToFilterNewPumpEvents(for: new)
+        let expectedStart = newEventDate.addingTimeInterval(-TimeInterval.minutes(35))
+        XCTAssertEqual(filterStart.timeIntervalSince1970, expectedStart.timeIntervalSince1970, accuracy: 0.001)
+    }
+}
+
+// MARK: - Inoperable pump, end to end
+
+final class PumpInoperableEndToEndTests: XCTestCase {
+    /// Not asked by these tests. One for all of them: each starts a web view.
+    private static let openAPS = OpenAPS(
+        storage: PrefixedFileStorage(),
+        glucoseStorage: FakeGlucoseStorage(),
+        pumpStorage: FakePumpHistoryStorage(log: Locked([])),
+        settingsManager: FakeSettingsManager(),
+        appCoordinator: AppCoordinator()
+    )
+
+    private var environment: DeviceTestEnvironment!
+    private var aps: BaseAPSManager!
+
+    override func setUp() async throws {
+        let env = try await DeviceTestEnvironment()
+        environment = env
+        let files = PrefixedFileStorage()
+        let resolver = Container()
+        resolver.register(AppCoordinator.self) { _ in env.appCoordinator }
+        aps = BaseAPSManager(
+            appCoordinator: env.appCoordinator,
+            storage: files,
+            pumpHistoryStorage: env.pumpHistory,
+            glucoseStorage: env.glucose,
+            tempTargetsStorage: FakeTempTargetsStorage(),
+            carbsStorage: FakeCarbsStorage(),
+            announcementsStorage: FakeAnnouncementsStorage(),
+            deviceDataManager: env.manager,
+            settingsManager: FakeSettingsManager(),
+            autotuneStorage: FakeAutotuneStorage(),
+            openAPS: Self.openAPS,
+            overrideStorage: OverrideStorage(appCoordinator: env.appCoordinator),
+            overrideManager: FakeOverrideManager(),
+            dynamicStateManager: FakeDynamicStateManager(),
+            loopEventsStorage: env.loopEvents,
+            loopStatRecordStorage: LoopStatRecordStorage(resolver: resolver)
+        )
+    }
+
+    override func tearDown() async throws {
+        aps = nil
+        environment.cleanUp()
+        environment = nil
+    }
+
+    private func setPump(_ change: (inout FakePumpManager.State) -> Void) async -> FakePumpManager {
+        let pump = FakePumpManager()
+        pump.state.mutate(change)
+        _ = await environment.setPump(pump)
+        return pump
+    }
+
+    /// A manual bolus, an SMB and a temp basal, as the APS manager takes them.
+    private func sendCommands() async {
+        await aps.enactBolus(amount: 1, isSMB: false)
+        await aps.enactBolus(amount: 0.5, isSMB: true)
+        await aps.enactTempBasal(rate: 1, duration: .minutes(30))
+    }
+
+    private func assertRefused(_ pump: FakePumpManager, message: String) async {
+        let bolusFailures = environment.countSends(of: environment.appCoordinator.bolusFailures)
+        await sendCommands()
+
+        XCTAssertTrue(pump.bolusDoseIds.isEmpty, "no bolus may reach an inoperable pump")
+        XCTAssertTrue(pump.tempBasalDoseIds.isEmpty, "no temp basal may reach an inoperable pump")
+        let events = environment.loopEvents.events
+        XCTAssertEqual(events.map(\.type), [.pumpError, .pumpError, .pumpError])
+        XCTAssertTrue(events.allSatisfy { $0.message?.contains(message) == true }, "\(events.map(\.message))")
+        XCTAssertEqual(bolusFailures.value, 2)
+    }
+
+    func testAnInoperableDeliveryStateRefusesEveryCommand() async throws {
+        let pump = await setPump {
+            $0.basalDeliveryState = .pumpInoperable
+            $0.inoperableDescription = "Occlusion"
+        }
+        let status = try XCTUnwrap(environment.manager.currentPumpStatus())
+        XCTAssertTrue(status.isInoperable)
+        let error = try XCTUnwrap(BaseAPSManager.statusError(status))
+        XCTAssertTrue(error.localizedDescription.contains("Pump inoperable: Occlusion"), error.localizedDescription)
+
+        await assertRefused(pump, message: "Pump inoperable: Occlusion")
+    }
+
+    func testAPumpReportingInoperableRefusesEveryCommand() async throws {
+        let pump = await setPump {
+            $0.reportsInoperable = true
+            $0.inoperableDescription = "Patch expired"
+        }
+        let status = try XCTUnwrap(environment.manager.currentPumpStatus())
+        XCTAssertTrue(status.isInoperable)
+        XCTAssertNotNil(BaseAPSManager.statusError(status))
+
+        await assertRefused(pump, message: "Pump inoperable: Patch expired")
+    }
+
+    /// Operable when set, inoperable later: the status the driver sends is published, and the commands read the pump.
+    func testAPumpThatBecomesInoperableRefusesCommands() async throws {
+        let pump = await setPump { _ in }
+        let delegate = try XCTUnwrap(pump.pumpManagerDelegate)
+        let before = pump.status
+        pump.state.mutate {
+            $0.basalDeliveryState = .pumpInoperable
+            $0.inoperableDescription = "Occlusion"
+        }
+        delegate.pumpManager(pump, didUpdate: pump.status, oldStatus: before)
+        await environment.manager.drain()
+        XCTAssertEqual(environment.appCoordinator.pumpStatus.value?.isInoperable, true)
+
+        await assertRefused(pump, message: "Pump inoperable: Occlusion")
+    }
+
+    func testSignalLossAloneTakesCommands() async throws {
+        let pump = await setPump { $0.inSignalLoss = true }
+        let status = try XCTUnwrap(environment.manager.currentPumpStatus())
+        XCTAssertFalse(status.isInoperable)
+        XCTAssertNil(BaseAPSManager.statusError(status))
+
+        await aps.enactBolus(amount: 0.5, isSMB: true)
+        await aps.enactTempBasal(rate: 1, duration: .minutes(30))
+        XCTAssertEqual(pump.bolusDoseIds.count, 1)
+        XCTAssertEqual(pump.tempBasalDoseIds.count, 1)
+        XCTAssertTrue(environment.loopEvents.events.isEmpty)
+    }
+}
+
 // MARK: - Environment
 
 extension BaseDeviceDataManager {
@@ -724,6 +1182,7 @@ private final class DeviceTestEnvironment {
     let pumpHistory: FakePumpHistoryStorage
     let glucose: FakeGlucoseStorage
     let loopEvents: FakeLoopEventsStorage
+    let alerts: FakeDeviceAlertManager
     let manager: BaseDeviceDataManager
     var cancellables = Set<AnyCancellable>()
 
@@ -742,6 +1201,7 @@ private final class DeviceTestEnvironment {
         let pumpHistory = FakePumpHistoryStorage(log: log)
         let glucose = FakeGlucoseStorage()
         let loopEvents = FakeLoopEventsStorage()
+        let alerts = FakeDeviceAlertManager()
         let container = Container()
         container.register(GlucoseStorage.self) { _ in glucose }
 
@@ -753,9 +1213,10 @@ private final class DeviceTestEnvironment {
         self.pumpHistory = pumpHistory
         self.glucose = glucose
         self.loopEvents = loopEvents
+        self.alerts = alerts
         manager = BaseDeviceDataManager(
             pumpHistoryStorage: pumpHistoryStorage ?? pumpHistory,
-            deviceAlertManager: FakeDeviceAlertManager(),
+            deviceAlertManager: alerts,
             storage: BaseFileStorage(),
             glucoseStorage: glucose,
             settingsManager: FakeSettingsManager(),
@@ -879,6 +1340,77 @@ private final class Gate: @unchecked Sendable {
     }
 }
 
+private struct TimedOut: Error, CustomStringConvertible {
+    let description: String
+}
+
+/// The task's value. Throws, failing the test, if the task has not finished within `timeout`: it is left running then.
+private func finish<T: Sendable>(_ task: Task<T, Error>, within timeout: TimeInterval, _ what: String) async throws -> T {
+    let done = XCTestExpectation(description: what)
+    Task {
+        _ = await task.result
+        done.fulfill()
+    }
+    guard await XCTWaiter.fulfillment(of: [done], timeout: timeout) == .completed else {
+        throw TimedOut(description: "\(what): not finished within \(timeout) s")
+    }
+    return try await task.value
+}
+
+/// Blocks the main thread from when it gets there, until released or for `duration` at most.
+private final class MainThreadHold: @unchecked Sendable {
+    let finished = XCTestExpectation(description: "main thread no longer held")
+    private let entered = DispatchSemaphore(value: 0)
+    private let releaser = DispatchSemaphore(value: 0)
+    private let held = Locked(false)
+
+    init(for duration: TimeInterval) {
+        DispatchQueue.main.async { [self] in
+            held.value = true
+            entered.signal()
+            _ = releaser.wait(timeout: .now() + duration)
+            held.value = false
+            finished.fulfill()
+        }
+    }
+
+    var isHeld: Bool { held.value }
+
+    /// Not on the main thread
+    func waitUntilHeld(timeout: TimeInterval) -> Bool {
+        entered.wait(timeout: .now() + timeout) == .success
+    }
+
+    func release() {
+        releaser.signal()
+    }
+}
+
+/// Runs `body` on a plain thread, as a driver runs on its own threads; with `hold`, once the main thread is held.
+private func onAPlainThread<T>(after hold: MainThreadHold?, _ body: @escaping () -> T) async throws -> T {
+    let result = Locked<T?>(nil)
+    let done = XCTestExpectation(description: "plain thread finished")
+    let thread = Thread {
+        defer { done.fulfill() }
+        if let hold, !hold.waitUntilHeld(timeout: 5) { return }
+        result.value = body()
+    }
+    thread.start()
+    guard await XCTWaiter.fulfillment(of: [done], timeout: 15) == .completed else {
+        throw TimedOut(description: "the plain thread has not finished within 15 s")
+    }
+    return try XCTUnwrap(result.value, "the main thread was never held")
+}
+
+private func testAlert(_ identifier: String) -> LoopKit.Alert {
+    LoopKit.Alert(
+        identifier: LoopKit.Alert.Identifier(managerIdentifier: "TestPump", alertIdentifier: identifier),
+        foregroundContent: nil,
+        backgroundContent: LoopKit.Alert.Content(title: identifier, body: identifier, acknowledgeActionButtonLabel: "OK"),
+        trigger: .immediate
+    )
+}
+
 // MARK: - Fake devices
 
 private final class FakePumpManager: PumpManagerUI {
@@ -916,15 +1448,21 @@ private final class FakePumpManager: PumpManagerUI {
         var basalDeliveryState: PumpManagerStatus.BasalDeliveryState? = .active(Date())
         var inSignalLoss = false
         var inoperableDescription: String?
+        /// `isInoperable` with the basal delivery state left as it is
+        var reportsInoperable = false
         var rawStateReads = 0
         var bolusDoseIds: [UUID] = []
         var tempBasalDoseIds: [UUID] = []
+        /// Holds a bolus or temp basal command, after its dose id is recorded, until opened
+        var enactGate: Gate?
     }
 
     let pluginIdentifier: String
     let localizedTitle = "Test Pump"
     let isOnboarded = true
     let state = Locked(State())
+    /// The delegate chain as LoopKit's drivers hold it: each block runs once the previous one has finished.
+    let chain = WeakSynchronizedDelegate<PumpManagerDelegate>()
     private let log: Locked<[String]>?
     private let delegate = Locked<PumpManagerDelegate?>(nil)
 
@@ -950,7 +1488,7 @@ private final class FakePumpManager: PumpManagerUI {
     }
 
     var inSignalLoss: Bool { state.value.inSignalLoss }
-    var isInoperable: Bool { state.value.basalDeliveryState == .pumpInoperable }
+    var isInoperable: Bool { state.value.basalDeliveryState == .pumpInoperable || state.value.reportsInoperable }
     var localizedInoperableDescription: String? { state.value.inoperableDescription }
     var debugDescription: String { "FakePumpManager(\(pluginIdentifier))" }
 
@@ -966,7 +1504,10 @@ private final class FakePumpManager: PumpManagerUI {
 
     var pumpManagerDelegate: PumpManagerDelegate? {
         get { delegate.value }
-        set { delegate.value = newValue }
+        set {
+            delegate.value = newValue
+            chain.delegate = newValue
+        }
     }
 
     let pumpRecordsBasalProfileStartEvents = false
@@ -990,8 +1531,19 @@ private final class FakePumpManager: PumpManagerUI {
         activationType _: BolusActivationType,
         completion: @escaping (PumpManagerError?) -> Void
     ) {
-        state.mutate { $0.bolusDoseIds.append(doseId) }
-        completion(nil)
+        let gate = state.mutate { $0.bolusDoseIds.append(doseId) }.enactGate
+        complete(after: gate) { completion(nil) }
+    }
+
+    private func complete(after gate: Gate?, _ completion: @escaping () -> Void) {
+        guard let gate else {
+            completion()
+            return
+        }
+        Task {
+            await gate.wait()
+            completion()
+        }
     }
 
     func cancelBolus(completion: @escaping (PumpManagerResult<DoseEntry?>) -> Void) {
@@ -1004,8 +1556,8 @@ private final class FakePumpManager: PumpManagerUI {
         for _: TimeInterval,
         completion: @escaping (PumpManagerError?) -> Void
     ) {
-        state.mutate { $0.tempBasalDoseIds.append(doseId) }
-        completion(nil)
+        let gate = state.mutate { $0.tempBasalDoseIds.append(doseId) }.enactGate
+        complete(after: gate) { completion(nil) }
     }
 
     func suspendDelivery(completion: @escaping (Error?) -> Void) { completion(nil) }
@@ -1224,8 +1776,19 @@ private final class FakeGlucoseStorage: GlucoseStorage, @unchecked Sendable {
 }
 
 private final class FakeDeviceAlertManager: DeviceAlertManager, @unchecked Sendable {
-    func issueAlert(_: LoopKit.Alert) {}
-    func retractAlert(identifier _: LoopKit.Alert.Identifier) {}
+    private let log = Locked<[String]>([])
+
+    /// "issue-<alert identifier>" / "retract-<alert identifier>", in the order received
+    var calls: [String] { log.value }
+
+    func issueAlert(_ alert: LoopKit.Alert) {
+        log.mutate { $0.append("issue-" + alert.identifier.alertIdentifier) }
+    }
+
+    func retractAlert(identifier: LoopKit.Alert.Identifier) {
+        log.mutate { $0.append("retract-" + identifier.alertIdentifier) }
+    }
+
     func retractAllAlerts(managerIdentifier _: String) {}
     func notificationWillPresent(recordIdentifier _: String) {}
     func notificationWasOpened(recordIdentifier _: String) {}
@@ -1288,6 +1851,61 @@ private final class FakeLoopEventsStorage: LoopEventsStorage, @unchecked Sendabl
     let mainSecondaryModalView = CurrentValueSubject<AnyView?, Never>(nil)
 
     func view(for _: Screen) -> AnyView { AnyView(EmptyView()) }
+}
+
+private final class FakeTempTargetsStorage: TempTargetsStorage {
+    func storeTempTargets(_: [TempTarget]) async {}
+    func syncDate() async -> Date { Date() }
+    func storePresets(_: [TempTarget]) async {}
+    func presets() async -> [TempTarget] { [] }
+    func current() async -> TempTarget? { nil }
+    func saveRawJSON(_: RawJSON) async throws {}
+    func enactTempTarget(_: TempTarget, hbt _: Double?) async {}
+    func enactPreset(id _: String) async -> TempTarget? { nil }
+    func cancelTempTarget() async {}
+    func storePreset(_: TempTarget, hbt _: Double?) async {}
+    func removePreset(id _: String) async {}
+    func lastHalfBasalTarget() async -> Double? { nil }
+}
+
+private final class FakeCarbsStorage: CarbsStorage {
+    func storeCarbs(_: [CarbsEntry]) async {}
+    func storeMeal(_: CarbsEntry) async {}
+    func syncDate() async -> Date { Date() }
+    func deleteCarbsAndFPUs(at _: Date) async {}
+    func saveRawJSON(_: RawJSON) async throws {}
+}
+
+private final class FakeAnnouncementsStorage: AnnouncementsStorage {
+    func storeAnnouncements(_: [Announcement], enacted _: Bool) async {}
+    func syncDate() async -> Date { Date() }
+    func recent() async -> Announcement? { nil }
+    func validate() async -> [Announcement] { [] }
+    func recentEnacted() async -> Announcement? { nil }
+}
+
+private final class FakeAutotuneStorage: AutotuneStorage {
+    var autotune: Profile? { get async { nil } }
+    func updateAutotune(_: Profile?) async {}
+    func saveRawJSON(_: RawJSON) async throws {}
+}
+
+private final class FakeOverrideManager: OverrideManager {
+    func cancelActiveOverride() async -> Bool { false }
+    func activateOverride(
+        preset _: OverridePresetsSnapshot,
+        fromSavedPreset _: Bool,
+        defaultMaxIOB _: Decimal?
+    ) async -> OverrideSnapshot? { nil }
+    func autoCancelOverrideIfNeeded() async {}
+    func updateOverridePreset(_: OverridePresetsSnapshot) async {}
+    func deleteOverridePresets(ids _: [String]) async {}
+}
+
+private final class FakeDynamicStateManager: DynamicStateManager {
+    func dynamicVariables(tempTargets _: [TempTarget]) async -> DynamicVariables {
+        fatalError("not used by the tests")
+    }
 }
 
 /// BaseFileStorage under per-instance file names in the app's documents: the app's own files are never touched.
