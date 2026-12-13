@@ -584,8 +584,8 @@ extension NightscoutConfig {
                 debug(
                     .nightscout,
                     "insulin backfill: \(fetched.treatments.count) treatments -> \(prepared.records.count) records, " +
-                        "\(prepared.schedules.count) basal schedules; \(fetched.sessionTreatments.count) Site Changes and " +
-                        "Announcements" + (fetched.sessionsFailure.map { " (stopped early: \($0))" } ?? "")
+                        "\(prepared.schedules.count) basal schedules; \(fetched.sessionTreatments.count) Site Changes" +
+                        (fetched.sessionsFailure.map { " (stopped early: \($0))" } ?? "")
                 )
 
                 var outcome = InsulinBackfillOutcome(fetched: fetched)
@@ -603,7 +603,7 @@ extension NightscoutConfig {
                         // the task holds the model already (as the phase's `defer` does)
                         self.backfillingProgress = progress
                     }
-                    // the pump sessions from the Site Changes and alarms, after the records (their evidence). Only
+                    // the pump sessions from the Site Changes, after the records (their evidence). Only
                     // with records: a run that fetched no insulin has no evidence, and would replace the stored
                     // sessions of its window with none
                     if let sessions = prepared.sessions {

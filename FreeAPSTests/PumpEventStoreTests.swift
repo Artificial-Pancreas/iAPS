@@ -1980,9 +1980,9 @@ extension PumpEventStoreTests {
 
     /// A pod's or patch's window split at the activations: each piece covered by its evidence (an upload outage longer
     /// than the slack a gap), from its activation when the evidence starts within the slack of it (otherwise from the
-    /// evidence: partial), to its last evidence or its first end alarm at or after its first evidence (a stray one
-    /// before it ignored), with the reason. Never open. The plugin is the current pump's, assumed.
-    func testNightscoutSessionsFromSiteChangesAndAlarms() {
+    /// evidence: partial), to its last evidence, without an end reason. Never open. The plugin is the current pump's,
+    /// assumed.
+    func testNightscoutSessionsFromSiteChanges() {
         let siteChanges = [h(-200), h(-200).addingTimeInterval(4), h(-120), h(-40), h(10)]
         let evidence = [
             DateInterval(start: h(-300), end: h(-205)),
@@ -1991,15 +1991,9 @@ extension PumpEventStoreTests {
             DateInterval(start: h(-119.9), end: h(-42)),
             DateInterval(start: h(-39.9), end: h(-1))
         ]
-        let alarms = [
-            NightscoutAlarm(date: h(-119.95), reason: .occlusionOrFault),
-            NightscoutAlarm(date: h(-44.9), reason: .occlusionOrFault),
-            NightscoutAlarm(date: h(-45), reason: .ranEmpty)
-        ]
         var ids = 0
         let result = SessionRules.nightscoutSessions(
             siteChanges: siteChanges,
-            alarms: alarms,
             evidence: evidence,
             from: h(-240),
             to: h(0),
@@ -2016,16 +2010,11 @@ extension PumpEventStoreTests {
         XCTAssertEqual(sessions.map(\.activation), [nil, h(-200), h(-120), h(-40)])
         XCTAssertEqual(sessions.map(\.start), [h(-240), h(-199.5), h(-120), h(-40)])
         XCTAssertEqual(sessions.map(\.isPartial), [false, true, false, false])
-        XCTAssertEqual(sessions.map(\.lastSeen), [h(-205), h(-121), h(-45), h(-1)])
-        XCTAssertEqual(sessions.map(\.end), [h(-205), h(-121), h(-45), h(-1)])
-        XCTAssertEqual(sessions.map(\.endReason), [nil, nil, .ranEmpty, nil])
-        XCTAssertEqual(sessions[2].endReasonSource, .nightscout)
-        XCTAssertEqual(sessions.map(\.flags), [
-            [.pluginAssumed, .endApproximate],
-            [.pluginAssumed, .endApproximate],
-            [.pluginAssumed],
-            [.pluginAssumed, .endApproximate]
-        ])
+        XCTAssertEqual(sessions.map(\.lastSeen), [h(-205), h(-121), h(-42), h(-1)])
+        XCTAssertEqual(sessions.map(\.end), [h(-205), h(-121), h(-42), h(-1)])
+        XCTAssertEqual(sessions.map(\.endReason), [nil, nil, nil, nil])
+        XCTAssertEqual(Set(sessions.map(\.endReasonSource)), [.none])
+        XCTAssertEqual(Set(sessions.map(\.flags)), [[.pluginAssumed, .endApproximate]])
         XCTAssertEqual(sessions.map(\.gaps), [[], [DateInterval(start: h(-150), end: h(-146))], [], []])
         XCTAssertEqual(Set(sessions.map(\.plugin)), ["Medtrum"])
         XCTAssertEqual(Set(sessions.map(\.source)), [.nightscout])
@@ -2037,7 +2026,6 @@ extension PumpEventStoreTests {
             XCTAssertEqual(
                 SessionRules.nightscoutSessions(
                     siteChanges: siteChanges,
-                    alarms: alarms,
                     evidence: evidence,
                     from: from,
                     to: to,
@@ -2050,8 +2038,8 @@ extension PumpEventStoreTests {
         }
     }
 
-    /// A tube pump's Site Changes are its site changes: the same cuts (sites, no maximum life), its alarms ending
-    /// nothing; without a current pump the same cuts, without a plugin.
+    /// A tube pump's Site Changes are its site changes: the same cuts (sites, no maximum life); without a current pump
+    /// the same cuts, without a plugin.
     func testNightscoutSessionsOfATubePump() {
         let siteChanges = [h(-200), h(-200).addingTimeInterval(180), h(-128), h(-60)]
         let evidence = [
@@ -2064,7 +2052,6 @@ extension PumpEventStoreTests {
         func run(_ plugin: String?) -> [PumpSessionValue] {
             SessionRules.nightscoutSessions(
                 siteChanges: siteChanges,
-                alarms: [NightscoutAlarm(date: h(-100), reason: .occlusionOrFault)],
                 evidence: evidence,
                 from: h(-240),
                 to: h(0),
@@ -2093,20 +2080,17 @@ extension PumpEventStoreTests {
         XCTAssertEqual(Set(none.map(\.flags)), [[.endApproximate]])
     }
 
-    /// A pod's or patch's piece is at most its plugin's longest life: Omnipod 80 h, Medtrum 120 h. Without an alarm,
-    /// the rest is a piece without an activation; an alarm up to 12 h after it ends the activation's session, a later
-    /// one is not its; after the alarm nothing is written up to the next activation, capped or not. A Medtrum patch
-    /// worn 107 h to "Reservoir empty": one session, ended at the alarm.
+    /// A pod's or patch's piece is at most its plugin's longest life: Omnipod 80 h, Medtrum 120 h. The rest is a piece
+    /// without an activation.
     func testNightscoutSessionsMaximumLife() {
         let evidence = [
             DateInterval(start: h(-199), end: h(-150)),
             DateInterval(start: h(-110), end: h(-100)),
             DateInterval(start: h(-96), end: h(-90))
         ]
-        func run(_ plugin: String, alarms: [NightscoutAlarm] = []) -> [PumpSessionValue] {
+        func run(_ plugin: String) -> [PumpSessionValue] {
             SessionRules.nightscoutSessions(
                 siteChanges: [h(-200)],
-                alarms: alarms,
                 evidence: evidence,
                 from: h(-200),
                 to: h(-80),
@@ -2123,52 +2107,10 @@ extension PumpEventStoreTests {
         XCTAssertEqual(pods[1].gaps, [DateInterval(start: h(-100), end: h(-96))])
         XCTAssertEqual(pods.map(\.end), [h(-150), h(-90)])
 
-        let alarmed = run("Omni", alarms: [NightscoutAlarm(date: h(-110), reason: .occlusionOrFault)])
-        XCTAssertEqual(alarmed.map(\.activation), [h(-200)])
-        XCTAssertEqual(alarmed[0].lastSeen, h(-120))
-        XCTAssertEqual(alarmed[0].end, h(-110))
-        XCTAssertEqual(alarmed[0].endReason, .occlusionOrFault)
-        // after its maximum life: the time between unknown
-        XCTAssertEqual(alarmed[0].flags, [.pluginAssumed, .endApproximate])
-
-        let late = run("Omni", alarms: [NightscoutAlarm(date: h(-100), reason: .occlusionOrFault)])
-        XCTAssertEqual(late.map(\.activation), [h(-200), nil])
-        XCTAssertEqual(late[0].end, h(-150))
-        XCTAssertEqual(late[0].flags, [.pluginAssumed, .endApproximate])
-        XCTAssertEqual(late[1].start, h(-110))
-        XCTAssertEqual(Set(late.map(\.endReason)), [nil])
-
-        let early = run("Medtrum", alarms: [NightscoutAlarm(date: h(-160), reason: .ranEmpty)])
-        XCTAssertEqual(early.map(\.activation), [h(-200)])
-        XCTAssertEqual(early[0].lastSeen, h(-160))
-        XCTAssertEqual(early[0].end, h(-160))
-        XCTAssertEqual(early[0].endReason, .ranEmpty)
-
         let patch = run("Medtrum")
         XCTAssertEqual(patch.map(\.activation), [h(-200)])
         XCTAssertEqual(patch[0].lastSeen, h(-90))
         XCTAssertEqual(patch[0].gaps, [DateInterval(start: h(-150), end: h(-110)), DateInterval(start: h(-100), end: h(-96))])
-
-        let worn = SessionRules.nightscoutSessions(
-            siteChanges: [h(-110), h(-2.5)],
-            alarms: [
-                NightscoutAlarm(date: h(-3), reason: .ranEmpty),
-                NightscoutAlarm(date: h(-3).addingTimeInterval(150), reason: .ranEmpty)
-            ],
-            evidence: [DateInterval(start: h(-109.9), end: h(-4))],
-            from: h(-120),
-            to: h(0),
-            currentPlugin: "Medtrum",
-            existing: [],
-            local: nil
-        ).sessions
-        XCTAssertEqual(worn.map(\.activation), [h(-110)])
-        XCTAssertEqual(worn[0].start, h(-110))
-        XCTAssertEqual(worn[0].lastSeen, h(-3))
-        XCTAssertEqual(worn[0].end, h(-3))
-        XCTAssertEqual(worn[0].endReason, .ranEmpty)
-        XCTAssertEqual(worn[0].flags, [.pluginAssumed])
-        XCTAssertEqual(worn[0].gaps, [DateInterval(start: h(-4), end: h(-3))])
     }
 
     /// The oldest pump session's change is a cut too: its piece is that session's prefix (`[start, localStart)`
@@ -2184,7 +2126,6 @@ extension PumpEventStoreTests {
             DateInterval(start: h(-119), end: h(-41)),
             DateInterval(start: h(-39), end: h(-10.5))
         ]
-        let alarms = [NightscoutAlarm(date: h(-41.5), reason: .ranEmpty)]
         let local = SessionRules.seed(
             PumpUnit(plugin: "Medtrum", activation: h(-40).addingTimeInterval(4)),
             loops: [h(-10), h(-5)],
@@ -2202,7 +2143,6 @@ extension PumpEventStoreTests {
             var ids = existing.count + 10
             return SessionRules.nightscoutSessions(
                 siteChanges: siteChanges ?? [h(-200), h(-120), h(-40)],
-                alarms: alarms,
                 evidence: windowEvidence ?? evidence,
                 from: from ?? h(-240),
                 to: h(-10),
@@ -2276,9 +2216,9 @@ extension PumpEventStoreTests {
         XCTAssertEqual(again[0].filledUnits, 180)
         XCTAssertEqual(again[1].endReason, .removedEarly)
         XCTAssertEqual(again[1].endReasonSource, .pump)
-        XCTAssertEqual(again[1].end, h(-41.5))
+        XCTAssertEqual(again[1].end, h(-41))
         entered[1].endReasonSource = .nightscout
-        XCTAssertEqual(run(existing: entered, local: local).sessions[1].endReason, .ranEmpty)
+        XCTAssertNil(run(existing: entered, local: local).sessions[1].endReason)
 
         // a stored session of the prefix's change gives the pump session its fields; unmatched ones with the user's
         // are kept, those without go
@@ -2308,7 +2248,7 @@ extension PumpEventStoreTests {
         XCTAssertEqual(withFields.kept, [userStored])
         XCTAssertEqual(withFields.sessions, first.sessions)
 
-        // a window starting inside a stored pod session ended by its alarm: from the next activation, nothing between
+        // a window starting inside a stored pod session: from the next activation, nothing between
         var before = stored(33, activation: -250)
         before.lastSeen = h(-205)
         before.end = h(-205)
@@ -3616,128 +3556,20 @@ private struct SessionReadFailure: Error {}
 
 // MARK: - Nightscout sessions in the store
 
-/// The Nightscout pump sessions of the insulin backfill (C3): the Site Changes and alarm Announcements read from both
-/// upload schemes and other uploaders, the sessions built and stored before the local ones, a re-run, the prefix, the
-/// seed adopting the session of its change, the wipes, an empty window, a tube pump. Synthetic values, shaped like the
-/// documents Nightscout returns.
+/// The Nightscout pump sessions of the insulin backfill (C3): the Site Changes read from both upload schemes and other
+/// uploaders, the sessions built and stored before the local ones, a re-run, the prefix, the seed adopting the session
+/// of its change, the wipes, an empty window, a tube pump. Synthetic values, shaped like the documents Nightscout
+/// returns.
 extension PumpEventStoreTests {
-    /// The end titles of MedtrumKit's catalog, current and earlier values (its history from June 2026), pinned.
-    private static let pinnedAlarmTitles: [(title: String, reason: PatchEndReason)] = [
-        ("Alert: Reservoir empty", .ranEmpty),
-        ("تنبيه: الخزان فارغ", .ranEmpty),
-        ("Upozornění: Prázdná nádržka", .ranEmpty),
-        ("Advarsel: Beholderen er tom", .ranEmpty),
-        ("Warnung: Reservoir leer", .ranEmpty),
-        ("Aviso: Depósito vacío", .ranEmpty),
-        ("Hälytys: Säiliö tyhjä", .ranEmpty),
-        ("Avertissement : réservoir vide", .ranEmpty),
-        ("התראה: מאגר ריק", .ranEmpty),
-        ("Figyelem: A tartály üres", .ranEmpty),
-        ("Avviso: serbatoio vuoto", .ranEmpty),
-        ("警告：貯水タンクが空です", .ranEmpty),
-        ("경고: 저수조 비움", .ranEmpty),
-        ("Varsel: Tomt reservoar", .ranEmpty),
-        ("Waarschuwing: Reservoir leeg", .ranEmpty),
-        ("Ostrzeżenie: Zbiornik pusty", .ranEmpty),
-        ("Aviso: Reservatório vazio", .ranEmpty),
-        ("Avertisment: Rezervorul este gol", .ranEmpty),
-        ("Предупреждение: резервуар пуст", .ranEmpty),
-        ("Upozornenie: Nádrž je prázdna", .ranEmpty),
-        ("Opozorilo: Rezervoar je prazen", .ranEmpty),
-        ("Varning: Reservoaren är tom", .ranEmpty),
-        ("Uyarı: Depo boş", .ranEmpty),
-        ("Попередження: резервуар порожній", .ranEmpty),
-        ("Cảnh báo: Hồ chứa trống", .ranEmpty),
-        ("警报：水箱已空", .ranEmpty),
-        ("Warnung: Behälter leer", .ranEmpty),
-        ("Varsel: Beholderen er tom", .ranEmpty),
-        ("Upozornění: Nádrž je prázdná", .ranEmpty),
-        ("Varning: Behållaren är tom", .ranEmpty),
-        ("Alert: Occlusion", .occlusionOrFault),
-        ("تنبيه: انسداد", .occlusionOrFault),
-        ("Upozornění: Uzávěr", .occlusionOrFault),
-        ("Advarsel: Blokering", .occlusionOrFault),
-        ("Warnung: Verstopfung", .occlusionOrFault),
-        ("Aviso: Oclusión", .occlusionOrFault),
-        ("Varoitus: Tukos", .occlusionOrFault),
-        ("Avertissement : occlusion", .occlusionOrFault),
-        ("התראה: חסימה", .occlusionOrFault),
-        ("Figyelem: elzáródás", .occlusionOrFault),
-        ("Avviso: occlusione", .occlusionOrFault),
-        ("警告：閉塞", .occlusionOrFault),
-        ("경고: 폐색", .occlusionOrFault),
-        ("Varsel: Blokkering", .occlusionOrFault),
-        ("Waarschuwing: verstopping", .occlusionOrFault),
-        ("Ostrzeżenie: niedrożność", .occlusionOrFault),
-        ("Aviso: Oclusão", .occlusionOrFault),
-        ("Avertisment: Ocluzie", .occlusionOrFault),
-        ("Предупреждение: окклюзия", .occlusionOrFault),
-        ("Upozornenie: Okluzia", .occlusionOrFault),
-        ("Opozorilo: zapora", .occlusionOrFault),
-        ("Varning: Blockering", .occlusionOrFault),
-        ("Uyarı: Tıkanma", .occlusionOrFault),
-        ("Попередження: Оклюзія", .occlusionOrFault),
-        ("Cảnh báo: Tắc nghẽn", .occlusionOrFault),
-        ("警报：阻塞", .occlusionOrFault),
-        ("Alert: Patch fault", .occlusionOrFault),
-        ("تنبيه: خطأ في التصحيح", .occlusionOrFault),
-        ("Upozornění: Porucha patche", .occlusionOrFault),
-        ("Advarsel: Fejl i opdateringen", .occlusionOrFault),
-        ("Warnung: Patch-Fehler", .occlusionOrFault),
-        ("Aviso: Error en el parche", .occlusionOrFault),
-        ("Hälytys: Päivitysvirhe", .occlusionOrFault),
-        ("Alerte : erreur de mise à jour", .occlusionOrFault),
-        ("התראה: תקלה בתיקון", .occlusionOrFault),
-        ("Figyelem: Frissítési hiba", .occlusionOrFault),
-        ("Avviso: errore di patch", .occlusionOrFault),
-        ("警告：パッチの不具合", .occlusionOrFault),
-        ("경고: 패치 오류", .occlusionOrFault),
-        ("Varsel: Feil med patch", .occlusionOrFault),
-        ("Waarschuwing: Fout in patch", .occlusionOrFault),
-        ("Ostrzeżenie: Błąd aktualizacji", .occlusionOrFault),
-        ("Aviso: Falha na atualização", .occlusionOrFault),
-        ("Avertisment: Eroare la aplicarea pompei", .occlusionOrFault),
-        ("Предупреждение: Ошибка установки исправления", .occlusionOrFault),
-        ("Upozornenie: Chyba aktualizácie", .occlusionOrFault),
-        ("Opozorilo: Napaka pri namestitvi popravka", .occlusionOrFault),
-        ("Varning: Fel i patchen", .occlusionOrFault),
-        ("Uyarı: Yama hatası", .occlusionOrFault),
-        ("Попередження: Помилка оновлення", .occlusionOrFault),
-        ("Cảnh báo: lỗi vá", .occlusionOrFault),
-        ("警报：贴泵硬件故障", .occlusionOrFault),
-        ("Warnung: Okklusion", .occlusionOrFault),
-        ("Warnung: Fehler beim Patch", .occlusionOrFault),
-        ("Varsel: Feil i oppdateringen", .occlusionOrFault),
-        ("Avertisment: Eroare la aplicarea patch-ului", .occlusionOrFault),
-        ("警报：储药器故障", .occlusionOrFault),
-        ("警报：储药贴故障", .occlusionOrFault),
-        ("警报：补丁故障", .occlusionOrFault),
-        ("Upozornění: Chyba v opravě", .occlusionOrFault),
-        ("Varning: Fel i uppdateringen", .occlusionOrFault),
-        ("Alert: Occlussion", .occlusionOrFault),
-        ("Upozornění: Okluze", .occlusionOrFault),
-        ("Aviso: oclusión", .occlusionOrFault),
-        ("התראה: סתירה", .occlusionOrFault),
-        ("Advarsel: Blokkering", .occlusionOrFault),
-        ("Waarschuwing: Occlusie", .occlusionOrFault),
-        ("Ostrzeżenie: zablokowanie", .occlusionOrFault),
-        ("Varning: Ocklusion", .occlusionOrFault),
-        ("Cảnh báo: Occlussion", .occlusionOrFault)
-    ]
-
     /// A Medtrum history: three changes uploaded by the old scheme (the pod-age pair, the patch clock 4 s before the
-    /// phone's time), the newest also by the new one (the change event's Site Change seconds after); the first ended
-    /// by a repeated "Reservoir empty" alarm; the evidence of each with a few minutes missing at its ends.
+    /// phone's time), the newest also by the new one (the change event's Site Change seconds after); the evidence of
+    /// each with a few minutes missing at its ends.
     private func nightscoutInput(from: Date? = nil, siteChanges: [Date]? = nil) -> NightscoutSessionsInput {
         NightscoutSessionsInput(
             siteChanges: siteChanges ?? [
                 h(-200), h(-200).addingTimeInterval(4),
                 h(-120).addingTimeInterval(4), h(-120),
                 h(-40), h(-40).addingTimeInterval(3), h(-40).addingTimeInterval(4)
-            ],
-            alarms: [
-                NightscoutAlarm(date: h(-125), reason: .ranEmpty),
-                NightscoutAlarm(date: h(-125).addingTimeInterval(150), reason: .ranEmpty)
             ],
             evidence: [
                 DateInterval(start: h(-199.9), end: h(-125.1)),
@@ -3792,9 +3624,9 @@ extension PumpEventStoreTests {
 
     /// Both upload schemes and other uploaders parse: iAPS's pod-age pair and prime Site Changes, a Loop-style one
     /// (`timestamp` and `created_at`, `enteredBy` "loop://…", the event's title), an AAPS v3 one (`date` in ms; a
-    /// soft-deleted one skipped), a hand-entered one. iAPS's alarm Announcements map to an end reason in any language;
-    /// another alarm, a remote command, a Note are none. The input keeps the complete time only, from its oldest record.
-    func testNightscoutSiteChangesAndAlarmsParse() throws {
+    /// soft-deleted one skipped), a hand-entered one; an Announcement or a Note is none. The input keeps the complete
+    /// time only, from its oldest record.
+    func testNightscoutSiteChangesParse() throws {
         let json = #"""
         [
           {"_id": "a1", "eventType": "Site Change", "created_at": "2026-10-12T08:00:04.290Z", "enteredBy": "iAPS",
@@ -3832,15 +3664,6 @@ extension PumpEventStoreTests {
             date("2026-10-16T10:00:00.000Z"), Date(timeIntervalSince1970: 1_792_310_400), nil,
             date("2026-10-18T07:30:00.000Z"), date("2026-10-01T07:30:00.000Z"), nil, nil, nil, nil, nil, nil
         ])
-        let notAlarms: [PatchEndReason?] = Array(repeating: nil, count: 8)
-        XCTAssertEqual(
-            documents.map { $0.alarm()?.reason },
-            notAlarms + [.ranEmpty, .occlusionOrFault, .occlusionOrFault, nil, nil, nil]
-        )
-        XCTAssertEqual(documents[8].alarm()?.date, date("2026-10-15T19:48:44.000Z"))
-        // every catalog title maps, current and earlier values, each to one reason
-        XCTAssertEqual(NightscoutInsulinTreatment.alarmTitles.map(\.title), Self.pinnedAlarmTitles.map(\.title))
-        XCTAssertEqual(NightscoutInsulinTreatment.alarmTitles.map(\.reason), Self.pinnedAlarmTitles.map(\.reason))
         // a created_at with an offset
         let offset = try JSONDecoder().decode(
             [NightscoutInsulinTreatment].self,
@@ -3860,7 +3683,6 @@ extension PumpEventStoreTests {
         XCTAssertEqual(input.evidence, evidence)
         XCTAssertEqual(input.siteChanges.count, 6)
         XCTAssertEqual(input.siteChanges, input.siteChanges.sorted())
-        XCTAssertEqual(input.alarms.map(\.reason), [.ranEmpty, .occlusionOrFault, .occlusionOrFault])
         // the pod-age pair is one change; the prime, Loop's, AAPS's and the hand-entered one each their own
         XCTAssertEqual(PumpSessionRules.activations(input.siteChanges), [
             date("2026-10-12T08:00:00.000Z"), date("2026-10-14T09:00:00.000Z"), date("2026-10-16T10:00:00.000Z"),
@@ -3887,12 +3709,9 @@ extension PumpEventStoreTests {
         var sessions = try await f.sessions()
         XCTAssertEqual(sessions.map(\.activation), [h(-200), h(-120), h(-40)])
         XCTAssertEqual(sessions.map(\.start), [h(-200), h(-120), h(-40)])
-        XCTAssertEqual(sessions.map(\.end), [h(-125), h(-41), h(-0.5)])
-        XCTAssertEqual(sessions.map(\.endReason), [.ranEmpty, nil, nil])
-        XCTAssertEqual(
-            sessions.map(\.flags),
-            [[.pluginAssumed], [.pluginAssumed, .endApproximate], [.pluginAssumed, .endApproximate]]
-        )
+        XCTAssertEqual(sessions.map(\.end), [h(-125.1), h(-41), h(-0.5)])
+        XCTAssertEqual(sessions.map(\.endReason), [nil, nil, nil])
+        XCTAssertEqual(Set(sessions.map(\.flags)), [[.pluginAssumed, .endApproximate]])
         XCTAssertEqual(Set(sessions.map(\.source)), [.nightscout])
         XCTAssertEqual(Set(sessions.map(\.plugin)), ["Medtrum"])
         XCTAssertEqual(sessions.map(\.gaps), [[], [], []])
@@ -4108,8 +3927,8 @@ extension PumpEventStoreTests {
     }
 
     /// A tube pump: its Site Changes (both schemes: the prime ones, a set's several primes minutes apart, one per change
-    /// event) cut sites, its alarms end nothing, the last one ends at the local site's start; a seeded local site (no
-    /// activation) gets no prefix and is left as it is.
+    /// event) cut sites, the last one ends at the local site's start; a seeded local site (no activation) gets no prefix
+    /// and is left as it is.
     func testStoreNightscoutSessionsOfATubePump() async throws {
         let f = Fixture()
         f.delivering("Dana")
@@ -4129,7 +3948,6 @@ extension PumpEventStoreTests {
                 h(-80), h(-80).addingTimeInterval(90), h(-80).addingTimeInterval(480),
                 h(-30)
             ],
-            alarms: [NightscoutAlarm(date: h(-60), reason: .occlusionOrFault)],
             evidence: [DateInterval(start: h(-149.9), end: h(-0.5))],
             from: h(-160)
         )
@@ -4187,7 +4005,6 @@ extension PumpEventStoreTests {
         func run(cutoff: Date, existing: [PumpSessionValue]) -> [PumpSessionValue] {
             SessionRules.nightscoutSessions(
                 siteChanges: [h(-100)],
-                alarms: [],
                 evidence: [DateInterval(start: h(-300), end: h(-101)), DateInterval(start: h(-99.9), end: h(-1))],
                 from: h(-310),
                 to: h(0),
@@ -4218,7 +4035,6 @@ extension PumpEventStoreTests {
         try await f.insert([older, newer, inHole])
         let input = NightscoutSessionsInput(
             siteChanges: [h(-200), h(-100), h(-50), h(-30)],
-            alarms: [],
             evidence: [DateInterval(start: h(-199.9), end: h(-0.5))],
             from: h(-210)
         )
@@ -4251,7 +4067,6 @@ extension PumpEventStoreTests {
         try await f.insert([local])
         let input = NightscoutSessionsInput(
             siteChanges: [h(-150), h(-20)],
-            alarms: [],
             evidence: [DateInterval(start: h(-149.9), end: h(-0.5))],
             from: h(-160)
         )
@@ -4360,14 +4175,12 @@ extension PumpEventStoreTests {
         let f = Fixture()
         f.delivering("Medtrum", pod: h(-40))
         let full = nightscoutInput()
-        let quiet = NightscoutSessionsInput(siteChanges: full.siteChanges, alarms: [], evidence: full.evidence, from: full.from)
-        _ = try await storeSessions(f, quiet)
+        _ = try await storeSessions(f, full)
         let first = try await f.sessions()
         try await update(f, first[1].id) { $0.site = "thigh" }
 
         let removed = NightscoutSessionsInput(
             siteChanges: full.siteChanges.filter { abs($0.timeIntervalSince(h(-120))) > 10 },
-            alarms: [],
             evidence: full.evidence,
             from: full.from
         )
@@ -4428,21 +4241,19 @@ extension PumpEventStoreTests {
 // MARK: - Nightscout sessions: review round 2
 
 extension PumpEventStoreTests {
-    /// A Nightscout end reason is never carried: a re-run without the alarm has none (a tube pump's re-run neither);
-    /// the user's reason and fill are. A prefix match carries none onto the open pump session; a stored row whose user
-    /// value the pump session had its own of is kept.
+    /// A stored Nightscout end reason is never carried: a re-run has none (a tube pump's re-run neither); the user's
+    /// reason and fill are. A prefix match carries none onto the open pump session; a stored row whose user value the
+    /// pump session had its own of is kept.
     func testNightscoutEndReasonsAreNotCarried() throws {
         let base = nightscoutInput()
         func run(
             _ plugin: String?,
-            alarms: [NightscoutAlarm],
             existing: [PumpSessionValue],
             local: PumpSessionValue? = nil,
             to: Date? = nil
         ) -> NightscoutSessions {
             SessionRules.nightscoutSessions(
                 siteChanges: base.siteChanges,
-                alarms: alarms,
                 evidence: base.evidence,
                 from: base.from,
                 to: to ?? h(0),
@@ -4451,9 +4262,12 @@ extension PumpEventStoreTests {
                 local: local
             )
         }
-        let first = run("Medtrum", alarms: base.alarms, existing: []).sessions
-        XCTAssertEqual(first[0].endReason, .ranEmpty)
-        let again = run("Medtrum", alarms: [], existing: first).sessions
+        let first = run("Medtrum", existing: []).sessions
+        XCTAssertNil(first[0].endReason)
+        var stale = first
+        stale[0].endReason = .ranEmpty
+        stale[0].endReasonSource = .nightscout
+        let again = run("Medtrum", existing: stale).sessions
         XCTAssertEqual(again.map(\.id), first.map(\.id))
         XCTAssertNil(again[0].endReason)
         XCTAssertEqual(again[0].endReasonSource, .none)
@@ -4462,12 +4276,12 @@ extension PumpEventStoreTests {
         entered[0].endReasonSource = .user
         entered[0].filledUnits = 180
         entered[0].fillSource = .user
-        let user = run("Medtrum", alarms: [], existing: entered).sessions
+        let user = run("Medtrum", existing: entered).sessions
         XCTAssertEqual(user[0].endReason, .expired)
         XCTAssertEqual(user[0].endReasonSource, .user)
         XCTAssertEqual(user[0].filledUnits, 180)
-        // a switch to a tube pump: its alarms end nothing, the stored reasons don't come back
-        let tube = run("Dana", alarms: base.alarms, existing: first).sessions
+        // a switch to a tube pump: the stored reasons don't come back
+        let tube = run("Dana", existing: stale).sessions
         XCTAssertEqual(tube.map(\.id), first.map(\.id))
         XCTAssertEqual(Set(tube.map(\.endReason)), [nil])
         XCTAssertTrue(tube.allSatisfy { $0.flags.contains(.site) })
@@ -4478,7 +4292,7 @@ extension PumpEventStoreTests {
         stored.endReason = .ranEmpty
         stored.endReasonSource = .nightscout
         stored.site = "arm"
-        let prefixed = run("Medtrum", alarms: [], existing: [stored], local: local, to: h(-10))
+        let prefixed = run("Medtrum", existing: [stored], local: local, to: h(-10))
         XCTAssertEqual(prefixed.prefixed?.site, "arm")
         XCTAssertNil(prefixed.prefixed?.endReason)
         XCTAssertNil(prefixed.prefixed?.end)
@@ -4488,7 +4302,7 @@ extension PumpEventStoreTests {
         local.fillSource = .user
         stored.filledUnits = 150
         stored.fillSource = .user
-        let own = run("Medtrum", alarms: [], existing: [stored], local: local, to: h(-10))
+        let own = run("Medtrum", existing: [stored], local: local, to: h(-10))
         XCTAssertEqual(own.prefixed?.filledUnits, 170)
         XCTAssertEqual(own.prefixed?.site, "arm")
         XCTAssertEqual(own.kept.map(\.id), [sessionID(30)])
@@ -4532,11 +4346,8 @@ extension PumpEventStoreTests {
         XCTAssertEqual(plan.trimmed[1].endReasonSource, .user)
     }
 
-    /// The Announcement query asks the server for the alarms only.
-    func testAnnouncementsQueryFiltersAlarmsOnTheServer() {
-        let items = NightscoutInsulinQuery.announcements.queryItems
-        XCTAssertTrue(items.contains(URLQueryItem(name: "find[eventType]", value: "Announcement")))
-        XCTAssertTrue(items.contains(URLQueryItem(name: "find[notes][$regex]", value: "^Alarm")))
+    /// The Site Change query asks the server for the Site Changes only.
+    func testSiteChangeQueryFiltersOnTheServer() {
         XCTAssertEqual(
             NightscoutInsulinQuery.siteChanges.queryItems,
             [URLQueryItem(name: "find[eventType]", value: "Site Change")]
@@ -4549,7 +4360,6 @@ extension PumpEventStoreTests {
         func run(cutoff: Date, existing: [PumpSessionValue]) -> [PumpSessionValue] {
             SessionRules.nightscoutSessions(
                 siteChanges: [h(-200)],
-                alarms: [],
                 evidence: [
                     DateInterval(start: h(-300), end: h(-201)),
                     DateInterval(start: h(-199.9), end: h(-150)),
@@ -4572,26 +4382,6 @@ extension PumpEventStoreTests {
         XCTAssertEqual(next.map(\.start), [h(-260), h(-200), h(-110)])
     }
 
-    /// An alarm after the pod's maximum life (within the margin) ends it at the alarm, approximate: the time between
-    /// its last piece time and the alarm is unknown.
-    func testNightscoutAlarmAfterTheMaximumLifeIsApproximate() {
-        let sessions = SessionRules.nightscoutSessions(
-            siteChanges: [h(-200)],
-            alarms: [NightscoutAlarm(date: h(-115), reason: .occlusionOrFault)],
-            evidence: [DateInterval(start: h(-199.9), end: h(-125))],
-            from: h(-210),
-            to: h(-80),
-            currentPlugin: "Omni",
-            existing: [],
-            local: nil
-        ).sessions
-        XCTAssertEqual(sessions.map(\.activation), [h(-200)])
-        XCTAssertEqual(sessions[0].end, h(-115))
-        XCTAssertEqual(sessions[0].lastSeen, h(-120))
-        XCTAssertEqual(sessions[0].endReason, .occlusionOrFault)
-        XCTAssertEqual(sessions[0].flags, [.pluginAssumed, .endApproximate])
-    }
-
     /// The oldest pump session's piece is capped by its own unit's life: a Medtrum patch worn 90 h (past Omnipod's
     /// 80 h) before the local start still gets its prefix with an Omnipod current.
     func testNightscoutPrefixUsesTheLocalUnitsLife() throws {
@@ -4606,7 +4396,6 @@ extension PumpEventStoreTests {
         )
         let result = SessionRules.nightscoutSessions(
             siteChanges: [h(-200), h(-100)],
-            alarms: [],
             evidence: [DateInterval(start: h(-199.9), end: h(-0.5))],
             from: h(-210),
             to: h(-10),
@@ -4620,36 +4409,5 @@ extension PumpEventStoreTests {
         // the Omnipod-era piece: capped at its 80 h, the rest a piece without an activation
         XCTAssertEqual(result.sessions.map(\.activation), [h(-200), nil])
         XCTAssertEqual(result.sessions.map(\.lastSeen), [h(-120), h(-100)])
-    }
-
-    /// Every end title of MedtrumKit's current catalog is in the table, with its reason (skipped without the
-    /// submodule's file).
-    func testAlarmTitlesCoverTheCurrentCatalog() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("MedtrumKit/Localization/Localizable.xcstrings")
-        guard let data = try? Data(contentsOf: url) else {
-            throw XCTSkip("no MedtrumKit catalog at \(url.path)")
-        }
-        let catalog = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
-        let table = Dictionary(
-            NightscoutInsulinTreatment.alarmTitles.map { ($0.title, $0.reason) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let keys: [(String, PatchEndReason)] = [
-            ("Alert: Reservoir empty", .ranEmpty),
-            ("Alert: Occlusion", .occlusionOrFault),
-            ("Alert: Patch fault", .occlusionOrFault)
-        ]
-        for (key, reason) in keys {
-            let entry = try XCTUnwrap(strings[key] as? [String: Any], key)
-            let localizations = entry["localizations"] as? [String: Any] ?? [:]
-            let values = [key] + localizations.values.compactMap { localization in
-                ((localization as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
-            }
-            for value in values {
-                XCTAssertEqual(table[value], reason, value)
-            }
-        }
     }
 }

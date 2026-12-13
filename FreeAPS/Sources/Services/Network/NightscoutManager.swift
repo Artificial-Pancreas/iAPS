@@ -41,7 +41,7 @@ struct FetchedInsulin: Sendable {
     var failure: FetchGlucoseFailure?
     /// why the basal schedules couldn't be fetched (the insulin treatments are kept)
     var schedulesFailure: String?
-    /// the Site Changes and Announcements (`NightscoutInsulinQuery.sessions`), from `sessionsComplete` on
+    /// the Site Changes (`NightscoutInsulinQuery.sessions`), from `sessionsComplete` on
     var sessionTreatments: [NightscoutInsulinTreatment] = []
     /// the time every insulin and session query fetched completely (within `complete`): the Nightscout pump sessions
     /// are built there only, a session query's failure shortening it, never the insulin records' time
@@ -366,8 +366,8 @@ actor BaseNightscoutManager: NightscoutManager {
     /// entry of either query, and skip the other's entries between the two). A failed query stops the treatments at
     /// the newest point any query stopped at: the treatments are kept from there on only, so what is stored, and the
     /// coverage built from it, is complete. The profile documents and the profile switches come along; their failure
-    /// skips only the schedules. So do the pump sessions' Site Changes and Announcements: their failure shortens only
-    /// the sessions' time (`sessionsComplete`). `progress`: the share of the span the slowest query fetched.
+    /// skips only the schedules. So do the pump sessions' Site Changes: their failure shortens only the sessions' time
+    /// (`sessionsComplete`). `progress`: the share of the span the slowest query fetched.
     /// the profile switches fetched from before the range
     static let switchesBefore = 10
 
@@ -419,7 +419,7 @@ actor BaseNightscoutManager: NightscoutManager {
             )
         }
 
-        // the pump sessions' Site Changes and alarms: complete where the insulin (their evidence) is too
+        // the pump sessions' Site Changes: complete where the insulin (their evidence) is too
         let lifecycle = NightscoutInsulinQuery.sessions.indices.compactMap { pages[NightscoutInsulinQuery.insulin.count + $0] }
         let sessionsComplete = ([complete] + lifecycle.map { $0.complete(since: since, until: until) }).max() ?? complete
         fetched.sessionsComplete = DateInterval(start: sessionsComplete, end: Swift.max(sessionsComplete, until))
