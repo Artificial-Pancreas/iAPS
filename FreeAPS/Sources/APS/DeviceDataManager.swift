@@ -274,6 +274,7 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
     private var bolusProgressClear: DispatchWorkItem? // the bar's delayed (lingered) clear
     private var bolusCancelLatest = 0 // the latest cancel's number
     private var bolusCancelOutcomeOf: Int? // the cancel the shown outcome is for
+    private var pumpEventsStoreFailing = false // a loop event was recorded for the current failure streak
 
     // This value is updated before each bolus is started.
     // It's only used to set appCoordinator.setBolusAmount in standard units instead of pump (adjusted) units (UI-only)
@@ -1202,9 +1203,25 @@ extension BaseDeviceDataManager {
             }
         }
 
-        try await withBackgroundTask("store pump events") {
-            try await pumpHistoryStorage.storePumpEvents(events, replacePendingEvents: replacePendingEvents)
+        do {
+            try await withBackgroundTask("store pump events") {
+                try await pumpHistoryStorage.storePumpEvents(events, replacePendingEvents: replacePendingEvents)
+            }
+        } catch {
+            // The pump manager offers the events again on its next calls: one loop event per failure streak.
+            let message = NSLocalizedString(
+                "Pump history could not be saved",
+                comment: "Loop event: storing the pump's events failed"
+            )
+                + ": " + error.localizedDescription
+            warning(.deviceManager, message)
+            if !pumpEventsStoreFailing {
+                pumpEventsStoreFailing = true
+                recordLoopEvent(type: .pumpError, message: message)
+            }
+            throw error
         }
+        pumpEventsStoreFailing = false
 
         // A removed pump's events are stored all the same (the insulin was delivered), but its event dates
         // must not come back after the removal reset them.

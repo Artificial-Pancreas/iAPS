@@ -375,6 +375,102 @@ final class DeviceDataManagerPumpEventsTests: XCTestCase {
         let storedDate = try XCTUnwrap(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey) as? Date)
         XCTAssertEqual(storedDate.timeIntervalSince1970, first.timeIntervalSince1970, accuracy: 0.001)
     }
+
+    func testAFailedStoreRecordsOnePumpErrorEvent() async throws {
+        let env = environment!
+        env.pumpHistory.error = FakeError.storeFailed
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+
+        let error = await storeError(delegate, pump, "fails")
+        XCTAssertEqual(error as? FakeError, .storeFailed, "the error is still thrown")
+        try await waitForLoopEvents(1)
+        try await Task.sleep(for: .milliseconds(300))
+        let events = env.loopEvents.events
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.type, .pumpError)
+        XCTAssertTrue(events.first?.message?.hasPrefix("Pump history could not be saved: ") == true)
+    }
+
+    func testAFailureStreakRecordsOneEvent() async throws {
+        let env = environment!
+        env.pumpHistory.error = FakeError.storeFailed
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+
+        _ = await storeError(delegate, pump, "first")
+        try await waitForLoopEvents(1)
+        let error = await storeError(delegate, pump, "second")
+        XCTAssertEqual(error as? FakeError, .storeFailed)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(env.loopEvents.events.count, 1, "a following failure records none")
+    }
+
+    func testAFailureAfterASuccessRecordsAgain() async throws {
+        let env = environment!
+        env.pumpHistory.error = FakeError.storeFailed
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+
+        _ = await storeError(delegate, pump, "first")
+        try await waitForLoopEvents(1)
+        env.pumpHistory.error = nil
+        let success = await storeError(delegate, pump, "stored")
+        XCTAssertNil(success)
+        env.pumpHistory.error = FakeError.storeFailed
+        _ = await storeError(delegate, pump, "again")
+        try await waitForLoopEvents(2)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(env.loopEvents.events.map(\.type), [.pumpError, .pumpError])
+    }
+
+    func testASuccessfulStoreRecordsNoEvent() async throws {
+        let env = environment!
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+
+        let error = await storeError(delegate, pump, "stored")
+        XCTAssertNil(error)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(env.loopEvents.events.isEmpty)
+    }
+
+    func testARemovedPumpsFailureStreakRecordsOneEvent() async throws {
+        let env = environment!
+        env.pumpHistory.error = FakeError.storeFailed
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+        await pump.delete()
+
+        _ = await storeError(delegate, pump, "first")
+        try await waitForLoopEvents(1)
+        _ = await storeError(delegate, pump, "second")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(env.loopEvents.events.map(\.type), [.pumpError])
+    }
+
+    /// The error the store call threw, nil on success.
+    private func storeError(_ delegate: PumpManagerDelegate, _ pump: FakePumpManager, _ title: String) async -> Error? {
+        do {
+            try await delegate.pumpManager(
+                pump,
+                hasNewPumpEvents: [pumpEvent(title)],
+                lastReconciliation: nil,
+                replacePendingEvents: false
+            )
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// Loop events are stored in a task of their own: waits until `count` have arrived.
+    private func waitForLoopEvents(_ count: Int) async throws {
+        for _ in 0 ..< 100 where environment.loopEvents.events.count < count {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(environment.loopEvents.events.count, count)
+    }
 }
 
 // MARK: - Pump history write failure
@@ -627,6 +723,7 @@ private final class DeviceTestEnvironment {
     let appCoordinator: AppCoordinator
     let pumpHistory: FakePumpHistoryStorage
     let glucose: FakeGlucoseStorage
+    let loopEvents: FakeLoopEventsStorage
     let manager: BaseDeviceDataManager
     var cancellables = Set<AnyCancellable>()
 
@@ -644,6 +741,7 @@ private final class DeviceTestEnvironment {
         let log = Locked<[String]>([])
         let pumpHistory = FakePumpHistoryStorage(log: log)
         let glucose = FakeGlucoseStorage()
+        let loopEvents = FakeLoopEventsStorage()
         let container = Container()
         container.register(GlucoseStorage.self) { _ in glucose }
 
@@ -654,6 +752,7 @@ private final class DeviceTestEnvironment {
         self.appCoordinator = appCoordinator
         self.pumpHistory = pumpHistory
         self.glucose = glucose
+        self.loopEvents = loopEvents
         manager = BaseDeviceDataManager(
             pumpHistoryStorage: pumpHistoryStorage ?? pumpHistory,
             deviceAlertManager: FakeDeviceAlertManager(),
@@ -665,7 +764,7 @@ private final class DeviceTestEnvironment {
             calibrationService: FakeCalibrationService(),
             router: FakeRouter(),
             appCoordinator: appCoordinator,
-            loopEventsStorage: FakeLoopEventsStorage(),
+            loopEventsStorage: loopEvents,
             stateDirectory: directory,
             defaults: defaults
         )
@@ -1172,7 +1271,14 @@ private final class FakeCalibrationService: CalibrationService, @unchecked Senda
 }
 
 private final class FakeLoopEventsStorage: LoopEventsStorage, @unchecked Sendable {
-    func storeEvent(_: LoopEvent) async {}
+    private let stored = Locked<[LoopEvent]>([])
+
+    var events: [LoopEvent] { stored.value }
+
+    func storeEvent(_ event: LoopEvent) async {
+        stored.mutate { $0.append(event) }
+    }
+
     func recordCrash(_: LoopEvent) async {}
     func removeEvent(id _: String) async {}
 }
