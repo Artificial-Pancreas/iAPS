@@ -146,7 +146,8 @@ public struct BoostEvent: Equatable, Hashable, Sendable, Identifiable {
 public enum BoostEvents {
     /// The span shown, before now.
     public static let window: TimeInterval = 24 * 3600
-    /// A meal episode ends once the meal engine has been idle this long; a confirmation before that is the same meal.
+    /// A meal episode ends this long after its last confirmed, committed or recovering cycle; a confirmation before
+    /// that is the same meal.
     public static let mealQuietPeriod: TimeInterval = 60 * 60
     /// The cap is reached again only after it has been clear this long.
     public static let capQuietPeriod: TimeInterval = 60 * 60
@@ -441,15 +442,11 @@ public enum BoostEvents {
 
     // MARK: Episodes
 
-    /// A meal from its first confirmed cycle until the meal engine has been idle `mealQuietPeriod`.
+    /// A meal from its first confirmed cycle until `mealQuietPeriod` has passed since its last CONFIRMED, COMMITTED
+    /// or RECOVERING cycle. Any other time counts as quiet: idle or observing cycles, cycles without state, and gaps.
     private struct MealEpisode {
-        var active = false
-        /// The first idle cycle of the current idle run.
-        var idleSince: Int?
-
-        static func isIdle(_ r: BoostDecisionRecord) -> Bool {
-            r.v6State == nil || r.v6State == "" || r.v6State == "IDLE"
-        }
+        /// The open episode's last meal cycle; nil: none open.
+        var lastMealCycle: Int?
 
         static func isConfirmed(_ r: BoostDecisionRecord) -> Bool {
             r.v6State == "CONFIRMED" || r.v6State == "COMMITTED"
@@ -457,24 +454,22 @@ public enum BoostEvents {
 
         /// A meal already under way is not a new one; RECOVERING follows a meal.
         mutating func start(_ r: BoostDecisionRecord) {
-            active = Self.isConfirmed(r) || r.v6State == "RECOVERING"
-            idleSince = Self.isIdle(r) ? r.time : nil
+            lastMealCycle = (Self.isConfirmed(r) || r.v6State == "RECOVERING") ? r.time : nil
         }
 
         /// A new episode starts at this cycle.
         mutating func step(_ r: BoostDecisionRecord) -> Bool {
-            if Self.isIdle(r) {
-                if idleSince == nil { idleSince = r.time }
-                return false
+            if let last = lastMealCycle, TimeInterval(r.time - last) >= BoostEvents.mealQuietPeriod {
+                lastMealCycle = nil
             }
-            // idle from the first idle cycle up to this one, a gap between them included
-            if let since = idleSince, TimeInterval(r.time - since) >= BoostEvents.mealQuietPeriod {
-                active = false
+            if Self.isConfirmed(r) {
+                let new = lastMealCycle == nil
+                lastMealCycle = r.time
+                return new
             }
-            idleSince = nil
-            guard Self.isConfirmed(r), !active else { return false }
-            active = true
-            return true
+            // RECOVERING keeps an open episode but does not open one
+            if r.v6State == "RECOVERING", lastMealCycle != nil { lastMealCycle = r.time }
+            return false
         }
     }
 

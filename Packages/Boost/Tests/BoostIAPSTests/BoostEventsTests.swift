@@ -124,14 +124,14 @@ final class BoostEventsTests: XCTestCase {
         XCTAssertEqual(events.first?.title, "Meal confirmed · 1.2 U")
     }
 
-    /// Commits, re-confirms and recovering are the same meal; so is a confirmation after under 60 min idle.
+    /// Commits, re-confirms and recovering are the same meal; so is a confirmation 55 min after the last of them.
     func testReconfirmWithinTheQuietPeriodIsTheSameMeal() {
         let records = every5(0, 10)
             + every5(10, 20, edit: confirmed)
             + every5(20, 40, edit: committed)
-            + every5(40, 90, edit: recovering)
-            + every5(90, 145) // idle 55 min
-            + every5(145, 160, edit: confirmed)
+            + every5(40, 90, edit: recovering) // the last meal cycle at 85
+            + every5(90, 140)
+            + every5(140, 160, edit: confirmed)
         assertEvents(records, [(.mealDetected, 10)])
     }
 
@@ -143,12 +143,82 @@ final class BoostEventsTests: XCTestCase {
         assertEvents(records, [(.mealDetected, 10), (.mealDetected, 90)])
     }
 
-    /// Watching a possible meal is not idle: it keeps the episode; it is not an event either.
-    func testObservingIsNeitherIdleNorAnEvent() {
+    /// Watching a possible meal is not an event, and the watching before a confirmation does not hide it.
+    func testObservingIsNotAnEvent() {
         assertEvents(every5(0, 60, edit: observing), [])
-        let records = every5(0, 10, edit: confirmed) + every5(10, 100, edit: observing) + every5(100, 110, edit: confirmed)
-        assertEvents(records, [])
         assertEvents(every5(0, 10) + every5(10, 30, edit: observing) + every5(30, 40, edit: confirmed), [(.mealDetected, 30)])
+    }
+
+    /// The quiet period runs from the last meal cycle: watching does not keep the episode open.
+    func testObservingDoesNotKeepTheEpisode() {
+        let meal = every5(0, 10) + every5(10, 20, edit: confirmed) // the last meal cycle at 15
+        // watching up to the confirmation 60 min later: a new meal
+        assertEvents(
+            meal + every5(20, 75, edit: observing) + every5(75, 85, edit: confirmed),
+            [(.mealDetected, 10), (.mealDetected, 75)]
+        )
+        // 55 min later: the same meal
+        assertEvents(meal + every5(20, 70, edit: observing) + every5(70, 80, edit: confirmed), [(.mealDetected, 10)])
+        // committed after the watching is a meal cycle too
+        assertEvents(
+            meal + every5(20, 75, edit: observing) + every5(75, 85, edit: committed),
+            [(.mealDetected, 10), (.mealDetected, 75)]
+        )
+    }
+
+    /// Exactly `mealQuietPeriod` after the last meal cycle is a new meal; a minute less is not.
+    func testTheQuietPeriodBoundary() {
+        let meal = every1(0, 10) + every1(10, 16, edit: confirmed) // the last meal cycle at 15
+        assertEvents(meal + every1(16, 74) + every1(74, 80, edit: confirmed), [(.mealDetected, 10)])
+        assertEvents(meal + every1(16, 75) + every1(75, 80, edit: confirmed), [(.mealDetected, 10), (.mealDetected, 75)])
+    }
+
+    /// Recovering extends an open episode; it does not open one.
+    func testRecoveringAsTheLastMealCycle() {
+        let meal = every5(0, 10) + every5(10, 20, edit: confirmed) + every5(20, 60, edit: recovering) // the last at 55
+        assertEvents(meal + every5(60, 110, edit: observing) + every5(110, 120, edit: confirmed), [(.mealDetected, 10)])
+        assertEvents(
+            meal + every5(60, 115, edit: observing) + every5(115, 120, edit: confirmed),
+            [(.mealDetected, 10), (.mealDetected, 115)]
+        )
+        // the episode closed at 70; recovering after that does not reopen it
+        let closed = every5(0, 10) + every5(10, 15, edit: confirmed) + every5(15, 75) + every5(75, 100, edit: recovering)
+            + every5(100, 110, edit: confirmed)
+        assertEvents(closed, [(.mealDetected, 10), (.mealDetected, 100)])
+    }
+
+    /// Watching and idle taking turns for hours, then a confirmation: a new meal.
+    func testFlappingWatchDoesNotKeepTheEpisode() {
+        let flapping = every5(20, 260) { r in
+            let minutes = (r.time - Int(self.t0.timeIntervalSince1970)) / 60
+            if (minutes / 10) % 2 == 0 { r.v6State = "OBSERVING" }
+        }
+        let records = every5(0, 10) + every5(10, 20, edit: confirmed) + flapping + every5(260, 270, edit: confirmed)
+        assertEvents(records, [(.mealDetected, 10), (.mealDetected, 260)])
+    }
+
+    /// A meal confirmed at 11:08, scattered watching with idle runs under an hour, then a meal confirmed at 14:32.
+    func testAMealAfterHoursOfScatteredWatching() {
+        // minutes after t0 (noon) of a clock time
+        func at(_ hour: Int, _ minute: Int) -> Double { Double(hour * 60 + minute - 12 * 60) }
+        var records = every5(at(10, 33), at(11, 8))
+        records += [record(at(11, 8), edit: mealSMB(1.0))]
+        records += every5(at(11, 13), at(11, 28), edit: committed)
+        records += every5(at(11, 28), at(11, 43), edit: recovering)
+        records += every5(at(11, 43), at(12, 23)) // idle 40 min
+        records += every5(at(12, 23), at(12, 33), edit: observing)
+        records += every5(at(12, 33), at(13, 13)) // idle 40 min
+        records += [record(at(13, 13), edit: observing)]
+        records += every5(at(13, 18), at(13, 53)) // idle 35 min
+        records += [record(at(13, 54), edit: observing)]
+        records += [at(13, 59), at(14, 4), at(14, 10), at(14, 16)].map { record($0) }
+        records += [record(at(14, 21), edit: observing), record(at(14, 26), edit: observing)]
+        records += [record(at(14, 32), edit: mealSMB(0.8))]
+        records += [record(at(14, 37), edit: committed), record(at(14, 42), edit: committed)]
+        let events = BoostEvents.derive(records)
+        XCTAssertEqual(events.map(\.kind), [.mealConfirmed, .mealConfirmed])
+        XCTAssertEqual(derived(records).map(\.1), [at(11, 8), at(14, 32)])
+        XCTAssertEqual(events.map(\.units), [1.0, 0.8])
     }
 
     /// Confirmed without an SMB: the meal engine's first SMB within 15 minutes is its dose.
@@ -599,8 +669,14 @@ final class BoostEventsTests: XCTestCase {
 
     func testAGapWithTheSameStateOnBothSides() {
         assertEvents(every5(0, 30, edit: asleep) + every5(150, 200, edit: asleep), [])
-        assertEvents(every5(0, 30, edit: confirmed) + every5(150, 200, edit: confirmed), [])
         assertEvents(every5(0, 30, edit: capped) + every5(150, 200, edit: capped), [])
+    }
+
+    /// Missing cycles count toward a meal's quiet period like idle ones: a long gap ends the episode, a short one
+    /// does not.
+    func testAGapInAMeal() {
+        assertEvents(every5(0, 30, edit: confirmed) + every5(150, 200, edit: confirmed), [(.mealDetected, 150)])
+        assertEvents(every5(0, 30, edit: confirmed) + every5(80, 100, edit: confirmed), [])
     }
 
     /// A different state after a gap: the event at the first cycle after it.
@@ -655,9 +731,9 @@ final class BoostEventsTests: XCTestCase {
         // a missed one-minute cycle is a gap: the change starts again after it
         assertEvents(every1(0, 20) + every1(20, 21, edit: asleep) + every1(22, 23, edit: asleep) + every1(23, 40), [])
         // the meal and cap periods are in minutes, not cycles
-        let meal = every1(0, 10) + every1(10, 20, edit: confirmed) + every1(20, 79) + every1(79, 85, edit: confirmed)
-            + every1(85, 145) + every1(145, 150, edit: confirmed)
-        assertEvents(meal, [(.mealDetected, 10), (.mealDetected, 145)])
+        let meal = every1(0, 10) + every1(10, 20, edit: confirmed) + every1(20, 78) + every1(78, 85, edit: confirmed)
+            + every1(85, 144) + every1(144, 150, edit: confirmed)
+        assertEvents(meal, [(.mealDetected, 10), (.mealDetected, 144)])
     }
 
     func testFiveMinuteLoops() {
