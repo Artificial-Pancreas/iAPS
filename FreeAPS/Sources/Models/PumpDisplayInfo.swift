@@ -27,6 +27,10 @@ struct PumpDisplayStatus: Equatable, Sendable {
     let battery: Battery?
     let deliveryIsUncertain: Bool
     let isSuspended: Bool
+    /// the pump can't deliver (a fault, an occlusion, an expired patch): no command may go to it
+    let isInoperable: Bool
+    /// why, in the pump manager's words; nil without
+    let inoperableDescription: String?
     /// the temp basal the pump reports as running, nil when it reports none.
     /// Its rate is in DEVICE units, not adjusted for the insulin concentration: see `adjustedForConcentration`
     let tempBasal: TempBasalDisplay?

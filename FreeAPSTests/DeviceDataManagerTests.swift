@@ -475,6 +475,62 @@ final class PumpHistoryWriteFailureTests: XCTestCase {
     }
 }
 
+// MARK: - Inoperable pump
+
+final class PumpInoperableTests: XCTestCase {
+    private var environment: DeviceTestEnvironment!
+
+    override func setUp() async throws {
+        environment = try await DeviceTestEnvironment()
+    }
+
+    override func tearDown() async throws {
+        environment.cleanUp()
+        environment = nil
+    }
+
+    private func currentStatus(_ change: (inout FakePumpManager.State) -> Void) async throws -> PumpDisplayStatus {
+        let pump = FakePumpManager()
+        pump.state.mutate(change)
+        _ = await environment.setPump(pump)
+        return try XCTUnwrap(environment.manager.currentPumpStatus())
+    }
+
+    func testAnInoperablePumpTakesNoCommand() async throws {
+        let status = try await currentStatus {
+            $0.basalDeliveryState = .pumpInoperable
+            $0.inoperableDescription = "Occlusion"
+        }
+        XCTAssertTrue(status.isInoperable)
+        XCTAssertEqual(status.inoperableDescription, "Occlusion")
+        XCTAssertFalse(status.isSuspended)
+
+        // the one check before a loop's temp basal and bolus, a manual bolus and a temp basal
+        let error = try XCTUnwrap(BaseAPSManager.statusError(status))
+        XCTAssertTrue(error.localizedDescription.contains("Pump inoperable: Occlusion"), error.localizedDescription)
+    }
+
+    func testAnInoperablePumpWithoutADescription() async throws {
+        let status = try await currentStatus { $0.basalDeliveryState = .pumpInoperable }
+        let error = try XCTUnwrap(BaseAPSManager.statusError(status))
+        XCTAssertTrue(error.localizedDescription.hasSuffix("Pump inoperable"), error.localizedDescription)
+    }
+
+    func testSignalLossIsDisplayOnly() async throws {
+        let status = try await currentStatus { $0.inSignalLoss = true }
+        XCTAssertFalse(status.isInoperable)
+        XCTAssertNil(BaseAPSManager.statusError(status))
+    }
+
+    func testTheOtherChecksAreUnchanged() async throws {
+        let normal = try await currentStatus { _ in }
+        XCTAssertNil(BaseAPSManager.statusError(normal))
+        XCTAssertEqual(BaseAPSManager.statusError(nil)?.localizedDescription, "Error: Invalid Pump State: Pump not set")
+        let suspended = try await currentStatus { $0.basalDeliveryState = .suspended(Date()) }
+        XCTAssertEqual(BaseAPSManager.statusError(suspended)?.localizedDescription, "Error: Invalid Pump State: Pump suspended")
+    }
+}
+
 // MARK: - Environment
 
 extension BaseDeviceDataManager {

@@ -1850,6 +1850,8 @@ extension BaseDeviceDataManager {
             battery: battery,
             deliveryIsUncertain: pumpManagerStatus.deliveryIsUncertain,
             isSuspended: isSuspended,
+            isInoperable: pumpManagerStatus.basalDeliveryState == .pumpInoperable || pumpManager.isInoperable,
+            inoperableDescription: pumpManager.localizedInoperableDescription,
             tempBasal: TempBasalDisplay(basalDeliveryState: pumpManagerStatus.basalDeliveryState),
             isBolusing: isBolusing,
             supportedBasalRates: pumpManager.supportedBasalRates,
