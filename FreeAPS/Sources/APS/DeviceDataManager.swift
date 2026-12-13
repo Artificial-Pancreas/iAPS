@@ -124,6 +124,27 @@ private func rawStateStore(key: String, in directory: URL?) -> PersistedProperty
     return PersistedProperty(key: key, storageURL: directory.appendingPathComponent(key + ".plist"))
 }
 
+private let rawStateBackupDoneKey = "BaseDeviceDataManager.rawStateBackupDone"
+
+/// Once, before LoopKit dev's first write: each raw-state file as the previous line left it, copied next to it
+/// (`PumpManagerState.plist` to `PumpManagerState.before-loopkit-dev.plist`).
+private func backUpRawStateOnce(_ files: [URL], defaults: UserDefaults) {
+    guard !defaults.bool(forKey: rawStateBackupDoneKey) else { return }
+    defaults.set(true, forKey: rawStateBackupDoneKey)
+
+    for file in files where FileManager.default.fileExists(atPath: file.path) {
+        let backup = file.deletingLastPathComponent()
+            .appendingPathComponent(file.deletingPathExtension().lastPathComponent + ".before-loopkit-dev.plist")
+        guard !FileManager.default.fileExists(atPath: backup.path) else { continue }
+        do {
+            try FileManager.default.copyItem(at: file, to: backup)
+            debug(.deviceManager, "Raw state backed up to \(backup.lastPathComponent)")
+        } catch {
+            warning(.deviceManager, "Raw state backup of \(file.lastPathComponent) failed: \(error.localizedDescription)")
+        }
+    }
+}
+
 private enum ConfigOverrides {
     static let allowUploadsFromNightscoutCGM = {
         // can be overriden in ConfigOverride.xcconfig
@@ -299,8 +320,11 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
         lastKnownReservoirStore = Locked(
             ReservoirReading(from: defaults.object(forKey: lastKnownReservoirKey) as? ReservoirReading.RawValue)
         )
-        rawPumpManagerStore = rawStateStore(key: "PumpManagerState", in: stateDirectory)
-        rawCGMManagerStore = rawStateStore(key: "CGMManagerState", in: stateDirectory)
+        let rawPumpManagerStore = rawStateStore(key: "PumpManagerState", in: stateDirectory)
+        let rawCGMManagerStore = rawStateStore(key: "CGMManagerState", in: stateDirectory)
+        backUpRawStateOnce([rawPumpManagerStore.storageURL, rawCGMManagerStore.storageURL], defaults: defaults)
+        self.rawPumpManagerStore = rawPumpManagerStore
+        self.rawCGMManagerStore = rawCGMManagerStore
 
         // initial managers restoration happens in start() which is called at the start of the app
 

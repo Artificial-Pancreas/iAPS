@@ -531,6 +531,80 @@ final class PumpInoperableTests: XCTestCase {
     }
 }
 
+// MARK: - Raw-state backup
+
+final class RawStateBackupTests: XCTestCase {
+    private var directory: URL!
+    private var suiteName: String!
+    private var environments: [DeviceTestEnvironment] = []
+
+    override func setUpWithError() throws {
+        suiteName = "RawStateBackupTests-\(UUID().uuidString)"
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        environments.first?.cleanUp()
+        environments = []
+    }
+
+    /// A launch of the app on this line, with its files and defaults
+    private func launch() async throws -> DeviceTestEnvironment {
+        let env = try await DeviceTestEnvironment(directory: directory, suiteName: suiteName)
+        environments.append(env)
+        return env
+    }
+
+    private func url(_ name: String) -> URL { directory.appendingPathComponent(name) }
+
+    private func contents(_ name: String) -> Data? { try? Data(contentsOf: url(name)) }
+
+    private func writeOldState(_ key: String) throws -> Data {
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: ["managerIdentifier": "Old" + key, "state": ["line": "previous"]],
+            format: .binary,
+            options: 0
+        )
+        try data.write(to: url(key + ".plist"))
+        return data
+    }
+
+    func testEachRawStateFileIsBackedUpOnceBeforeTheFirstWrite() async throws {
+        let oldPump = try writeOldState("PumpManagerState")
+        let oldCGM = try writeOldState("CGMManagerState")
+
+        let env = try await launch()
+        XCTAssertEqual(contents("PumpManagerState.before-loopkit-dev.plist"), oldPump)
+        XCTAssertEqual(contents("CGMManagerState.before-loopkit-dev.plist"), oldCGM)
+
+        // the first writes on this line leave the backups alone
+        _ = await env.setPump(FakePumpManager())
+        _ = await env.setCGM(FakeCGMManager(fetchResult: .noData))
+        XCTAssertNotEqual(contents("PumpManagerState.plist"), oldPump)
+        XCTAssertNotEqual(contents("CGMManagerState.plist"), oldCGM)
+        XCTAssertEqual(contents("PumpManagerState.before-loopkit-dev.plist"), oldPump)
+        XCTAssertEqual(contents("CGMManagerState.before-loopkit-dev.plist"), oldCGM)
+
+        // a later launch copies nothing: not over a backup, nor in place of a removed one
+        try FileManager.default.removeItem(at: url("CGMManagerState.before-loopkit-dev.plist"))
+        _ = try await launch()
+        XCTAssertEqual(contents("PumpManagerState.before-loopkit-dev.plist"), oldPump)
+        XCTAssertNil(contents("CGMManagerState.before-loopkit-dev.plist"))
+    }
+
+    func testNoRawStateNoBackup() async throws {
+        let env = try await launch()
+        _ = await env.setPump(FakePumpManager())
+        XCTAssertNotNil(contents("PumpManagerState.plist"))
+
+        // the next launch finds this line's file: it is not the previous line's
+        _ = try await launch()
+        XCTAssertNil(contents("PumpManagerState.before-loopkit-dev.plist"))
+        XCTAssertNil(contents("CGMManagerState.before-loopkit-dev.plist"))
+    }
+}
+
 // MARK: - Environment
 
 extension BaseDeviceDataManager {
