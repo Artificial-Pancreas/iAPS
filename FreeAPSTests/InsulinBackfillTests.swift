@@ -569,8 +569,8 @@ final class InsulinBackfillTests: XCTestCase {
         XCTAssertEqual(fetched.treatments.filter { $0.eventType == "Temp Basal" }.count, 800)
     }
 
-    /// The pump sessions' Site Changes and Announcements come along, each query paged on its own; a failed page of
-    /// one shortens only the sessions' complete time, never the insulin records'.
+    /// The pump sessions' Site Changes come along, paged on their own; a failed page shortens only the sessions'
+    /// complete time, never the insulin records'.
     func testTheSessionQueriesComeAlongAndTheirFailureShortensOnlyTheSessions() async {
         let since = days(-3)
         var fake = FakeNightscout()
@@ -578,15 +578,14 @@ final class InsulinBackfillTests: XCTestCase {
         fake.treatments[.siteChanges] = (0 ..< 150).map {
             NightscoutInsulinTreatment(id: "s\($0)", eventType: "Site Change", createdAt: at(-20 * Double($0) - 3))
         }
-        fake.treatments[.announcements] = [NightscoutInsulinTreatment(id: "a0", eventType: "Announcement", createdAt: at(-61))]
         let fetched = await BaseNightscoutManager.fetchInsulin(since: since, until: at(10), source: fake.source) { _ in }
         XCTAssertNil(fetched.failure)
         XCTAssertNil(fetched.sessionsFailure)
         XCTAssertEqual(fetched.sessionsComplete, DateInterval(start: since, end: at(10)))
-        XCTAssertEqual(fetched.sessionTreatments.count, 151)
+        XCTAssertEqual(fetched.sessionTreatments.count, 150)
         XCTAssertEqual(fetched.treatments.count, 300)
 
-        // the Site Changes' second page fails: they reach back to their 100th
+        // the Site Changes' second page fails: complete from just after their 100th
         fake.failing = (.siteChanges, at(-1000))
         let failed = await BaseNightscoutManager.fetchInsulin(since: since, until: at(10), source: fake.source) { _ in }
         let complete = at(-20 * 99 - 3).truncatedToSecond.addingTimeInterval(1)
@@ -595,7 +594,7 @@ final class InsulinBackfillTests: XCTestCase {
         XCTAssertEqual(failed.complete, DateInterval(start: since, end: at(10)))
         XCTAssertEqual(failed.treatments.count, 300)
         XCTAssertEqual(failed.sessionsComplete, DateInterval(start: complete, end: at(10)))
-        XCTAssertEqual(failed.sessionTreatments.count, 100)
+        XCTAssertEqual(failed.sessionTreatments.count, 99)
         XCTAssertTrue(failed.sessionTreatments.allSatisfy { ($0.createdAt ?? .distantPast) >= complete })
     }
 
@@ -642,7 +641,6 @@ final class InsulinBackfillTests: XCTestCase {
         XCTAssertEqual(outcome.inserted, 10)
         let sessions = await f.store.storeNightscoutSessions(NightscoutSessionsInput(
             siteChanges: [days(-2)],
-            alarms: [],
             evidence: [DateInterval(start: days(-2), end: days(-2).addingTimeInterval(.hours(5)))],
             from: days(-2)
         ))

@@ -57,7 +57,7 @@ struct PatchSession: Sendable, Equatable, Identifiable {
     var site: String?
     /// The insulin it was filled with, U: not shown yet (a later PR).
     var filledUnits: Double?
-    /// Why it ended: stored on the row (the pump's, Nightscout's alarm), not shown yet (a later PR).
+    /// Why it ended: stored on the row, not shown yet (a later PR).
     var endReason: PatchEndReason?
 
     /// from the activation to the end
@@ -304,8 +304,8 @@ struct PatchInput: Sendable, Equatable {
 ///   of it) would be one pod or patch. Its time still counts on the Insulin topic (the coverage);
 /// - a pod's or patch's expiry tail is left out: a Nightscout piece without an activation, at most `expiryTailLimit`
 ///   long, starting within the slack of an earlier session's `activation + maximumLife` of its plugin (a unit worn to
-///   its end without an alarm: the evidence joined up to the next Site Change). A longer one is another unit whose Site
-///   Change is missing: shown, its activation unknown. Its time counts on the Insulin topic either way;
+///   its end: the evidence joined up to the next Site Change). A longer one is another unit whose Site Change is
+///   missing: shown, its activation unknown. Its time counts on the Insulin topic either way;
 /// - a Nightscout session kept for the user's fields that overlaps another session is not shown (nor are its fields);
 ///   the left-out ones above don't count as others;
 /// - a tube pump's site seeded or started without its change event (no activation) joins the Nightscout site that
