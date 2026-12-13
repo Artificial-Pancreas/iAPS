@@ -24,10 +24,14 @@
 		0CEA2EA070AB041AF3E3745B /* BolusRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A0C32B0DAB52726EF9B6D9 /* BolusRootView.swift */; };
 		0D9A5E34A899219C5C4CDFAF /* DataTableStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9455FA2D92E77A6C4AFED8A3 /* DataTableStateModel.swift */; };
 		0F0F00AA2F05000100A1B2C3 /* OrefImplementationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0F00AA2F05000200A1B2C3 /* OrefImplementationView.swift */; };
+		B00570000600000000000002 /* BoostHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000600000000000001 /* BoostHistoryView.swift */; };
+		B00570000700000000000002 /* BoostInfoContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000700000000000001 /* BoostInfoContent.swift */; };
 		B00570000000000000000002 /* BoostSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000000000000000001 /* BoostSettingsStore.swift */; };
 		B00570000100000000000002 /* BoostLogRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000100000000000001 /* BoostLogRunner.swift */; };
 		B00570000200000000000002 /* BoostConfigDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000200000000000001 /* BoostConfigDataFlow.swift */; };
 		B00570000300000000000002 /* BoostConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000300000000000001 /* BoostConfigProvider.swift */; };
+		B00570000400000000000002 /* BoostConfigStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000400000000000001 /* BoostConfigStateModel.swift */; };
+		B00570000500000000000002 /* BoostConfigRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00570000500000000000001 /* BoostConfigRootView.swift */; };
 		B0057000FE00000000000001 /* BoostIAPS in Frameworks */ = {isa = PBXBuildFile; productRef = B0057000FE00000000000002 /* BoostIAPS */; };
 		0F0F00AA2F06000100A1B2C3 /* OrefIAPS in Frameworks */ = {isa = PBXBuildFile; productRef = 0F0F00AA2F06000200A1B2C3 /* OrefIAPS */; };
 		0F19EC5D1AA7912A85ADF1B6 /* CGMSmoothingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC3817B5395948EAE7748F90 /* CGMSmoothingView.swift */; };
@@ -1655,10 +1659,14 @@
 		F90692D5274B9A450037068D /* HealthKitStateModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitStateModel.swift; sourceTree = "<group>"; };
 		F9BA4F1C28E2657190E36845 /* HomeLoopsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeLoopsStore.swift; sourceTree = "<group>"; };
 		FB3E09E85D4D6707193691B4 /* OrefEngineRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrefEngineRouter.swift; sourceTree = "<group>"; };
+		B00570000600000000000001 /* BoostHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostHistoryView.swift; path = FreeAPS/Sources/Modules/BoostConfig/View/BoostHistoryView.swift; sourceTree = SOURCE_ROOT; };
+		B00570000700000000000001 /* BoostInfoContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostInfoContent.swift; path = FreeAPS/Sources/Modules/BoostConfig/View/BoostInfoContent.swift; sourceTree = SOURCE_ROOT; };
 		B00570000000000000000001 /* BoostSettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostSettingsStore.swift; path = FreeAPS/Sources/APS/Boost/BoostSettingsStore.swift; sourceTree = SOURCE_ROOT; };
 		B00570000100000000000001 /* BoostLogRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostLogRunner.swift; path = FreeAPS/Sources/APS/Boost/BoostLogRunner.swift; sourceTree = SOURCE_ROOT; };
 		B00570000200000000000001 /* BoostConfigDataFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostConfigDataFlow.swift; path = FreeAPS/Sources/Modules/BoostConfig/BoostConfigDataFlow.swift; sourceTree = SOURCE_ROOT; };
 		B00570000300000000000001 /* BoostConfigProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostConfigProvider.swift; path = FreeAPS/Sources/Modules/BoostConfig/BoostConfigProvider.swift; sourceTree = SOURCE_ROOT; };
+		B00570000400000000000001 /* BoostConfigStateModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostConfigStateModel.swift; path = FreeAPS/Sources/Modules/BoostConfig/BoostConfigStateModel.swift; sourceTree = SOURCE_ROOT; };
+		B00570000500000000000001 /* BoostConfigRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoostConfigRootView.swift; path = FreeAPS/Sources/Modules/BoostConfig/View/BoostConfigRootView.swift; sourceTree = SOURCE_ROOT; };
 		A1E7C0DE5D4D6707193691B4 /* OrefEngineMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrefEngineMetrics.swift; sourceTree = "<group>"; };
 		A1E7C0DF5D4D6707193691B4 /* OrefFailedCases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrefFailedCases.swift; sourceTree = "<group>"; };
 		FBB3BAE7494CB771ABAC7B8B /* ISFEditorRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ISFEditorRootView.swift; sourceTree = "<group>"; };
@@ -1933,9 +1941,13 @@
 			isa = PBXGroup;
 			children = (
 				B00570000000000000000001 /* BoostSettingsStore.swift */,
+				B00570000700000000000001 /* BoostInfoContent.swift */,
+				B00570000600000000000001 /* BoostHistoryView.swift */,
 				B00570000100000000000001 /* BoostLogRunner.swift */,
 				B00570000200000000000001 /* BoostConfigDataFlow.swift */,
 				B00570000300000000000001 /* BoostConfigProvider.swift */,
+				B00570000400000000000001 /* BoostConfigStateModel.swift */,
+				B00570000500000000000001 /* BoostConfigRootView.swift */,
 			);
 			name = Boost;
 			sourceTree = "<group>";
@@ -4440,9 +4452,13 @@
 				56CE14FC47F8961BF3F55D04 /* OrefEngineRouter.swift in Sources */,
 				A1E7C0DE47F8961BF3F55D04 /* OrefEngineMetrics.swift in Sources */,
 				B00570000000000000000002 /* BoostSettingsStore.swift in Sources */,
+				B00570000700000000000002 /* BoostInfoContent.swift in Sources */,
+				B00570000600000000000002 /* BoostHistoryView.swift in Sources */,
 				B00570000100000000000002 /* BoostLogRunner.swift in Sources */,
 				B00570000200000000000002 /* BoostConfigDataFlow.swift in Sources */,
 				B00570000300000000000002 /* BoostConfigProvider.swift in Sources */,
+				B00570000400000000000002 /* BoostConfigStateModel.swift in Sources */,
+				B00570000500000000000002 /* BoostConfigRootView.swift in Sources */,
 				A1E7C0DF47F8961BF3F55D04 /* OrefFailedCases.swift in Sources */,
 				D6D4988974C261F3D41F53FE /* SwiftOrefEngine.swift in Sources */,
 				EAEA998F4CD59EFF17DD0900 /* ProfileError+LocalizedError.swift in Sources */,

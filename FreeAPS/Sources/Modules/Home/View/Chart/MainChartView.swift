@@ -1,4 +1,5 @@
 import Algorithms
+import BoostIAPS
 import Combine
 import SwiftDate
 import SwiftUI
@@ -15,6 +16,8 @@ struct DotInfo {
     let value: Decimal
     let text: String?
     let textRect: CGRect?
+    /// an SMB Boost's meal engine gave
+    var boostMeal = false
 }
 
 struct AnnouncementDot {
@@ -27,6 +30,9 @@ struct AnnouncementDot {
 struct LoopEventDot: Identifiable {
     let center: CGPoint
     let type: LoopEventType
+    /// the winning event's: a Boost event's own, else the type's
+    let symbol: String
+    let color: Color
     let events: [LoopEvent]
 
     var count: Int { events.count }
@@ -66,7 +72,6 @@ enum ChartConfig {
     static let activityChartHeight: CGFloat = 80
     static let activityChartInset: CGFloat = 8
     static let activityChartTopGap: CGFloat = 20 // gap between main chart and activity chart, with legend inside
-    static let mainChartBottomPaddingWithActivity: CGFloat = bottomPadding + activityChartHeight + activityChartTopGap
     static let legendBottomPaddingWithActivity: CGFloat = bottomPadding + activityChartHeight
     static let cobChartHeight: CGFloat = activityChartHeight
     static let cobChartTopGap: CGFloat = activityChartTopGap
@@ -229,7 +234,9 @@ struct MainChartView: View {
             ping(data.$thresholdLines),
             ping(data.$displayYgridLines),
             ping(data.$inRangeAreaFill),
-            ping(data.$hidePredictions)
+            ping(data.$hidePredictions),
+            ping(data.$boostTimeline),
+            ping(data.$boostEvents)
         ]
 
         let immediatePublishers: [AnyPublisher<Void, Never>] = [
@@ -376,12 +383,12 @@ struct MainChartCanvas: View {
                             .padding(.trailing, 20)
                             .padding(
                                 .bottom,
-                                ChartConfig.bottomPadding + ChartConfig.legendBottomPadding + ChartConfig.activityChartHeight
+                                geom.chartBottomPadding + ChartConfig.legendBottomPadding + ChartConfig.activityChartHeight
                             )
                     } else {
                         legendPanel.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                             .padding(.trailing, 20)
-                            .padding(.bottom, ChartConfig.bottomPadding + ChartConfig.legendBottomPadding)
+                            .padding(.bottom, geom.chartBottomPadding + ChartConfig.legendBottomPadding)
                     }
                     mainView.id(ChartConfig.endID)
                         .drawingGroup()
@@ -452,19 +459,19 @@ struct MainChartCanvas: View {
                 if data.secondaryChartBackdrop {
                     // background for COB/activity
                     Path { path in
-                        path.move(to: CGPoint(x: 0, y: geom.fullSize.height - ChartConfig.bottomPadding))
-                        path.addLine(to: CGPoint(x: geom.fullSize.width, y: geom.fullSize.height - ChartConfig.bottomPadding))
+                        path.move(to: CGPoint(x: 0, y: geom.fullSize.height - geom.chartBottomPadding))
+                        path.addLine(to: CGPoint(x: geom.fullSize.width, y: geom.fullSize.height - geom.chartBottomPadding))
                         path
                             .addLine(to: CGPoint(
                                 x: geom.fullSize.width,
-                                y: geom.fullSize.height - ChartConfig.bottomPadding - ChartConfig.activityChartHeight
+                                y: geom.fullSize.height - geom.chartBottomPadding - ChartConfig.activityChartHeight
                             ))
                         path
                             .addLine(to: CGPoint(
                                 x: 0,
-                                y: geom.fullSize.height - ChartConfig.bottomPadding - ChartConfig.activityChartHeight
+                                y: geom.fullSize.height - geom.chartBottomPadding - ChartConfig.activityChartHeight
                             ))
-                        path.addLine(to: CGPoint(x: 0, y: geom.fullSize.height - ChartConfig.bottomPadding))
+                        path.addLine(to: CGPoint(x: 0, y: geom.fullSize.height - geom.chartBottomPadding))
                     }.fill(IAPSconfig.activityBackground)
                 }
             }
@@ -531,6 +538,9 @@ struct MainChartCanvas: View {
             VStack {
                 ZStack {
                     xGridView
+                    if geom.boostRibbon.isNotEmpty {
+                        boostRibbonView
+                    }
                     bolusView
                     if data.smooth { unSmoothedGlucoseView }
                     else { connectingGlucoseLinesView }
@@ -917,12 +927,12 @@ struct MainChartCanvas: View {
 
             ForEach(geom.loopEventDots) { dot in
                 ZStack {
-                    Image(systemName: dot.type.symbol)
+                    Image(systemName: dot.symbol)
                         .font(.system(size: ChartConfig.loopEventSize + 1.5, weight: .black))
                         .foregroundStyle(Color(.systemBackground))
-                    Image(systemName: dot.type.symbol)
+                    Image(systemName: dot.symbol)
                         .font(.system(size: ChartConfig.loopEventSize, weight: .bold))
-                        .foregroundStyle(dot.type.color)
+                        .foregroundStyle(dot.color)
                 }
                 .frame(width: ChartConfig.loopEventsLaneHeight, height: ChartConfig.loopEventsLaneHeight)
                 .overlay(alignment: .bottomTrailing) {
@@ -965,16 +975,28 @@ struct MainChartCanvas: View {
             let bolusPath = geom.bolusPath
             bolusPath.fill(Color.insulin)
             bolusPath.stroke(Color.primary, lineWidth: 0.3)
+            geom.boostMealBolusPath.stroke(boostPalette.mealEngine, lineWidth: BoostStripPalette.mealEngineOutlineWidth)
 
             ForEach(geom.bolusDots, id: \.rect.minX) { info in
                 if let string = info.text, let textRect = info.textRect {
                     Text(string)
                         .font(geom.bolusFont)
+                        .foregroundColor(info.boostMeal ? boostPalette.mealEngine : nil)
                         .rotationEffect(data.useInsulinBars ? Angle(degrees: -90) : Angle(degrees: 0))
                         .position(
                             CGPoint(x: textRect.midX, y: textRect.midY)
                         )
                 }
+            }
+        }
+    }
+
+    private var boostPalette: BoostStripPalette { BoostStripPalette(colorScheme) }
+
+    private var boostRibbonView: some View {
+        ZStack {
+            ForEach(geom.boostRibbon, id: \.kind) { ribbon in
+                ribbon.path.fill(boostPalette.ribbon(ribbon.kind))
             }
         }
     }
