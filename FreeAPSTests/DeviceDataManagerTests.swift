@@ -3,6 +3,7 @@ import Combine
 import HealthKit
 import LoopKit
 import LoopKitUI
+import MockKit
 import SwiftUI
 import Swinject
 import XCTest
@@ -1159,6 +1160,41 @@ final class PumpInoperableEndToEndTests: XCTestCase {
     }
 }
 
+// MARK: - Reservoir reading
+
+final class KnownPluginsReservoirTests: XCTestCase {
+    private func reading(_ identifier: String = "TestPump", level: ReservoirLevel?) -> ReservoirReading? {
+        let pump = FakePumpManager(identifier: identifier)
+        pump.state.mutate { $0.reservoirLevel = level }
+        return KnownPlugins.pumpReservoir(pump)
+    }
+
+    func testAMeasuredLevelIsReadFromTheStatus() {
+        XCTAssertEqual(reading(level: .measured(units: 42.5)), .units(42.5))
+    }
+
+    func testALevelAboveThresholdIsReadFromTheStatus() {
+        XCTAssertEqual(reading(level: .aboveThreshold(units: 50)), .aboveThreshold)
+    }
+
+    func testWithNoLevelTheDriverReadingIsUsed() {
+        // a pod with no reading yet: above threshold
+        XCTAssertEqual(reading(PluginID.omnipod, level: nil), .aboveThreshold)
+    }
+
+    func testWithNoLevelAndNoDriverReadingThereIsNone() {
+        XCTAssertNil(reading(level: nil))
+    }
+
+    func testTheMockPumpKeepsItsOwnReading() throws {
+        for units in [20.0, 200.0] {
+            let state = MockPumpManagerState(reservoirUnitsRemaining: units)
+            let pump = try XCTUnwrap(MockPumpManager(rawState: ["state": state.rawValue]))
+            XCTAssertEqual(KnownPlugins.pumpReservoir(pump), .units(Decimal(units)))
+        }
+    }
+}
+
 // MARK: - Environment
 
 extension BaseDeviceDataManager {
@@ -1422,7 +1458,8 @@ private final class FakePumpManager: PumpManagerUI {
 
     static func status(
         basalDeliveryState: PumpManagerStatus.BasalDeliveryState? = .active(Date()),
-        uncertain: Bool = false
+        uncertain: Bool = false,
+        reservoirLevel: ReservoirLevel? = nil
     ) -> PumpManagerStatus {
         PumpManagerStatus(
             timeZone: .current,
@@ -1440,12 +1477,14 @@ private final class FakePumpManager: PumpManagerUI {
             basalDeliveryState: basalDeliveryState,
             bolusState: .noBolus,
             insulinType: nil,
-            deliveryIsUncertain: uncertain
+            deliveryIsUncertain: uncertain,
+            reservoirLevel: reservoirLevel
         )
     }
 
     struct State {
         var basalDeliveryState: PumpManagerStatus.BasalDeliveryState? = .active(Date())
+        var reservoirLevel: ReservoirLevel?
         var inSignalLoss = false
         var inoperableDescription: String?
         /// `isInoperable` with the basal delivery state left as it is
@@ -1515,7 +1554,7 @@ private final class FakePumpManager: PumpManagerUI {
     var lastSync: Date? { nil }
 
     var status: PumpManagerStatus {
-        Self.status(basalDeliveryState: state.value.basalDeliveryState)
+        Self.status(basalDeliveryState: state.value.basalDeliveryState, reservoirLevel: state.value.reservoirLevel)
     }
 
     func addStatusObserver(_: PumpManagerStatusObserver, queue _: DispatchQueue) {}
