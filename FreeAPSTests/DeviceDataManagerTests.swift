@@ -377,6 +377,104 @@ final class DeviceDataManagerPumpEventsTests: XCTestCase {
     }
 }
 
+// MARK: - Pump history write failure
+
+final class PumpHistoryWriteFailureTests: XCTestCase {
+    private let files = PrefixedFileStorage()
+    private var blocked: URL?
+    private var environment: DeviceTestEnvironment?
+
+    override func tearDown() async throws {
+        environment?.cleanUp()
+        environment = nil
+        unblock()
+        await files.remove(OpenAPS.Monitor.pumpHistory)
+    }
+
+    /// A directory with a file in it where the pump history goes: no write can replace it.
+    private func blockThePumpHistoryWrite() async throws {
+        let fileURL = await files.urlFor(file: OpenAPS.Monitor.pumpHistory)
+        let url = try XCTUnwrap(fileURL)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data("blocks the write".utf8).write(to: url.appendingPathComponent("inside"))
+        blocked = url
+    }
+
+    private func unblock() {
+        if let blocked {
+            try? FileManager.default.removeItem(at: blocked)
+        }
+        blocked = nil
+    }
+
+    func testOnlyTheThrowingModifyReportsAFailedWrite() async throws {
+        try await blockThePumpHistoryWrite()
+        let event = PumpHistoryEvent(id: "a", type: .pumpAlarm, timestamp: Date(), note: "a")
+
+        let kept = await files.modify(file: OpenAPS.Monitor.pumpHistory, as: PumpHistoryEvent.self) { _ in [event] }
+        XCTAssertEqual(kept.map(\.id), ["a"], "modify still drops a failed write")
+
+        do {
+            _ = try await files.modifyOrThrow(file: OpenAPS.Monitor.pumpHistory, as: PumpHistoryEvent.self) { _ in [event] }
+            XCTFail("the failed write must throw")
+        } catch {}
+    }
+
+    func testAFailedPumpHistoryWriteThrowsAndPublishesNothing() async throws {
+        let appCoordinator = AppCoordinator()
+        let storage = BasePumpHistoryStorage(storage: files, appCoordinator: appCoordinator)
+        try await blockThePumpHistoryWrite()
+
+        do {
+            try await storage.storePumpEvents([pumpEvent("blocked")], replacePendingEvents: false)
+            XCTFail("the failed write must throw")
+        } catch {}
+        XCTAssertTrue(appCoordinator.pumpHistory.value.isEmpty)
+
+        unblock()
+        try await storage.storePumpEvents([pumpEvent("again")], replacePendingEvents: false)
+        XCTAssertEqual(appCoordinator.pumpHistory.value.map(\.type), [.pumpAlarm])
+        let stored = await files.retrieve(OpenAPS.Monitor.pumpHistory, as: [PumpHistoryEvent].self)
+        XCTAssertEqual(stored?.map(\.note), ["again"])
+    }
+
+    func testAFailedPumpHistoryWriteReachesThePumpManager() async throws {
+        let appCoordinator = AppCoordinator()
+        let env = try await DeviceTestEnvironment(
+            appCoordinator: appCoordinator,
+            pumpHistoryStorage: BasePumpHistoryStorage(storage: files, appCoordinator: appCoordinator)
+        )
+        environment = env
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+        try await blockThePumpHistoryWrite()
+
+        let eventDate = Date().addingTimeInterval(-60)
+        do {
+            try await delegate.pumpManager(
+                pump,
+                hasNewPumpEvents: [pumpEvent("dose", date: eventDate)],
+                lastReconciliation: nil,
+                replacePendingEvents: false
+            )
+            XCTFail("the pump manager must learn the events were not stored")
+        } catch {}
+        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey))
+
+        // offered again once the write can succeed
+        unblock()
+        try await delegate.pumpManager(
+            pump,
+            hasNewPumpEvents: [pumpEvent("dose", date: eventDate)],
+            lastReconciliation: nil,
+            replacePendingEvents: false
+        )
+        XCTAssertEqual(appCoordinator.pumpHistory.value.map(\.note), ["dose"])
+        let storedDate = try XCTUnwrap(env.defaults.object(forKey: DeviceTestEnvironment.lastEventDateKey) as? Date)
+        XCTAssertEqual(storedDate.timeIntervalSince1970, eventDate.timeIntervalSince1970, accuracy: 0.001)
+    }
+}
+
 // MARK: - Environment
 
 extension BaseDeviceDataManager {
@@ -402,14 +500,18 @@ private final class DeviceTestEnvironment {
     let manager: BaseDeviceDataManager
     var cancellables = Set<AnyCancellable>()
 
-    @MainActor init(directory: URL? = nil, suiteName: String? = nil) throws {
+    @MainActor init(
+        directory: URL? = nil,
+        suiteName: String? = nil,
+        appCoordinator: AppCoordinator = AppCoordinator(),
+        pumpHistoryStorage: PumpHistoryStorage? = nil
+    ) throws {
         let suiteName = suiteName ?? "DeviceDataManagerTests-\(UUID().uuidString)"
         let directory = directory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent(suiteName, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         let log = Locked<[String]>([])
-        let appCoordinator = AppCoordinator()
         let pumpHistory = FakePumpHistoryStorage(log: log)
         let glucose = FakeGlucoseStorage()
         let container = Container()
@@ -423,7 +525,7 @@ private final class DeviceTestEnvironment {
         self.pumpHistory = pumpHistory
         self.glucose = glucose
         manager = BaseDeviceDataManager(
-            pumpHistoryStorage: pumpHistory,
+            pumpHistoryStorage: pumpHistoryStorage ?? pumpHistory,
             deviceAlertManager: FakeDeviceAlertManager(),
             storage: BaseFileStorage(),
             glucoseStorage: glucose,
@@ -950,4 +1052,119 @@ private final class FakeLoopEventsStorage: LoopEventsStorage, @unchecked Sendabl
     let mainSecondaryModalView = CurrentValueSubject<AnyView?, Never>(nil)
 
     func view(for _: Screen) -> AnyView { AnyView(EmptyView()) }
+}
+
+/// BaseFileStorage under per-instance file names in the app's documents: the app's own files are never touched.
+private struct PrefixedFileStorage: FileStorage {
+    let base = BaseFileStorage()
+    let prefix = "test-devicedata-\(UUID().uuidString)-"
+
+    func file(_ name: String) -> String {
+        prefix + name.replacingOccurrences(of: "/", with: "-")
+    }
+
+    func save<Value: Encodable & Sendable>(_ value: Value, as name: String) async {
+        await base.save(value, as: file(name))
+    }
+
+    func save<Value: Decodable & Sendable>(raw: RawJSON, as name: String, decodingInto type: Value.Type) async throws {
+        try await base.save(raw: raw, as: file(name), decodingInto: type)
+    }
+
+    func retrieve<Value: Decodable & Sendable>(_ name: String, as type: Value.Type) async -> Value? {
+        await base.retrieve(file(name), as: type)
+    }
+
+    func retrieveRaw(_ name: String) async -> String? {
+        await base.retrieveRaw(file(name))
+    }
+
+    func append<Value: JSON>(_ newValue: Value, to name: String) async -> [Value]? {
+        await base.append(newValue, to: file(name))
+    }
+
+    func append<Value: JSON>(_ newValues: [Value], to name: String) async -> [Value]? {
+        await base.append(newValues, to: file(name))
+    }
+
+    func append<Value: JSON, T: Equatable & Sendable>(
+        _ newValue: Value,
+        to name: String,
+        uniqBy keyPath: KeyPath<Value, T> & Sendable
+    ) async -> [Value]? {
+        await base.append(newValue, to: file(name), uniqBy: keyPath)
+    }
+
+    func append<Value: JSON, T: Equatable & Sendable>(
+        _ newValues: [Value],
+        to name: String,
+        uniqBy keyPath: KeyPath<Value, T> & Sendable
+    ) async -> [Value]? {
+        await base.append(newValues, to: file(name), uniqBy: keyPath)
+    }
+
+    func append<Value: JSON, T: Equatable & Sendable>(
+        _ newValues: [Value],
+        to name: String,
+        uniqByProj proj: @Sendable(Value) -> T
+    ) async -> [Value]? {
+        await base.append(newValues, to: file(name), uniqByProj: proj)
+    }
+
+    func appendAndModify<Value: JSON, T: Equatable & Sendable>(
+        _ newValues: [Value],
+        to name: String,
+        uniqBy keyPath: KeyPath<Value, T> & Sendable,
+        _ modify: @Sendable([Value]) -> [Value]
+    ) async -> [Value] {
+        await base.appendAndModify(newValues, to: file(name), uniqBy: keyPath, modify)
+    }
+
+    func modify<Value: JSON>(file name: String, as type: Value.Type, _ modify: @Sendable([Value]) -> [Value]) async -> [Value] {
+        await base.modify(file: file(name), as: type, modify)
+    }
+
+    func modifyOrThrow<Value: JSON>(
+        file name: String,
+        as type: Value.Type,
+        _ modify: @Sendable([Value]) -> [Value]
+    ) async throws -> [Value] {
+        try await base.modifyOrThrow(file: file(name), as: type, modify)
+    }
+
+    func delete<Value: JSON>(
+        file name: String,
+        as type: Value.Type,
+        where shouldDelete: @Sendable(Value) -> Bool
+    ) async -> (kept: [Value], deleted: [Value]?) {
+        await base.delete(file: file(name), as: type, where: shouldDelete)
+    }
+
+    func maybeModify<Value: JSON>(
+        file name: String,
+        as type: Value.Type,
+        _ modify: @Sendable([Value]) -> [Value]?
+    ) async -> (Bool, [Value]) {
+        await base.maybeModify(file: file(name), as: type, modify)
+    }
+
+    func maybeModifyWithData<Value: JSON, Data: Sendable>(
+        file name: String,
+        as type: Value.Type,
+        _ modify: @Sendable([Value]) -> ([Value], data: Data)?
+    ) async -> (Bool, [Value], data: Data?) {
+        await base.maybeModifyWithData(file: file(name), as: type, modify)
+    }
+
+    func remove(_ name: String) async {
+        await base.remove(file(name))
+    }
+
+    func rename(_ name: String, to newName: String) async {
+        await base.rename(file(name), to: file(newName))
+    }
+
+    func urlFor(file name: String) async -> URL? {
+        await base.urlFor(file: file(name))
+    }
 }
