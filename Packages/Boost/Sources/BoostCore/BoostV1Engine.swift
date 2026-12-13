@@ -359,6 +359,8 @@ public struct V1Result: Equatable, Sendable {
 /// fails that loop cycle in AAPS. The port throws the same, so the cycle fails rather than doses.
 public enum V1EngineError: Error, Equatable {
     case nan(String)
+    /// Carbs on board without carbs entered, or a non-finite either.
+    case invalidMeal(carbs: Double, mealCOB: Double)
 }
 
 public enum BoostV1Engine {
@@ -464,12 +466,14 @@ public enum BoostV1Engine {
         return (abs(bg - 180) / 72) * slope
     }
 
-    /// BoostV1SafetyRules.boostSmbWithinMaxIob (audit item 5).
+    /// BoostV1SafetyRules.boostSmbWithinMaxIob (audit item 5). Unlike AAPS, a non-finite SMB, max IOB or IOB gives
+    /// 0: AAPS passes a NaN SMB through as the whole headroom.
     static func smbWithinMaxIob(_ microBolus: Double, maxIob: Double, iob: Double, bolusIncrement: Double) -> Double {
+        guard microBolus.isFinite, maxIob.isFinite, iob.isFinite else { return 0.0 }
         let headroom = maxIob - iob
         if !(headroom > 0.0) { return 0.0 }
         if microBolus <= headroom { return microBolus }
-        if !(bolusIncrement > 0.0) { return jmin(microBolus, headroom) }
+        if !(bolusIncrement > 0.0) || !bolusIncrement.isFinite { return jmin(microBolus, headroom) }
         let steps = 1.0 / bolusIncrement
         return (headroom * steps + 1E-9).rounded(.down) / steps
     }
@@ -501,10 +505,13 @@ public enum BoostV1Engine {
         return -2.0
     }
 
+    /// Kotlin's text for a Double, as the reason quotes it: "NaN", "Infinity" and "-Infinity" as Kotlin prints them.
     static func fmt(_ v: Double) -> String {
         if v.isNaN { return "NaN" }
+        if v.isInfinite { return v > 0 ? "Infinity" : "-Infinity" }
         let r = round(v, 2)
-        if r == r.rounded() { return String(Int(r)) }
+        // within Int's range; beyond it Int(r) would trap
+        if r == r.rounded(), abs(r) < 1E15 { return String(Int(r)) }
         return String(r)
     }
 
@@ -630,6 +637,11 @@ public enum BoostV1Engine {
         let currenttemp = input.currentTemp
         let profile = input.profile
         let meal = input.meal
+        // Carbs on board need carbs entered: `fractionCarbsLeft` (mealCOB / carbs) is infinite otherwise and turns the
+        // guards and insulinReq into NaN. Unlike AAPS, no decision. Neither on board nor entered (0/0) is not read.
+        guard meal.carbs.isFinite, meal.mealCOB.isFinite, meal.carbs > 0 || meal.mealCOB == 0 else {
+            throw V1EngineError.invalidMeal(carbs: meal.carbs, mealCOB: meal.mealCOB)
+        }
         let iobArray = input.iobArray
         let microBolusAllowed = input.microBolusAllowed
         let currentTime = input.currentTime
@@ -939,7 +951,7 @@ public enum BoostV1Engine {
 
         IOBpredBGs = IOBpredBGs.map { round(jmin(401.0, jmax(39.0, $0)), 0) }
         trimFlatTail(&IOBpredBGs, downTo: 13)
-        rT.predIOB = IOBpredBGs.map { Int($0) }
+        rT.predIOB = try IOBpredBGs.map { try roundInt($0) }
         lastIOBpredBG = Double(try roundInt(IOBpredBGs[IOBpredBGs.count - 1]))
         ZTpredBGs = ZTpredBGs.map { round(jmin(401.0, jmax(39.0, $0)), 0) }
         if ZTpredBGs.count - 1 >= 7 {
@@ -948,7 +960,7 @@ public enum BoostV1Engine {
                 ZTpredBGs.removeLast()
             }
         }
-        rT.predZT = ZTpredBGs.map { Int($0) }
+        rT.predZT = try ZTpredBGs.map { try roundInt($0) }
         if meal.mealCOB > 0 {
             aCOBpredBGs = aCOBpredBGs.map { round(jmin(401.0, jmax(39.0, $0)), 0) }
             trimFlatTail(&aCOBpredBGs, downTo: 13)
@@ -956,7 +968,7 @@ public enum BoostV1Engine {
         if meal.mealCOB > 0, ci > 0 || remainingCIpeak > 0 {
             COBpredBGs = COBpredBGs.map { round(jmin(401.0, jmax(39.0, $0)), 0) }
             trimFlatTail(&COBpredBGs, downTo: 13)
-            rT.predCOB = COBpredBGs.map { Int($0) }
+            rT.predCOB = try COBpredBGs.map { try roundInt($0) }
             lastCOBpredBG = COBpredBGs[COBpredBGs.count - 1]
             eventualBG = jmax(eventualBG, round(COBpredBGs[COBpredBGs.count - 1], 0))
         }
@@ -964,7 +976,7 @@ public enum BoostV1Engine {
             if enableUAM {
                 UAMpredBGs = UAMpredBGs.map { round(jmin(401.0, jmax(39.0, $0)), 0) }
                 trimFlatTail(&UAMpredBGs, downTo: 13)
-                rT.predUAM = UAMpredBGs.map { Int($0) }
+                rT.predUAM = try UAMpredBGs.map { try roundInt($0) }
                 lastUAMpredBG = UAMpredBGs[UAMpredBGs.count - 1]
                 eventualBG = jmax(eventualBG, round(UAMpredBGs[UAMpredBGs.count - 1], 0))
             }
@@ -1002,7 +1014,7 @@ public enum BoostV1Engine {
         futureSens = round(futureSens, 1)
         rT.dynamicISF = futureSens
 
-        // minPredBG, as oref1
+        // minPredBG, as oref1; carbs > 0 whenever COB is not 0 (checked on entry)
         let fractionCarbsLeft = meal.mealCOB / meal.carbs
         if minUAMPredBG < 999, minCOBPredBG < 999 {
             avgPredBG = round((1 - fractionCarbsLeft) * UAMpredBG! + fractionCarbsLeft * COBpredBG!, 0)

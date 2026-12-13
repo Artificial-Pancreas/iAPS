@@ -8,7 +8,12 @@ import XCTest
 /// inputs and run_kotlin.sh runs the AAPS engine over them. Point BOOST_V1_PARITY_DIR at a directory
 /// holding cases.jsonl and kotlin_out.jsonl, or place them in Fixtures/v1parity; without them the
 /// test skips, as the other replay suites do. Every RT field the engine sets is compared, each
-/// number to 1e-9 and each prediction series exactly. Reason strings are not compared.
+/// number to 1e-9 and each prediction series exactly. Reason strings are not compared, except the
+/// `lowSuspend=1; ` tag, which the V6 seam reads from the reason.
+///
+/// The local oracle in `artificial-pancreas/boost-oracle` (run.sh) generates both files against AAPS
+/// Boost 6.4.2. `BOOST_V1_PARITY_KOTLIN` names another Kotlin output in the same directory, e.g. the one
+/// from the oracle built without a patch, to see which cases that patch accounts for.
 final class BoostV1ParityTests: XCTestCase {
     private func fixtureDir() -> URL? {
         if let env = ProcessInfo.processInfo.environment["BOOST_V1_PARITY_DIR"] {
@@ -25,8 +30,27 @@ final class BoostV1ParityTests: XCTestCase {
             .map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
     }
 
-    private func dbl(_ o: [String: Any], _ k: String) -> Double { (o[k] as! NSNumber).doubleValue }
-    private func dblN(_ o: [String: Any], _ k: String) -> Double? { (o[k] as? NSNumber)?.doubleValue }
+    /// A JSON number as the Double its text denotes. JSONSerialization returns long literals (17
+    /// significant digits, as Kotlin and Python print them) as NSDecimalNumber, whose doubleValue can be
+    /// a few ULPs off; those are read through their decimal text, which Double(String) rounds correctly.
+    private func num(_ v: Any?) -> Double? {
+        if let d = v as? NSDecimalNumber { return Double(d.description) }
+        return (v as? NSNumber)?.doubleValue
+    }
+
+    private func dbl(_ o: [String: Any], _ k: String) -> Double { num(o[k])! }
+    /// The oracle writes NaN and the infinities, which JSON cannot hold, as strings.
+    private func dblN(_ o: [String: Any], _ k: String) -> Double? {
+        if let n = num(o[k]) { return n }
+        switch o[k] as? String {
+        case "NaN": return .nan
+        case "Infinity": return .infinity
+        case "-Infinity": return -.infinity
+        default: return nil
+        }
+    }
+
+    private func boolN(_ o: [String: Any], _ k: String) -> Bool? { (o[k] as? NSNumber)?.boolValue }
     private func bool(_ o: [String: Any], _ k: String) -> Bool { (o[k] as! NSNumber).boolValue }
     private func int(_ o: [String: Any], _ k: String) -> Int { (o[k] as! NSNumber).intValue }
 
@@ -120,7 +144,8 @@ final class BoostV1ParityTests: XCTestCase {
     func testEngineMatchesKotlinOnEveryCase() throws {
         guard let dir = fixtureDir() else { throw XCTSkip("no V1 parity fixtures") }
         let cases = try lines(dir.appendingPathComponent("cases.jsonl"))
-        let kotlin = try lines(dir.appendingPathComponent("kotlin_out.jsonl"))
+        let kotlinFile = ProcessInfo.processInfo.environment["BOOST_V1_PARITY_KOTLIN"] ?? "kotlin_out.jsonl"
+        let kotlin = try lines(dir.appendingPathComponent(kotlinFile))
         XCTAssertEqual(cases.count, kotlin.count)
 
         var calendar = Calendar(identifier: .gregorian)
@@ -130,8 +155,17 @@ final class BoostV1ParityTests: XCTestCase {
         var examples: [String] = []
         var tiers: [String: Int] = [:]
         var errorsBoth = 0
+        var mismatchedIds: [Int] = []
+        var mismatchedTiers: [String: Int] = [:]
         for (c, k) in zip(cases, kotlin) {
             let id = int(c, "id")
+            let before = mismatches.values.reduce(0, +)
+            defer {
+                if mismatches.values.reduce(0, +) > before {
+                    mismatchedIds.append(id)
+                    mismatchedTiers[(k["boostTier"] as? String) ?? "error", default: 0] += 1
+                }
+            }
             XCTAssertEqual(int(k, "id"), id)
             let swift: V1Result
             do {
@@ -195,11 +229,24 @@ final class BoostV1ParityTests: XCTestCase {
                     examples
                         .append("case \(id) boostTier: swift \(swift.boostTier) kotlin \(String(describing: k["boostTier"]))") }
             }
-            if swift.fastCarbProtection != bool(k, "fastCarbProtection") { mismatches["fastCarbProtection", default: 0] += 1 }
+            let flags: [(String, Bool?, Bool?)] = [
+                ("fastCarbProtection", swift.fastCarbProtection, boolN(k, "fastCarbProtection")),
+                ("mlMealG3Released", swift.mlMealG3Released, boolN(k, "mlMealG3Released")),
+                ("lowSuspend", swift.reason.contains(BoostV1Engine.lowSuspendTag), boolN(k, "lowSuspend"))
+            ]
+            for (name, value, kv) in flags where value != kv {
+                mismatches[name, default: 0] += 1
+                if examples.count < 20 {
+                    examples.append("case \(id) \(name): swift \(String(describing: value)) kotlin \(String(describing: kv))")
+                }
+            }
             if swift.mlG3ReleaseSource != (k["mlG3ReleaseSource"] as? String) { mismatches["mlG3ReleaseSource", default: 0] += 1 }
         }
         print("V1 parity: \(cases.count) cases, both threw on \(errorsBoth), tiers \(tiers.sorted { $0.key < $1.key })")
         print("V1 parity mismatches by field: \(mismatches.sorted { $0.key < $1.key })")
+        print("V1 parity mismatched cases: \(mismatchedIds.count), by Kotlin tier \(mismatchedTiers.sorted { $0.key < $1.key })")
+        if !mismatchedIds
+            .isEmpty { print("V1 parity mismatched ids: \(mismatchedIds.prefix(500).map(String.init).joined(separator: ","))") }
         examples.forEach { print("  " + $0) }
         XCTAssertTrue(mismatches.isEmpty, "V1 parity mismatches: \(mismatches)")
     }
