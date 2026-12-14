@@ -89,6 +89,7 @@ extension NightscoutConfig {
                     self.message = "Connected!"
                     self.keychain.setValue(self.url, forKey: Config.urlKey)
                     self.keychain.setValue(self.secret, forKey: Config.secretKey)
+                    NightscoutHealth.shared.siteConfigured(host: url.host)
                 }
                 .store(in: &lifetime)
         }
@@ -420,6 +421,7 @@ extension NightscoutConfig {
         func delete() {
             keychain.removeObject(forKey: Config.urlKey)
             keychain.removeObject(forKey: Config.secretKey)
+            NightscoutHealth.shared.siteConfigured(host: nil)
             url = ""
             secret = ""
         }

@@ -44,6 +44,8 @@ extension Home {
         @Published var newerVersion: String?
         @Published var showVersionBanner = false
         @Published var showVersionAlert = false
+        /// Set while the user's Nightscout site has refused every request for more than a day.
+        @Published var nightscoutNotice: NightscoutHealth.Notice?
         let versionNumber = Bundle.main.releaseVersionNumber ?? ""
         @Published var bolusAmount: Decimal?
         @Published var eventualBG: Int?
@@ -199,6 +201,67 @@ extension Home {
                 UserDefaults.standard.set(offered, forKey: IAPSconfig.versionBannerDismissed)
             }
             showVersionBanner = false
+        }
+
+        /// Called next to refreshVersionNotice(): at launch and whenever the app becomes active.
+        func refreshNightscoutNotice() {
+            let due = NightscoutHealth.shared.dueNotice()
+            if let due, nightscoutNotice == nil {
+                let since = Formatter.iso8601.string(from: due.failingSince)
+                debug(.nightscout, "Nightscout failure notice shown: status \(due.status), failing since \(since)")
+            }
+            nightscoutNotice = due
+        }
+
+        func acknowledgeNightscoutNotice(openSettings: Bool) {
+            NightscoutHealth.shared.noticeAcknowledged()
+            nightscoutNotice = nil
+            if openSettings {
+                showModal(for: .nighscoutConfig)
+            }
+        }
+
+        var nightscoutNoticeMessage: String {
+            guard let status = nightscoutNotice?.status else { return "" }
+            let cause: String
+            switch status {
+            case 402:
+                cause = NSLocalizedString(
+                    "Your Nightscout site has answered every request for more than a day with “Payment Required” (402). The hosting plan has probably run out.",
+                    comment: "Nightscout failure notice, HTTP 402"
+                )
+            case 401,
+                 403:
+                cause = String(
+                    format: NSLocalizedString(
+                        "Your Nightscout site has refused every request for more than a day (%d). The API secret or token saved in iAPS probably no longer matches the site.",
+                        comment: "Nightscout failure notice, HTTP 401/403; %d is the status code"
+                    ),
+                    status
+                )
+            case 404,
+                 410:
+                cause = String(
+                    format: NSLocalizedString(
+                        "Your Nightscout site has answered every request for more than a day with “Not Found” (%d). The address saved in iAPS is probably wrong, or the site no longer exists.",
+                        comment: "Nightscout failure notice, HTTP 404/410; %d is the status code"
+                    ),
+                    status
+                )
+            default:
+                cause = String(
+                    format: NSLocalizedString(
+                        "Your Nightscout site has answered every request for more than a day with an error (%d). The site is down or broken.",
+                        comment: "Nightscout failure notice, any other HTTP error; %d is the status code"
+                    ),
+                    status
+                )
+            }
+            let advice = NSLocalizedString(
+                "Looping is not affected. iAPS keeps retrying every few minutes, which costs battery and mobile data. Repair the site, or stop iAPS from contacting it until it works again: on the Nightscout screen, turn off both Upload and Fetch, or tap Delete.",
+                comment: "Nightscout failure notice, second paragraph"
+            )
+            return cause + "\n\n" + advice
         }
 
         override func subscribe() {

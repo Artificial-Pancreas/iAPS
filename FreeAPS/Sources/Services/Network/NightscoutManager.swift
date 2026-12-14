@@ -86,8 +86,11 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
               let url = URL(string: urlString),
               let secret = keychain.getValue(String.self, forKey: NightscoutConfig.Config.secretKey)
         else {
+            NightscoutHealth.shared.siteConfigured(host: nil)
             return nil
         }
+        // Tells the failure tracker which host is the user's Nightscout; a changed site starts over.
+        NightscoutHealth.shared.siteConfigured(host: url.host)
         return NightscoutAPI(url: url, secret: secret)
     }
 
