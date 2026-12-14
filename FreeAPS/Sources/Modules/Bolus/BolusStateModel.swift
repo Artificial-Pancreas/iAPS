@@ -227,7 +227,11 @@ extension Bolus {
 
         func calculateInsulin() {
             // The actual glucose threshold
-            threshold = max(target - 0.5 * (target - 40 * conversion), threshold * conversion)
+            threshold = Self.glucoseThreshold(
+                target: target,
+                setting: appCoordinator.preferences.value.threshold_setting,
+                conversion: conversion
+            )
             // Use either the eventual glucose prediction or just the Swift code
             if eventualBG {
                 if evBG > target {
@@ -291,6 +295,11 @@ extension Bolus {
             insulinCalculated = min(max(insulinCalculated, 0), maxBolus)
 
             prepareData()
+        }
+
+        /// The glucose threshold in display units. `target` in display units, `setting` (Threshold) in mg/dL
+        nonisolated static func glucoseThreshold(target: Decimal, setting: Decimal, conversion: Decimal) -> Decimal {
+            max(target - 0.5 * (target - 40 * conversion), setting * conversion)
         }
 
         /// When COB module fail
