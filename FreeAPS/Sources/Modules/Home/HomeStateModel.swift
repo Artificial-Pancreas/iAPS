@@ -227,14 +227,14 @@ extension Home {
             switch status {
             case 402:
                 cause = NSLocalizedString(
-                    "Your Nightscout site has answered every request for more than a day with “Payment Required” (402). The hosting plan has probably run out.",
+                    "Your Nightscout site answers every request with “Payment Required” (402). The hosting plan has probably run out.",
                     comment: "Nightscout failure notice, HTTP 402"
                 )
             case 401,
                  403:
                 cause = String(
                     format: NSLocalizedString(
-                        "Your Nightscout site has refused every request for more than a day (%d). The API secret or token saved in iAPS probably no longer matches the site.",
+                        "Your Nightscout site refuses every request (%d). The API secret or token saved in iAPS probably no longer matches the site.",
                         comment: "Nightscout failure notice, HTTP 401/403; %d is the status code"
                     ),
                     status
@@ -243,7 +243,7 @@ extension Home {
                  410:
                 cause = String(
                     format: NSLocalizedString(
-                        "Your Nightscout site has answered every request for more than a day with “Not Found” (%d). The address saved in iAPS is probably wrong, or the site no longer exists.",
+                        "Your Nightscout site answers every request with “Not Found” (%d). The address saved in iAPS is probably wrong, or the site no longer exists.",
                         comment: "Nightscout failure notice, HTTP 404/410; %d is the status code"
                     ),
                     status
@@ -251,7 +251,7 @@ extension Home {
             default:
                 cause = String(
                     format: NSLocalizedString(
-                        "Your Nightscout site has answered every request for more than a day with an error (%d). The site is down or broken.",
+                        "Your Nightscout site answers every request with an error (%d). The site is down or broken.",
                         comment: "Nightscout failure notice, any other HTTP error; %d is the status code"
                     ),
                     status

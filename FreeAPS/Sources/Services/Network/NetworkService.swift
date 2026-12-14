@@ -20,7 +20,7 @@ enum NetworkError: Error, LocalizedError {
 }
 
 /// Remembers whether the user's Nightscout site has been refusing every request, so Home can tell the
-/// user once a day when it has done so for more than 24 hours. Only answers from the configured
+/// user, at most once a day, when it keeps doing so. Only answers from the configured
 /// Nightscout host count; requests to other hosts (open-iaps.app statistics, logs, backups) are
 /// ignored. Thread-safe: requests complete on background queues.
 final class NightscoutHealth {
@@ -39,7 +39,13 @@ final class NightscoutHealth {
         static let lastNoticeAt = "iAPS.nightscoutHealth.lastNoticeAt"
     }
 
-    private static let streakLength: TimeInterval = 24 * 60 * 60
+    /// How long the site must have refused everything before the user is told. A rejection that will
+    /// not go away by itself (unpaid plan, wrong secret, wrong address) is reported after an hour; an
+    /// error on the site's side (5xx, certificate or tunnel errors) may be an outage, so it gets longer.
+    private static func streakLength(status: Int) -> TimeInterval {
+        (400 ..< 500).contains(status) ? 60 * 60 : 6 * 60 * 60
+    }
+
     private static let stillFailingWithin: TimeInterval = 2 * 60 * 60
     private static let noticeInterval: TimeInterval = 24 * 60 * 60
 
@@ -98,13 +104,13 @@ final class NightscoutHealth {
         }
     }
 
-    /// Non-nil when the site has refused everything for at least 24 hours, still did so within the
+    /// Non-nil when the site has refused everything for long enough (see streakLength), still did so within the
     /// last 2 hours, and no notice was shown in the last 24 hours.
     func dueNotice(now: Date = Date()) -> Notice? {
         lock.lock()
         defer { lock.unlock() }
         guard let first = firstFailureAt, let last = lastFailureAt,
-              now.timeIntervalSince(first) >= Self.streakLength,
+              now.timeIntervalSince(first) >= Self.streakLength(status: lastStatus),
               now.timeIntervalSince(last) <= Self.stillFailingWithin
         else { return nil }
         if let shown = defaults.object(forKey: Key.lastNoticeAt) as? Date,
