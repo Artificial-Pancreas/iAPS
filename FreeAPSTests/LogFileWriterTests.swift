@@ -523,6 +523,7 @@ final class HomePumpElementTests: XCTestCase {
             battery: Battery(percent: battery ?? 100, voltage: nil, string: .normal, display: battery != nil),
             deliveryIsUncertain: uncertain,
             isSuspended: suspended,
+            tempBasal: nil,
             isBolusing: false,
             supportedBasalRates: [],
             supportedBolusVolumes: [],
