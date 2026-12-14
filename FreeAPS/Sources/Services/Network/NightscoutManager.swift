@@ -86,7 +86,8 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
               let url = URL(string: urlString),
               let secret = keychain.getValue(String.self, forKey: NightscoutConfig.Config.secretKey)
         else {
-            NightscoutHealth.shared.siteConfigured(host: nil)
+            // Not reported to the failure tracker: the keychain can be unreadable for a moment (phone
+            // locked after a restart) while the site is still saved. Delete on the Nightscout screen clears it.
             return nil
         }
         // Tells the failure tracker which host is the user's Nightscout; a changed site starts over.

@@ -19,32 +19,6 @@ enum NetworkError: Error, LocalizedError {
     }
 }
 
-struct NetworkService {
-    func run(_ request: URLRequest) -> AnyPublisher<Data, Error> {
-        //    debug(.nightscout, "\(request.httpMethod!)  ***\(request.url!.path)\(request.url!.query.map { "?" + $0 } ?? "")")
-        URLSession.shared
-            .dataTaskPublisher(for: request)
-            .tryMap { data, response in
-                let code = (response as! HTTPURLResponse).statusCode
-                // Every HTTP answer passes here; the tracker keeps only those from the user's own
-                // Nightscout host. Transport errors (offline, timeout) never reach this closure.
-                NightscoutHealth.shared.record(host: request.url?.host, statusCode: code)
-                guard 200 ..< 300 ~= code else {
-                    let body = String(data: data, encoding: .utf8)
-                    if let body = body {
-                        debug(
-                            .service,
-                            "network client error response for \(request.httpMethod!) \(request.url?.path ?? "--") - status: \(code), body: \(body)"
-                        )
-                    }
-                    throw NetworkError.badStatusCode(.init(statusCode: code), body)
-                }
-                return data
-            }
-            .eraseToAnyPublisher()
-    }
-}
-
 /// Remembers whether the user's Nightscout site has been refusing every request, so Home can tell the
 /// user once a day when it has done so for more than 24 hours. Only answers from the configured
 /// Nightscout host count; requests to other hosts (open-iaps.app statistics, logs, backups) are
@@ -154,5 +128,31 @@ final class NightscoutHealth {
         defaults.removeObject(forKey: Key.firstFailureAt)
         defaults.removeObject(forKey: Key.lastFailureAt)
         defaults.removeObject(forKey: Key.lastStatus)
+    }
+}
+
+struct NetworkService {
+    func run(_ request: URLRequest) -> AnyPublisher<Data, Error> {
+        //    debug(.nightscout, "\(request.httpMethod!)  ***\(request.url!.path)\(request.url!.query.map { "?" + $0 } ?? "")")
+        URLSession.shared
+            .dataTaskPublisher(for: request)
+            .tryMap { data, response in
+                let code = (response as! HTTPURLResponse).statusCode
+                // Every HTTP answer passes here; the tracker keeps only those from the user's own
+                // Nightscout host. Transport errors (offline, timeout) never reach this closure.
+                NightscoutHealth.shared.record(host: request.url?.host, statusCode: code)
+                guard 200 ..< 300 ~= code else {
+                    let body = String(data: data, encoding: .utf8)
+                    if let body = body {
+                        debug(
+                            .service,
+                            "network client error response for \(request.httpMethod!) \(request.url?.path ?? "--") - status: \(code), body: \(body)"
+                        )
+                    }
+                    throw NetworkError.badStatusCode(.init(statusCode: code), body)
+                }
+                return data
+            }
+            .eraseToAnyPublisher()
     }
 }
