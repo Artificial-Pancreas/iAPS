@@ -9,13 +9,18 @@ final class OverrideStorage: Sendable {
     private let coredataContext: NSManagedObjectContext
     private let appCoordinator: AppCoordinator
 
-    init(appCoordinator: AppCoordinator) {
-        self.appCoordinator = appCoordinator
+    convenience init(appCoordinator: AppCoordinator) {
         let context = CoreDataStack.shared.newBackgroundContext()
+        CoreDataStack.shared.mergeBatchDeletes(into: context)
+        self.init(appCoordinator: appCoordinator, context: context)
+    }
+
+    /// `context`: a private queue context of the app's model (`CoreDataModels.shared.current`).
+    init(appCoordinator: AppCoordinator, context: NSManagedObjectContext) {
+        self.appCoordinator = appCoordinator
         context.name = "OverrideStorage"
         context.automaticallyMergesChangesFromParent = true
         context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
-        CoreDataStack.shared.mergeBatchDeletes(into: context)
         coredataContext = context
     }
 
@@ -45,6 +50,8 @@ final class OverrideStorage: Sendable {
     /// Must be called on the Core Data context's queue.
     private func fetchActiveOverrideRecord() -> Override? {
         let request = Override.fetchRequest()
+        // the newest override; the presets' templates are no overrides
+        request.predicate = NSPredicate(format: "isTemplate == NO")
         request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
         request.fetchLimit = 1
         guard let override = try? coredataContext.fetch(request).first, override.enabled else { return nil }
@@ -61,16 +68,20 @@ final class OverrideStorage: Sendable {
 
     func fetchOverridePreset(id: String) async -> OverridePresetsSnapshot? {
         await coredataContext.perform {
-            let requestOverrides = OverridePresets.fetchRequest()
-            let sortOverride = NSSortDescriptor(key: "date", ascending: false)
-            requestOverrides.sortDescriptors = [sortOverride]
-            requestOverrides.predicate = NSPredicate(
-                format: "id == %@", id as String
-            )
-            guard let override = (try? self.coredataContext.fetch(requestOverrides))?.first else { return nil }
+            guard let override = self.fetchPresetRecord(id: id) else { return nil }
             let aisf = self.fetchAutoIsfSettings(id: override.id)
             return OverridePresetsSnapshot.create(from: override, aisf: aisf)
         }
+    }
+
+    /// The newest preset with the id `id`. Must be called on the Core Data context's queue.
+    private func fetchPresetRecord(id: String?) -> OverridePresetV2? {
+        guard let id else { return nil }
+        let request = OverridePresetV2.fetchRequest()
+        request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+        request.predicate = NSPredicate(format: "id == %@", id)
+        request.fetchLimit = 1
+        return (try? coredataContext.fetch(request))?.first
     }
 
     func fetchOverrideHistory(interval: NSDate) async -> [OverrideHistorySnapshot] {
@@ -146,7 +157,7 @@ final class OverrideStorage: Sendable {
 
     func fetchOverridePreset(name: String) async -> OverridePresetsSnapshot? {
         await coredataContext.perform {
-            let requestPresets = OverridePresets.fetchRequest()
+            let requestPresets = OverridePresetV2.fetchRequest()
             requestPresets.predicate = NSPredicate(
                 format: "name == %@", name
             )
@@ -158,7 +169,7 @@ final class OverrideStorage: Sendable {
 
     func fetchOverridePresets() async -> [OverridePresetsSnapshot] {
         await coredataContext.perform {
-            let requestPresets = OverridePresets.fetchRequest() as NSFetchRequest<OverridePresets>
+            let requestPresets = OverridePresetV2.fetchRequest() as NSFetchRequest<OverridePresetV2>
             requestPresets.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 NSPredicate(
                     format: "name != %@", ""
@@ -168,6 +179,7 @@ final class OverrideStorage: Sendable {
                 )
             ])
             requestPresets.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]
+            requestPresets.relationshipKeyPathsForPrefetching = ["settings", "settings.succeedingPreset"]
             let presetsArray = (try? self.coredataContext.fetch(requestPresets)) ?? []
             let aisfArray = self.fetchAutoIsfArray(ids: presetsArray.compactMap(\.id))
             return presetsArray.compactMap { preset in
@@ -181,7 +193,7 @@ final class OverrideStorage: Sendable {
     // TODO: make this a presetName field inside OverrideSnapshot instead
     func getPresetName(for override: OverrideSnapshot) async -> String? {
         await coredataContext.perform {
-            let requestPresets = OverridePresets.fetchRequest() as NSFetchRequest<OverridePresets>
+            let requestPresets = OverridePresetV2.fetchRequest() as NSFetchRequest<OverridePresetV2>
             requestPresets.predicate = NSPredicate(
                 format: "id == %@", override.id
             )
@@ -193,9 +205,22 @@ final class OverrideStorage: Sendable {
     }
 
     func storeOverridePreset(_ draft: OverridePresetsSnapshot) async {
+        await storeOverridePresets([draft])
+    }
+
+    /// Stores new presets. The successors are linked once all are stored: a successor may come later in `drafts`
+    /// (a restored backup).
+    func storeOverridePresets(_ drafts: [OverridePresetsSnapshot]) async {
+        guard !drafts.isEmpty else { return }
         await coredataContext.perform {
-            let preset = OverridePresets(context: self.coredataContext)
-            self.applyChangesToOverridePreset(preset: preset, draft: draft)
+            let stored = drafts.map { draft -> (OverridePresetV2, OverridePresetsSnapshot) in
+                let preset = OverridePresetV2(context: self.coredataContext)
+                self.applyChangesToOverridePreset(preset: preset, draft: draft)
+                return (preset, draft)
+            }
+            for (preset, draft) in stored {
+                self.template(of: preset).succeedingPreset = self.successor(of: draft)
+            }
             try? self.coredataContext.save()
         }
         appCoordinator.overridesDidChange()
@@ -203,7 +228,7 @@ final class OverrideStorage: Sendable {
 
     func updateOverridePreset(_ draft: OverridePresetsSnapshot) async {
         await coredataContext.perform {
-            let request = OverridePresets.fetchRequest()
+            let request = OverridePresetV2.fetchRequest()
             request.predicate = NSPredicate(format: "id = %@", draft.id)
             request.fetchLimit = 1
 
@@ -216,39 +241,64 @@ final class OverrideStorage: Sendable {
         appCoordinator.overridesDidChange()
     }
 
-    private func applyChangesToOverridePreset(preset: OverridePresets, draft: OverridePresetsSnapshot) {
+    /// Writes the preset and its settings, which are kept in its template override. Must be called on the Core Data
+    /// context's queue.
+    private func applyChangesToOverridePreset(preset: OverridePresetV2, draft: OverridePresetsSnapshot) {
         preset.id = draft.id
         preset.date = Date.now
-        preset.end = draft.end.map { $0 as NSDecimalNumber }
         preset.name = draft.name
         preset.emoji = draft.emoji
-        preset.advancedSettings = draft.advancedSettings
-        preset.basal = draft.basal
-        preset.cr = draft.cr
-        preset.duration = draft.duration.map { $0 as NSDecimalNumber }
-        preset.endWIthNewCarbs = draft.endWIthNewCarbs
-        preset.glucoseOverrideThreshold = draft.glucoseOverrideThreshold.map { $0 as NSDecimalNumber }
-        preset.glucoseOverrideThresholdActive = draft.glucoseOverrideThresholdActive
-        preset.glucoseOverrideThresholdActiveDown = draft.glucoseOverrideThresholdActiveDown
-        preset.glucoseOverrideThresholdDown = draft.glucoseOverrideThresholdDown.map { $0 as NSDecimalNumber }
-        preset.indefinite = draft.indefinite
-        preset.isf = draft.isf
-        preset.isfAndCr = draft.isfAndCr
-        preset.maxIOB = draft.maxIOB.map { $0 as NSDecimalNumber }
-        preset.overrideAutoISF = draft.overrideAutoISF
-        preset.overrideMaxIOB = draft.overrideMaxIOB
-        preset.percentage = draft.percentage
-        preset.smbIsAlwaysOff = draft.smbIsAlwaysOff
-        preset.smbIsOff = draft.smbIsOff
-        preset.smbMinutes = draft.smbMinutes.map { $0 as NSDecimalNumber }
-        preset.start = draft.start.map { $0 as NSDecimalNumber }
-        preset.target = draft.target.map { $0 as NSDecimalNumber }
-        preset.uamMinutes = draft.uamMinutes.map { $0 as NSDecimalNumber }
-        preset.succeeding = draft.succeeding == draft.id ? nil : draft.succeeding
+
+        let settings = template(of: preset)
+        settings.id = OverridePresetTemplate.id(forPreset: draft.id)
+        settings.end = draft.end.map { $0 as NSDecimalNumber }
+        settings.advancedSettings = draft.advancedSettings
+        settings.basal = draft.basal
+        settings.cr = draft.cr
+        settings.duration = draft.duration.map { $0 as NSDecimalNumber }
+        settings.endWIthNewCarbs = draft.endWIthNewCarbs
+        settings.glucoseOverrideThreshold = draft.glucoseOverrideThreshold.map { $0 as NSDecimalNumber }
+        settings.glucoseOverrideThresholdActive = draft.glucoseOverrideThresholdActive
+        settings.glucoseOverrideThresholdActiveDown = draft.glucoseOverrideThresholdActiveDown
+        settings.glucoseOverrideThresholdDown = draft.glucoseOverrideThresholdDown.map { $0 as NSDecimalNumber }
+        settings.indefinite = draft.indefinite
+        settings.isf = draft.isf
+        settings.isfAndCr = draft.isfAndCr
+        settings.maxIOB = draft.maxIOB.map { $0 as NSDecimalNumber }
+        settings.overrideAutoISF = draft.overrideAutoISF
+        settings.overrideMaxIOB = draft.overrideMaxIOB
+        settings.percentage = draft.percentage
+        settings.smbIsAlwaysOff = draft.smbIsAlwaysOff
+        settings.smbIsOff = draft.smbIsOff
+        settings.smbMinutes = draft.smbMinutes.map { $0 as NSDecimalNumber }
+        settings.start = draft.start.map { $0 as NSDecimalNumber }
+        settings.target = draft.target.map { $0 as NSDecimalNumber }
+        settings.uamMinutes = draft.uamMinutes.map { $0 as NSDecimalNumber }
+        settings.succeedingPreset = successor(of: draft)
 
         if let aisf = draft.aisf {
             _ = createOrUpdateAutoISF(id: draft.id, autoISFsettings: aisf)
         }
+    }
+
+    /// The template override holding `preset`'s settings (`OverridePresetTemplate`); created when the preset has none.
+    /// Must be called on the Core Data context's queue.
+    private func template(of preset: OverridePresetV2) -> Override {
+        if let settings = preset.settings {
+            return settings
+        }
+        let template = Override(context: coredataContext)
+        template.isTemplate = true
+        template.enabled = false
+        template.id = OverridePresetTemplate.id(forPreset: preset.id)
+        preset.settings = template
+        return template
+    }
+
+    /// The preset `draft.succeeding` names (not the preset itself). Must be called on the Core Data context's queue.
+    private func successor(of draft: OverridePresetsSnapshot) -> OverridePresetV2? {
+        guard let id = draft.succeeding, id != draft.id else { return nil }
+        return fetchPresetRecord(id: id)
     }
 
     private func createOrUpdateAutoISF(id identifier: String, autoISFsettings: AutoISFsettings) -> Auto_ISF {
@@ -299,12 +349,12 @@ final class OverrideStorage: Sendable {
             appCoordinator.overridesDidChange()
         }
         await coredataContext.perform {
-            let request = OverridePresets.fetchRequest()
+            let request = OverridePresetV2.fetchRequest()
             request.predicate = NSPredicate(format: "id IN %@", ids)
 
             if let objects = try? self.coredataContext.fetch(request) {
                 for object in objects {
-                    self.coredataContext.delete(object)
+                    object.deleteClearingSuccessorIds(in: self.coredataContext)
                 }
             }
 
@@ -368,7 +418,11 @@ final class OverrideStorage: Sendable {
             saveOverride.id = preset.id
             saveOverride.isfAndCr = preset.isfAndCr
             saveOverride.overrideAutoISF = preset.overrideAutoISF
-            saveOverride.succeeding = preset.succeeding == preset.id ? nil : preset.succeeding
+            // the id too: an older build reads it
+            let successor = self.successor(of: preset)
+            saveOverride.succeedingPreset = successor
+            saveOverride.succeeding = successor?.id
+            saveOverride.preset = fromSavedPreset ? self.fetchPresetRecord(id: preset.id) : nil
 
             if let tar = preset.target, tar == 0 {
                 saveOverride.target = 6
@@ -422,6 +476,17 @@ final class OverrideStorage: Sendable {
             appCoordinator.overridesDidChange()
         }
         return result
+    }
+}
+
+extension OverridePresetV2 {
+    /// Deletes the preset (and its template). The overrides it succeeds lose the link and the `succeeding` id an older
+    /// build reads.
+    func deleteClearingSuccessorIds(in context: NSManagedObjectContext) {
+        for case let override as Override in precedingOverrides ?? [] {
+            override.succeeding = nil
+        }
+        context.delete(self)
     }
 }
 

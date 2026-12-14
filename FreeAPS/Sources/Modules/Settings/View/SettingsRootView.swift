@@ -20,11 +20,11 @@ extension Settings {
         ) var fetchedVersionNumber: FetchedResults<VNr>
 
         @FetchRequest(
-            entity: OverridePresets.entity(),
+            entity: OverridePresetV2.entity(),
             sortDescriptors: [NSSortDescriptor(key: "name", ascending: true)], predicate: NSPredicate(
                 format: "name != %@", "" as String
             )
-        ) var fetchedProfiles: FetchedResults<OverridePresets>
+        ) var fetchedProfiles: FetchedResults<OverridePresetV2>
 
         init(resolver: Resolver) {
             self.resolver = resolver

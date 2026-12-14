@@ -1,7 +1,7 @@
 import CoreData
 import Foundation
 
-// a snapshot (DTO) of a CoreData OverridePresets entity
+// a snapshot (DTO) of a CoreData OverridePresetV2 entity and its template's settings
 // entities are not safe to send across actor/thread boundaries (not Sendable), this snapshot is
 struct OverridePresetsSnapshot: Sendable, Equatable {
     let id: String
@@ -113,37 +113,39 @@ struct OverridePresetsSnapshot: Sendable, Equatable {
 }
 
 extension OverridePresetsSnapshot {
-    static func create(from record: OverridePresets, aisf: AutoISFsettings?) -> OverridePresetsSnapshot? {
-        guard let id = record.id else { return nil }
+    /// The settings come from the preset's template override. Nil for a preset without an id or without a template
+    /// (its settings are unknown).
+    static func create(from record: OverridePresetV2, aisf: AutoISFsettings?) -> OverridePresetsSnapshot? {
+        guard let id = record.id, let settings = record.settings else { return nil }
         return OverridePresetsSnapshot(
             id: id,
             name: record.name,
             emoji: record.emoji,
-            percentage: record.percentage,
-            indefinite: record.indefinite,
-            duration: record.duration?.decimalValue,
-            target: record.target?.decimalValue,
-            basal: record.basal,
-            cr: record.cr,
-            isf: record.isf,
-            isfAndCr: record.isfAndCr,
-            advancedSettings: record.advancedSettings,
-            endWIthNewCarbs: record.endWIthNewCarbs,
-            glucoseOverrideThreshold: record.glucoseOverrideThreshold?.decimalValue,
-            glucoseOverrideThresholdActive: record.glucoseOverrideThresholdActive,
-            glucoseOverrideThresholdActiveDown: record.glucoseOverrideThresholdActiveDown,
-            glucoseOverrideThresholdDown: record.glucoseOverrideThresholdDown?.decimalValue,
-            overrideMaxIOB: record.overrideMaxIOB,
-            maxIOB: record.maxIOB?.decimalValue,
-            smbIsAlwaysOff: record.smbIsAlwaysOff,
-            smbIsOff: record.smbIsOff,
-            start: record.start?.decimalValue,
-            end: record.end?.decimalValue,
-            smbMinutes: record.smbMinutes?.decimalValue,
-            uamMinutes: record.uamMinutes?.decimalValue,
-            overrideAutoISF: record.overrideAutoISF,
+            percentage: settings.percentage,
+            indefinite: settings.indefinite,
+            duration: settings.duration?.decimalValue,
+            target: settings.target?.decimalValue,
+            basal: settings.basal,
+            cr: settings.cr,
+            isf: settings.isf,
+            isfAndCr: settings.isfAndCr,
+            advancedSettings: settings.advancedSettings,
+            endWIthNewCarbs: settings.endWIthNewCarbs,
+            glucoseOverrideThreshold: settings.glucoseOverrideThreshold?.decimalValue,
+            glucoseOverrideThresholdActive: settings.glucoseOverrideThresholdActive,
+            glucoseOverrideThresholdActiveDown: settings.glucoseOverrideThresholdActiveDown,
+            glucoseOverrideThresholdDown: settings.glucoseOverrideThresholdDown?.decimalValue,
+            overrideMaxIOB: settings.overrideMaxIOB,
+            maxIOB: settings.maxIOB?.decimalValue,
+            smbIsAlwaysOff: settings.smbIsAlwaysOff,
+            smbIsOff: settings.smbIsOff,
+            start: settings.start?.decimalValue,
+            end: settings.end?.decimalValue,
+            smbMinutes: settings.smbMinutes?.decimalValue,
+            uamMinutes: settings.uamMinutes?.decimalValue,
+            overrideAutoISF: settings.overrideAutoISF,
             date: record.date,
-            succeeding: record.succeeding,
+            succeeding: settings.succeedingPreset?.id,
             aisf: aisf
         )
     }

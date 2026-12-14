@@ -68,7 +68,7 @@ extension OverrideSnapshot {
             start: override.start?.decimalValue,
             target: override.target?.decimalValue,
             uamMinutes: override.uamMinutes?.decimalValue,
-            succeeding: override.succeeding,
+            succeeding: override.succeedingPreset?.id,
             aisf: aisf
         )
     }
