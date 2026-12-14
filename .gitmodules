@@ -40,8 +40,8 @@
 	branch = loop-dev
 [submodule "MedtrumKit"]
 	path = MedtrumKit
-	url = https://github.com/Artificial-Pancreas/MedtrumKit.git
-	branch = dev
+	url = https://github.com/yurique/MedtrumKit.git
+	branch = loopkit-dev-port
 [submodule "OmnipodKit"]
 	path = OmnipodKit
 	url = https://github.com/loopandlearn/OmnipodKit.git
