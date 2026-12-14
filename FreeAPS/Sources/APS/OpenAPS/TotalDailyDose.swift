@@ -1,8 +1,25 @@
 import Combine
 import CoreData
 import Foundation
+import LoopKit
+import LoopKitUI
 
 final class TotalDailyDose {
+    /// Whether the pump starts its pulse schedule again with every new temp basal command, so that a
+    /// temp basal replaced before its first whole pulse delivers nothing. That is how a pod works.
+    /// Every other pump keeps delivering at the commanded rate across temp basal changes: a 0.3 U/h
+    /// temp basal that is replaced after five minutes has still delivered 0.025 U.
+    ///
+    /// The loop replaces the temp basal every few minutes, so rounding each of these short segments
+    /// down to a whole pulse on its own drops most of the basal given at low rates. Compared with the
+    /// pump's reservoir level on days without a refill (Dana, Medtrum and Medtronic pumps), the total
+    /// then came out 8 to 12% too low. For those pumps the segments are now summed first and rounded
+    /// down once.
+    private let restartsPulsesWithEachTempBasal: Bool = {
+        let identifier = FreeAPSApp.resolver.resolve(DeviceDataManager.self)?.pumpManager?.pluginIdentifier ?? ""
+        return identifier.lowercased().contains("omni")
+    }()
+
     func totalDailyDose(_ data: [PumpHistoryEvent], increment: Double) -> (bolus: Decimal, basal: Decimal, hours: Double) {
         let now = Date.now
         let hours = -1 * (data.first?.timestamp ?? .distantFuture).timeIntervalSinceNow / 36E2
@@ -47,6 +64,12 @@ final class TotalDailyDose {
         } else { return 0 }
     }
 
+    /// One temp basal segment's delivery: rounded down to whole pulses on a pump that starts over with
+    /// each temp basal, otherwise as commanded (the day's sum is rounded down once in tempBasals()).
+    private func deliveredBasal(_ insulin: Double, increment: Double) -> Double {
+        restartsPulsesWithEachTempBasal ? accountForIncrements(insulin, increment: increment) : insulin
+    }
+
     func insulinToday(_ data: [PumpHistoryEvent], increment: Double) -> (bolus: Decimal, basal: Decimal, hours: Double) {
         let filtered = data.filter({ $0.timestamp > Calendar.current.startOfDay(for: Date()) })
 
@@ -76,7 +99,9 @@ final class TotalDailyDose {
         if addedBasals > 0 {
             addedBasals -= subtractPulsesSkippedBasals(filteredData: filteredData, basals: addSkippedBasals, increment: increment)
         }
-        return firstBasals + addedBasals
+        let total = firstBasals + addedBasals
+        guard !restartsPulsesWithEachTempBasal else { return total }
+        return Decimal(accountForIncrements(NSDecimalNumber(decimal: max(total, 0)).doubleValue, increment: increment))
     }
 
     private func parseBasalHistory(_ filteredData: [PumpHistoryEvent], data: [PumpHistoryEvent], increment: Double) -> [Basal?] {
@@ -122,7 +147,7 @@ final class TotalDailyDose {
                 duration = min(duration, originalDuration)
 
                 // Compute the amount actually delivered as basal, rounded to pump pulses.
-                let amount = accountForIncrements(Double(chunk[0].rate ?? 0) * duration, increment: increment)
+                let amount = deliveredBasal(Double(chunk[0].rate ?? 0) * duration, increment: increment)
 
                 return Basal(
                     amount: Decimal(amount),
@@ -165,7 +190,7 @@ final class TotalDailyDose {
                 }
                 // basalArray.append(SkippedBasals(
                 return SkippedBasals(
-                    amount: Decimal(accountForIncrements(amount, increment: increment)),
+                    amount: Decimal(deliveredBasal(amount, increment: increment)),
                     time: entry?.noneComputed,
                     duration: duration
                 )
