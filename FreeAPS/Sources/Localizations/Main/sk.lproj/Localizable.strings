@@ -3906,65 +3906,65 @@ Predvolená hodnota: 130 mg/dl (7,2 mmol/L).";
 
 "This device is now attached to %@. You can restore it by logging in." = "Toto zariadenie je teraz prepojené s účtom %@. Jeho nastavenia môžete obnoviť prihlásením sa do účtu.";
 
-"Finish without an account" = "Finish without an account";
+"Finish without an account" = "Dokončiť bez účtu";
 
-"This device is already linked to another account." = "This device is already linked to another account.";
+"This device is already linked to another account." = "Toto zariadenie je už prepojené s iným účtom.";
 
-"This device hasn't finished its first backup yet. Make sure Online Backup is on, then try again in a moment." = "This device hasn't finished its first backup yet. Make sure Online Backup is on, then try again in a moment.";
+"This device hasn't finished its first backup yet. Make sure Online Backup is on, then try again in a moment." = "Prvé zálohovanie tohto zariadenia ešte nebolo dokončené. Uistite sa, že je online zálohovanie povolené, a o chvíľu to skúste znova.";
 
-"This device's recovery token looks invalid." = "This device's recovery token looks invalid.";
+"This device's recovery token looks invalid." = "Token na obnovenie zálohy tohto zariadenia sa zdá byť neplatný.";
 
-"An account with that email already exists. Try linking instead." = "An account with that email already exists. Try linking instead.";
+"An account with that email already exists. Try linking instead." = "Účet s touto e-mailovou adresou už existuje. Skúste namiesto toho prepojiť zariadenie s existujúcim účtom.";
 
-"That email doesn't look right." = "That email doesn't look right.";
+"That email doesn't look right." = "Táto e-mailová adresa sa zdá byť neplatná.";
 
-"Please choose a stronger password (at least 8 characters)." = "Please choose a stronger password (at least 8 characters).";
+"Please choose a stronger password (at least 8 characters)." = "Zvoľte silnejšie heslo (aspoň 8 znakov).";
 
-"Passwords don't match." = "Passwords don't match.";
+"Passwords don't match." = "Heslá sa nezhodujú.";
 
 /* Device setup */
-"Set up your devices" = "Set up your devices";
+"Set up your devices" = "Nastavte svoje zariadenia";
 
-"Pair your pump and CGM so iAPS can read glucose and deliver insulin. You can also set these up later in Settings." = "Pair your pump and CGM so iAPS can read glucose and deliver insulin. You can also set these up later in Settings.";
+"Pair your pump and CGM so iAPS can read glucose and deliver insulin. You can also set these up later in Settings." = "Spárujte svoju inzulínovú pumpu a CGM, aby iAPS mohol získavať hodnoty glykémie a dávkovať inzulín. Môžete ich nastaviť aj neskôr v Nastaveniach.";
 
 /* Restore setup summary */
-"Review your settings" = "Review your settings";
+"Review your settings" = "Skontrolujte svoje nastavenia";
 
-"Set up your settings" = "Set up your settings";
+"Set up your settings" = "Prispôsobte si nastavenia";
 
-"Review" = "Review";
+"Review" = "Skontrolovať";
 
-"Setup" = "Setup";
+"Setup" = "Nastaviť";
 
-"Next Step" = "Next Step";
+"Next Step" = "Ďalší krok";
 
 /* Restore CoreData status */
-"Restoring your data" = "Restoring your data";
+"Restoring your data" = "Obnovujú sa vaše údaje";
 
-"Restored data" = "Restored data";
+"Restored data" = "Obnovené údaje";
 
-"Meal, override and temp-target presets from your backup." = "Meal, override and temp-target presets from your backup.";
+"Meal, override and temp-target presets from your backup." = "Prednastavenia jedál, režimov a dočasných cieľov z vašej zálohy.";
 
 "Override Presets" = "Predvoľby prepísaní";
 
-"Temp Target Presets" = "Temp Target Presets";
+"Temp Target Presets" = "Prednastavenia dočasných cieľov";
 
-"No Data" = "No Data";
+"No Data" = "Žiadné údaje";
 
-"%d restored" = "%d restored";
+"%d restored" = "Obnovené: %d";
 
-"Saved %d of %d" = "Saved %d of %d";
+"Saved %d of %d" = "Uložené: %d z %d";
 
 /* Setup complete */
-"Setup complete" = "Setup complete";
+"Setup complete" = "Nastavenie dokončené";
 
-"Your settings are in place. Turn on Closed Loop whenever you're ready for iAPS to adjust insulin automatically — you can always change this later in Settings." = "Your settings are in place. Turn on Closed Loop whenever you're ready for iAPS to adjust insulin automatically — you can always change this later in Settings.";
+"Your settings are in place. Turn on Closed Loop whenever you're ready for iAPS to adjust insulin automatically — you can always change this later in Settings." = "Vaše nastavenia sú pripravené. Keď budete pripravení na automatickú úpravu dávkovania inzulínu pomocou iAPS, zapnite uzavretú slučku — túto možnosť môžete kedykoľvek zmeniť v Nastaveniach.";
 
-"Closed Loop" = "Closed Loop";
+"Closed Loop" = "Uzavretá slučka";
 
-"Let iAPS automate insulin dosing" = "Let iAPS automate insulin dosing";
+"Let iAPS automate insulin dosing" = "Povoliť iAPS automatické dávkovanie inzulínu";
 
-"Finish setup" = "Finish setup";
+"Finish setup" = "Dokončiť nastavenie";
 
 /* Sharing — unit abbreviations for the optional weight/height fields.
    "kg" kilograms, "lb" pounds, "cm" centimetres, "ft" feet, "in" inches,
@@ -3982,11 +3982,11 @@ Predvolená hodnota: 130 mg/dl (7,2 mmol/L).";
 "ft/in" = "ft/in";
 
 /* Developer settings — re-arm the first-launch onboarding so it replays */
-"Replay onboarding (new install)" = "Replay onboarding (new install)";
+"Replay onboarding (new install)" = "Znova spustiť úvodné nastavenie (nová inštalácia)";
 
-"Replay onboarding (as upgrade)" = "Replay onboarding (as upgrade)";
+"Replay onboarding (as upgrade)" = "Znova spustiť úvodné nastavenie (ako po aktualizácii)";
 
-"Reset" = "Reset";
+"Reset" = "Resetovať";
 
 "Cancel temp" = "Zrušiť dočasné";
 
@@ -4094,26 +4094,26 @@ Predvolená hodnota: 130 mg/dl (7,2 mmol/L).";
 "has been added to iAPS" = "bol pridaný do iAPS";
 "hour" = "hodina";
 "iAPS" = "iAPS";
-"Processing…" = "Processing…";
-"Listening…" = "Listening…";
-"Describe what you ate…" = "Describe what you ate…";
+"Processing…" = "Spracováva sa…";
+"Listening…" = "Počúvam…";
+"Describe what you ate…" = "Opíšte, čo ste zjedli…";
 "iAPS needs camera access to scan barcodes. Please enable it in Settings." = "iAPS potrebuje prístup ku kamere na skenovanie čiarových kódov. Povoľte ho v Nastaveniach.";
 "too small temp basal amount" = "príliš malá hodnota dočasnej bazálnej dávky";
 "⚠️ Warning! The entered insulin amount is greater than your Max Bolus setting!" = "⚠️ Upozornenie! Zadané množstvo inzulínu je väčšie ako nastavenie Max Bolus!";
 " Target Glucose" = " Cieľová glykémia";
 
 /* --- Launch gate (shown while iAPS waits for its data to become readable) --- */
-"Starting iAPS" = "Starting iAPS";
-"iAPS is waiting for access to its data. Normally this finishes on its own once you have unlocked your phone for the first time after a restart." = "iAPS is waiting for access to its data. Normally this finishes on its own once you have unlocked your phone for the first time after a restart.";
+"Starting iAPS" = "Spúšťa sa iAPS";
+"iAPS is waiting for access to its data. Normally this finishes on its own once you have unlocked your phone for the first time after a restart." = "iAPS čaká na prístup k svojim údajom. Za normálnych okolností sa tento proces automaticky dokončí po prvom odomknutí telefónu po reštarte.";
 
 /* Build expiration alert message for an Xcode-installed build, singular day; %1$@ is the date, %2$d the days remaining */
-"Your iAPS build expires on %1$@ (%2$d day remaining). Builds installed with Xcode last as long as their signing profile — rebuild and reinstall to renew." = "Your iAPS build expires on %1$@ (%2$d day remaining). Builds installed with Xcode last as long as their signing profile — rebuild and reinstall to renew.";
+"Your iAPS build expires on %1$@ (%2$d day remaining). Builds installed with Xcode last as long as their signing profile — rebuild and reinstall to renew." = "Platnosť vašej zostavy iAPS vyprší dňa %1$@ (zostáva %2$d deň). Platnosť zostáv nainštalovaných pomocou Xcode závisí od platnosti ich podpisového profilu — na predĺženie platnosti aplikáciu znova zostavte a nainštalujte.";
 
 /* Build expiration alert message for an Xcode-installed build, plural days; %1$@ is the date, %2$d the days remaining */
-"Your iAPS build expires on %1$@ (%2$d days remaining). Builds installed with Xcode last as long as their signing profile — rebuild and reinstall to renew." = "Your iAPS build expires on %1$@ (%2$d days remaining). Builds installed with Xcode last as long as their signing profile — rebuild and reinstall to renew.";
+"Your iAPS build expires on %1$@ (%2$d days remaining). Builds installed with Xcode last as long as their signing profile — rebuild and reinstall to renew." = "Platnosť vašej zostavy iAPS vyprší dňa %1$@ (zostáva %2$d dní). Platnosť zostáv nainštalovaných pomocou Xcode závisí od platnosti ich podpisového profilu — na predĺženie platnosti aplikáciu znova zostavte a nainštalujte.";
 
 /* Restore: the typed recovery token is not a UUID */
-"That isn't a recovery token. A token is 36 characters with dashes, like 1a2b3c4d-5e6f-…; copy it from your old phone under iAPS → Settings → Sharing." = "That isn't a recovery token. A token is 36 characters with dashes, like 1a2b3c4d-5e6f-…; copy it from your old phone under iAPS → Settings → Sharing.";
+"That isn't a recovery token. A token is 36 characters with dashes, like 1a2b3c4d-5e6f-…; copy it from your old phone under iAPS → Settings → Sharing." = "Toto nie je token na obnovenie zálohy. Token má 36 znakov vrátane pomlčiek, napríklad 1a2b3c4d-5e6f-…; skopírujte ho zo svojho starého telefónu v časti iAPS → Nastavenia → Zdieľanie.";
 
 /* Title of the newer-release alert on Home */
 "Update available" = "Dostupná aktualizácia";
