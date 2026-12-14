@@ -76,34 +76,10 @@ enum ReservoirReading: Sendable, Equatable {
 }
 
 extension ReservoirReading {
-    typealias RawValue = [String: Any]
-
-    var rawValue: RawValue {
-        switch self {
-        case .aboveThreshold: return ["aboveThreshold": true]
-        case let .units(units): return ["units": units.description]
-        }
-    }
-
     var knownValue: Decimal? {
         switch self {
         case .aboveThreshold: return nil
         case let .units(units): return units
-        }
-    }
-
-    init?(from: RawValue?) {
-        guard let from else { return nil }
-        if from["aboveThreshold"] as? Bool == true {
-            self = .aboveThreshold
-        } else if let unitsString = from["units"] as? String {
-            if let units = unitsString.toDecimal {
-                self = .units(units)
-            } else {
-                return nil
-            }
-        } else {
-            return nil
         }
     }
 }

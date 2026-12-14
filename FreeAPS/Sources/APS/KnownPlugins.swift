@@ -141,34 +141,25 @@ enum KnownPlugins {
         }
     }
 
-    /// The pump status' reservoir level; the driver's own state when the status carries none.
-    static func pumpReservoir(_ pumpManager: PumpManager) -> ReservoirReading? {
-        switch pumpManager.status.reservoirLevel {
+    /// The reservoir level `status` carries; none when it carries none.
+    static func pumpReservoir(_ status: PumpManagerStatus, of pumpManager: PumpManager) -> ReservoirReading? {
+        switch status.reservoirLevel {
         case let .measured(units): return .units(Decimal(units))
         case .aboveThreshold: return .aboveThreshold
         case nil: break
         }
 
-        switch pumpManager {
-        case let pumpManager as OmniPumpManager:
-            return podReservoir(lastMeasured: pumpManager.state.podState?.lastInsulinMeasurements?.reservoirLevel)
-        case let pumpManager as MedtrumPumpManager:
-            return .units(Decimal(pumpManager.state.reservoir))
-        case let pumpManager as DanaKitPumpManager:
-            return .units(Decimal(pumpManager.state.reservoirLevel))
-        case let pumpManager as MockPumpManager:
-            return .units(Decimal(pumpManager.state.reservoirUnitsRemaining))
-        default: return nil
+        // goes when DanaKit fills the status' reservoir level
+        if let pumpManager = pumpManager as? DanaKitPumpManager {
+            return danaReservoir(level: pumpManager.state.reservoirLevel, pumpTime: pumpManager.state.pumpTime)
         }
+        return nil
     }
 
-    /// A pod measures its reservoir only at 50 U and below: above, or with no measurement yet, it is above threshold.
-    static func podReservoir(lastMeasured: Double?) -> ReservoirReading {
-        if let lastMeasured, lastMeasured <= 50 {
-            .units(Decimal(lastMeasured))
-        } else {
-            .aboveThreshold
-        }
+    /// None before the reservoir is first read: `pumpTime` is set on the first sync, after the same connection has
+    /// read the reservoir.
+    static func danaReservoir(level: Double, pumpTime: Date?) -> ReservoirReading? {
+        pumpTime == nil ? nil : .units(Decimal(level))
     }
 
     static func cgmInfo(for cgmManager: CGMManager) -> GlucoseSourceInfo? {

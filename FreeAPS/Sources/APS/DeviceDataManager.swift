@@ -116,7 +116,8 @@ private let availableStaticPumpManagers: [PumpManagerDescriptor] = [
 extension WeakSynchronizedSet: @retroactive @unchecked Sendable {}
 
 private let lastEventDateKey = "BaseDeviceDataManager.lastEventDate"
-private let lastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
+/// No longer kept: the value an earlier version left is removed at launch.
+private let staleLastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
 
 /// A manager's raw state: in the app's documents, or in `directory` (tests).
 private func rawStateStore(key: String, in directory: URL?) -> PersistedProperty<[String: Any]> {
@@ -239,7 +240,6 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
         set {
             rawPumpManagerStore.wrappedValue = newValue
             if newValue == nil {
-                lastKnownReservoir = nil
                 lastEventDate = nil
             }
         }
@@ -249,23 +249,6 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
 
     private nonisolated var pumpManager: PumpManagerUI? {
         pumpManagerLocked.value
-    }
-
-    private let lastKnownReservoirStore: Locked<ReservoirReading?>
-    private var lastKnownReservoir: ReservoirReading? {
-        get {
-            lastKnownReservoirStore.value
-        }
-        set {
-            let updated = lastKnownReservoirStore.mutate {
-                $0 = newValue
-            }
-            if let updated {
-                defaults.set(updated.rawValue, forKey: lastKnownReservoirKey)
-            } else {
-                defaults.removeObject(forKey: lastKnownReservoirKey)
-            }
-        }
     }
 
     private var bolusReporter: DoseProgressReporter?
@@ -318,9 +301,7 @@ actor BaseDeviceDataManager: DeviceDataManager, AppService {
         self.defaults = defaults
 
         lastEventDateStore = Locked(defaults.object(forKey: lastEventDateKey) as? Date)
-        lastKnownReservoirStore = Locked(
-            ReservoirReading(from: defaults.object(forKey: lastKnownReservoirKey) as? ReservoirReading.RawValue)
-        )
+        defaults.removeObject(forKey: staleLastKnownReservoirKey)
         let rawPumpManagerStore = rawStateStore(key: "PumpManagerState", in: stateDirectory)
         let rawCGMManagerStore = rawStateStore(key: "CGMManagerState", in: stateDirectory)
         backUpRawStateOnce([rawPumpManagerStore.storageURL, rawCGMManagerStore.storageURL], defaults: defaults)
@@ -1085,11 +1066,6 @@ extension BaseDeviceDataManager {
         // read and saved in this one synchronous step
         rawPumpManager = pumpManager.rawValue
 
-        // try reading reservoir, if nil is returned - keep the previous value (hopefully received in pumpManager(didReadReservoirValue))
-        if let reservoir = KnownPlugins.pumpReservoir(pumpManager) {
-            lastKnownReservoir = reservoir
-        }
-
         dispatchPumpInfo()
         dispatchPumpStatus()
     }
@@ -1237,8 +1213,8 @@ extension BaseDeviceDataManager {
         dispatchPrecondition(condition: .onQueue(processQueue))
         debug(.deviceManager, "Reservoir Value \(units), at: \(date)")
 
+        // the reading shown is the pump status' (`pumpStatus(for:status:)`)
         if pumpManager === self.pumpManager {
-            lastKnownReservoir = .units(Decimal(units))
             dispatchPumpStatus()
         }
     }
@@ -1885,7 +1861,7 @@ extension BaseDeviceDataManager {
 
         return PumpDisplayStatus(
             status: statusType,
-            reservoir: lastKnownReservoirStore.value,
+            reservoir: KnownPlugins.pumpReservoir(pumpManagerStatus, of: pumpManager),
             statusHighlight: highlight?.message,
             highlight: highlight,
             timeZone: pumpManagerStatus.timeZone,

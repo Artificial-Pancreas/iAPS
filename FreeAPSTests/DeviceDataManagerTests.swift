@@ -214,7 +214,7 @@ final class DeviceDataManagerRemovalTests: XCTestCase {
 
         XCTAssertEqual(statusSends.value, 0, "a late status is ignored")
         XCTAssertEqual(uncertainSends.value, 0)
-        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.lastKnownReservoirKey))
+        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.staleLastKnownReservoirKey))
         XCTAssertNil(try env.savedState(DeviceTestEnvironment.pumpStateKey))
     }
 
@@ -1165,9 +1165,7 @@ final class PumpInoperableEndToEndTests: XCTestCase {
 
 final class KnownPluginsReservoirTests: XCTestCase {
     private func reading(_ identifier: String = "TestPump", level: ReservoirLevel?) -> ReservoirReading? {
-        let pump = FakePumpManager(identifier: identifier)
-        pump.state.mutate { $0.reservoirLevel = level }
-        return KnownPlugins.pumpReservoir(pump)
+        KnownPlugins.pumpReservoir(FakePumpManager.status(reservoirLevel: level), of: FakePumpManager(identifier: identifier))
     }
 
     func testAMeasuredLevelIsReadFromTheStatus() {
@@ -1178,22 +1176,17 @@ final class KnownPluginsReservoirTests: XCTestCase {
         XCTAssertEqual(reading(level: .aboveThreshold(units: 50)), .aboveThreshold)
     }
 
-    func testAPodsDriverReading() {
-        // a pod with no reading yet, or one above 50 U: above threshold
-        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: nil), .aboveThreshold)
-        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: 50.05), .aboveThreshold)
-        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: 50), .units(50))
-        XCTAssertEqual(KnownPlugins.podReservoir(lastMeasured: 12.5), .units(12.5))
+    func testWithNoLevelThereIsNone() {
+        for identifier in ["TestPump", "Omni", "Medtrum", "Dana", "MockPumpManager"] {
+            XCTAssertNil(reading(identifier, level: nil), identifier)
+        }
     }
 
-    func testTheDriverReadingIsChosenByTypeNotByIdentifier() {
-        XCTAssertNil(reading("Omni", level: nil))
-        XCTAssertNil(reading("Medtrum", level: nil))
-        XCTAssertNil(reading("Dana", level: nil))
-    }
-
-    func testWithNoLevelAndNoDriverReadingThereIsNone() {
-        XCTAssertNil(reading(level: nil))
+    func testADanaReadingIsNoneUntilTheReservoirHasBeenRead() {
+        XCTAssertNil(KnownPlugins.danaReservoir(level: 0, pumpTime: nil))
+        XCTAssertNil(KnownPlugins.danaReservoir(level: 120, pumpTime: nil))
+        XCTAssertEqual(KnownPlugins.danaReservoir(level: 120.5, pumpTime: Date()), .units(120.5))
+        XCTAssertEqual(KnownPlugins.danaReservoir(level: 0, pumpTime: Date()), .units(0))
     }
 
     func testTheMockPumpIsReadFromItsStatus() throws {
@@ -1201,8 +1194,142 @@ final class KnownPluginsReservoirTests: XCTestCase {
         for (units, reading) in expected {
             let state = MockPumpManagerState(reservoirUnitsRemaining: units)
             let pump = try XCTUnwrap(MockPumpManager(rawState: ["state": state.rawValue]))
-            XCTAssertEqual(KnownPlugins.pumpReservoir(pump), reading, "\(units) U")
+            XCTAssertEqual(KnownPlugins.pumpReservoir(pump.status, of: pump), reading, "\(units) U")
         }
+    }
+}
+
+// MARK: - Published reservoir reading
+
+final class DeviceDataManagerReservoirTests: XCTestCase {
+    private var environment: DeviceTestEnvironment!
+    private var otherEnvironments: [DeviceTestEnvironment] = []
+
+    override func setUp() async throws {
+        environment = try await DeviceTestEnvironment()
+    }
+
+    override func tearDown() async throws {
+        environment.cleanUp()
+        environment = nil
+        otherEnvironments.forEach { $0.cleanUp() }
+        otherEnvironments = []
+    }
+
+    private var published: ReservoirReading? {
+        environment.appCoordinator.pumpStatus.value?.reservoir
+    }
+
+    private func update(_ pump: FakePumpManager, _ delegate: PumpManagerDelegate, level: ReservoirLevel?) async {
+        pump.state.mutate { $0.reservoirLevel = level }
+        await delegate.pumpManagerDidUpdateState(pump)
+    }
+
+    func testThePublishedReadingIsTheStatusLevel() async throws {
+        let env = environment!
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+
+        await update(pump, delegate, level: .measured(units: 87.5))
+        XCTAssertEqual(published, .units(87.5))
+        XCTAssertEqual(env.manager.currentPumpStatus()?.reservoir, .units(87.5))
+
+        await update(pump, delegate, level: .aboveThreshold(units: 50))
+        XCTAssertEqual(published, .aboveThreshold)
+        XCTAssertEqual(env.manager.currentPumpStatus()?.reservoir, .aboveThreshold)
+
+        await update(pump, delegate, level: nil)
+        XCTAssertNotNil(env.appCoordinator.pumpStatus.value)
+        XCTAssertNil(published)
+        XCTAssertNil(env.manager.currentPumpStatus()?.reservoir)
+    }
+
+    /// A pod or a patch removed: the level it had is not kept.
+    func testALevelThatGoesIsNotKept() async throws {
+        let pump = FakePumpManager()
+        let delegate = await environment.setPump(pump)
+
+        await update(pump, delegate, level: .measured(units: 12))
+        XCTAssertEqual(published, .units(12))
+
+        await update(pump, delegate, level: nil)
+        XCTAssertNil(published)
+
+        // nor at the next status
+        delegate.pumpManager(pump, didUpdate: pump.status, oldStatus: pump.status)
+        await environment.manager.drain()
+        XCTAssertNil(published)
+    }
+
+    func testAReplacedPumpsReadingIsNotShownForTheNewOne() async throws {
+        let old = FakePumpManager(identifier: "OldPump")
+        let oldDelegate = await environment.setPump(old)
+        await update(old, oldDelegate, level: .measured(units: 140))
+        XCTAssertEqual(published, .units(140))
+
+        let new = FakePumpManager(identifier: "NewPump")
+        let newDelegate = await environment.setPump(new)
+        XCTAssertEqual(environment.appCoordinator.pumpInfo.value?.identifier, "NewPump")
+        XCTAssertNil(published)
+
+        await newDelegate.pumpManagerDidUpdateState(new)
+        XCTAssertNil(published)
+
+        // the old pump's late reading reaches nothing
+        _ = try await oldDelegate.pumpManager(old, didReadReservoirValue: 140, at: Date())
+        await oldDelegate.pumpManagerDidUpdateState(old)
+        XCTAssertNil(published)
+        XCTAssertNil(environment.manager.currentPumpStatus()?.reservoir)
+    }
+
+    func testAReservoirPushSetsNoReadingAndRepublishesTheStatus() async throws {
+        let pump = FakePumpManager()
+        let delegate = await environment.setPump(pump)
+        let sends = environment.countSends(of: environment.appCoordinator.pumpStatus)
+
+        _ = try await delegate.pumpManager(pump, didReadReservoirValue: 42, at: Date())
+        XCTAssertEqual(sends.value, 1)
+        XCTAssertNotNil(environment.appCoordinator.pumpStatus.value)
+        XCTAssertNil(published)
+        XCTAssertNil(environment.manager.currentPumpStatus()?.reservoir)
+
+        // the status' level is the one published, not the pushed value
+        pump.state.mutate { $0.reservoirLevel = .measured(units: 30) }
+        _ = try await delegate.pumpManager(pump, didReadReservoirValue: 42, at: Date())
+        XCTAssertEqual(sends.value, 2)
+        XCTAssertEqual(published, .units(30))
+    }
+
+    /// A driver that tells of a new level with a status only, its state not updated.
+    func testAStatusOnlyChangeReachesThePublishedStatus() async throws {
+        let pump = FakePumpManager()
+        let delegate = await environment.setPump(pump)
+        let readsBefore = pump.rawStateReads
+
+        let oldStatus = pump.status
+        pump.state.mutate { $0.reservoirLevel = .measured(units: 25) }
+        delegate.pumpManager(pump, didUpdate: pump.status, oldStatus: oldStatus)
+        await environment.manager.drain()
+
+        XCTAssertEqual(published, .units(25))
+        XCTAssertEqual(pump.rawStateReads, readsBefore, "no state update")
+    }
+
+    func testTheStoredReadingOfAnEarlierVersionIsRemovedAndNotShown() async throws {
+        let suiteName = "DeviceDataManagerReservoirTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.set(["units": "87"], forKey: DeviceTestEnvironment.staleLastKnownReservoirKey)
+
+        let env = try await DeviceTestEnvironment(suiteName: suiteName)
+        otherEnvironments.append(env)
+        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.staleLastKnownReservoirKey))
+
+        let pump = FakePumpManager()
+        let delegate = await env.setPump(pump)
+        await delegate.pumpManagerDidUpdateState(pump)
+        XCTAssertNotNil(env.appCoordinator.pumpStatus.value)
+        XCTAssertNil(env.appCoordinator.pumpStatus.value?.reservoir)
+        XCTAssertNil(env.defaults.object(forKey: DeviceTestEnvironment.staleLastKnownReservoirKey))
     }
 }
 
@@ -1248,7 +1375,7 @@ private final class DeviceTestEnvironment {
     static let pumpStateKey = "PumpManagerState"
     static let cgmStateKey = "CGMManagerState"
     static let lastEventDateKey = "BaseDeviceDataManager.lastEventDate"
-    static let lastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
+    static let staleLastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
 
     let directory: URL
     let suiteName: String
