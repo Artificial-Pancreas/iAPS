@@ -75,7 +75,7 @@ struct FreeAPSSettings: JSON, Equatable, Sendable {
     var liveActivityWatchDelta: Bool = true
     var liveActivityWatchEventual: Bool = true
     var useTargetButton: Bool = false
-    var alwaysUseColors: Bool = true
+    var alwaysUseColors: Bool = false
     var timeSettings: Bool = true
     var disable15MinTrend: Bool = false
     var hidePredictions: Bool = false
@@ -94,11 +94,11 @@ struct FreeAPSSettings: JSON, Equatable, Sendable {
     var descendingAlert: Bool = true
     var carbsRequiredAlert: Bool = true
     //
-    var profilesOrTempTargets: Bool = true
+    var profilesOrTempTargets: Bool = false
     var allowBolusShortcut: Bool = false
     var allowedRemoteBolusAmount: Decimal = 0.0
-    var eventualBG: Bool = true
-    var minumimPrediction: Bool = true
+    var eventualBG: Bool = false
+    var minumimPrediction: Bool = false
     var minimumSMB: Decimal = 0.3
     var useInsulinBars: Bool = false
     var skipGlucoseChart: Bool = false
