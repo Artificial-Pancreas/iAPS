@@ -1290,6 +1290,7 @@ final class BaseAPSManager: APSManager, Injectable {
 
             let hbA1cUnit = !overrideHbA1cUnit ? (units == .mmolL ? "mmol/mol" : "%") : (units == .mmolL ? "%" : "mmol/mol")
 
+            let cgmSensor = KnownPlugins.cgmModelForStatistics(for: deviceDataManager.cgmManager)
             let dailystat = Statistics(
                 created_at: Date(),
                 iPhone: UIDevice.current.getDeviceId,
@@ -1303,6 +1304,8 @@ final class BaseAPSManager: APSManager, Injectable {
                 AdjustmentFactor: af,
                 Pump: pump_,
                 CGM: KnownPlugins.cgmIdForStatistics(for: deviceDataManager.cgmManager) ?? "",
+                CGM_model: cgmSensor.model,
+                CGM_transmitter: cgmSensor.transmitter,
                 insulinType: insulin_type.rawValue,
                 peakActivityTime: iPa,
                 Carbs_24h: carbTotal,
