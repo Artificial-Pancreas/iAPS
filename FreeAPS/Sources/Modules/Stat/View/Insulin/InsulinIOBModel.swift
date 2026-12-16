@@ -269,18 +269,24 @@ extension Stat.Insulin {
         }
 
         let (above, below) = signRuns(today ?? [])
-        let values = outer.flatMap { [$0.lower, $0.upper] } + inner.flatMap { [$0.lower, $0.upper] }
-            + (median + dayLines + above + below).map(\.value)
-        let lower = Swift.min(-1, (values.min() ?? 0).rounded(.down))
-        let upper = Swift.max(2, (values.max() ?? 0).rounded(.up))
-        let step = upper - lower > 6 ? 2.0 : 1.0
-        let levels = Array(stride(from: (lower / step).rounded(.up) * step, through: upper, by: step))
+        // typed step by step: one expression is too much for the Swift 6.2 type checker
+        let bandValues: [Double] = outer.flatMap { [$0.lower, $0.upper] } + inner.flatMap { [$0.lower, $0.upper] }
+        let points: [Plot.Point] = median + dayLines + above + below
+        let values: [Double] = bandValues + points.map(\.value)
+        let lowest: Double = values.min() ?? 0
+        let highest: Double = values.max() ?? 0
+        let lower: Double = Swift.min(-1, lowest.rounded(.down))
+        let upper: Double = Swift.max(2, highest.rounded(.up))
+        let step: Double = upper - lower > 6 ? 2 : 1
+        let firstLevel: Double = (lower / step).rounded(.up) * step
+        let levels: [Double] = Array(stride(from: firstLevel, through: upper, by: step))
         return Plot(
             yDomain: lower ... upper,
             levels: levels,
-            levelLabels: levels.map { level in
-                level == 0 ? StatsAmount.withUnits("0") : level < 0 ? "−" + StatsAmount.number(-level, digits: 0) : StatsAmount
-                    .number(level, digits: 0)
+            levelLabels: levels.map { (level: Double) -> String in
+                if level == 0 { return StatsAmount.withUnits("0") }
+                if level < 0 { return "−" + StatsAmount.number(-level, digits: 0) }
+                return StatsAmount.number(level, digits: 0)
             },
             outer: outer,
             inner: inner,
