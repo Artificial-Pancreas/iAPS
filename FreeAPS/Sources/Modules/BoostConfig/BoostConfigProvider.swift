@@ -264,6 +264,20 @@ actor BoostAutoConfigService {
         return (saved, applied)
     }
 
+    /// Reset auto-config values (`BoostAutoConfigReset`), then clears the re-derivation's movement ledgers so the next
+    /// unattended run measures from the new values. The settings after; nil while a scheduled run is in progress.
+    func resetValues() async -> BoostSettings? {
+        guard !running else { return nil }
+        running = true
+        defer { running = false }
+        let saved = await settingsStore.update { $0 = BoostAutoConfigReset.reset($0) }
+        var st = await current()
+        st.ledger.clearMovement()
+        await save(st)
+        debug(.openAPS, "Boost auto-config: raised values reset by the user")
+        return saved
+    }
+
     /// Undoes an unattended change; the settings after, nil when the setting no longer holds the changed value.
     func revert(_ id: BoostAutoConfigChange.ID) async -> BoostSettings? {
         var st = await current()

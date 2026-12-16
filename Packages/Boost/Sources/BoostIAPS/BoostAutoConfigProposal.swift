@@ -456,3 +456,54 @@ public enum BoostAutoConfig {
 
     static func percent(_ x: Double) -> String { String(format: "%.1f%%", x) }
 }
+
+/// Reset auto-config values (AAPS 6.3.4): every derived setting that gives more insulin than its factory default goes
+/// back to the default; one at or on the less-insulin side of it, such as one lowered by hand, stays.
+public enum BoostAutoConfigReset {
+    public struct Row: Equatable, Sendable, Identifiable {
+        public let setting: BoostDerivedSetting
+        public let now: BoostSettingValue
+        public let after: BoostSettingValue
+
+        public var id: String { setting.rawValue }
+        public var isChange: Bool { now != after }
+    }
+
+    /// Each derived setting now and after the reset.
+    public static func rows(_ settings: BoostSettings) -> [Row] {
+        let defaults = BoostSettings()
+        return BoostDerivedSetting.allCases.map { setting in
+            let now = setting.value(in: settings)
+            return Row(setting: setting, now: now, after: resetValue(setting, now, default: setting.value(in: defaults)))
+        }
+    }
+
+    /// `settings` with the raised derived settings at their default, every other setting as it is.
+    public static func reset(_ settings: BoostSettings) -> BoostSettings {
+        var result = settings
+        for row in rows(settings) where row.isChange {
+            row.setting.write(row.after, to: &result)
+        }
+        return result.clamped()
+    }
+
+    static func resetValue(
+        _ setting: BoostDerivedSetting,
+        _ now: BoostSettingValue,
+        default value: BoostSettingValue
+    ) -> BoostSettingValue {
+        switch (now, value) {
+        case let (.number(current), .number(defaultValue)):
+            guard let knob = BoostAutoConfigKnob(setting: setting) else {
+                // the tranche threshold releases more insulin when lower (AAPS moreInsulinWhenHigher)
+                return .number(current < defaultValue - BoostV5AutoConfigApply.defaultEps ? defaultValue : current)
+            }
+            return .number(BoostV5AutoConfigApply.resetValue(knob, current: current, defaultValue: defaultValue))
+        case let (.flag(current), .flag(defaultValue)):
+            guard let knob = BoostAutoConfigKnob(setting: setting) else { return now }
+            return .flag(BoostV5AutoConfigApply.resetSwitch(knob, current: current, defaultValue: defaultValue))
+        default:
+            return now
+        }
+    }
+}

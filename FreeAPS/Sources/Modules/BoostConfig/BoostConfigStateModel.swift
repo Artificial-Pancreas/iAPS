@@ -211,6 +211,31 @@ extension BoostConfig {
             }
         }
 
+        /// The derived settings Reset auto-config values would change.
+        var resetChanges: [BoostAutoConfigReset.Row] {
+            BoostAutoConfigReset.rows(values).filter(\.isChange)
+        }
+
+        func resetAutoConfigValues() {
+            guard !applying else { return }
+            let count = resetChanges.count
+            applying = true
+            let service = boostAutoConfig!
+            Task {
+                if let saved = await service.resetValues() {
+                    values = saved
+                    if let proposal, !proposal.isCurrent(for: saved) {
+                        self.proposal = nil
+                    }
+                    deriveNote = "Reset \(count) setting\(count == 1 ? "" : "s") to the default."
+                } else {
+                    deriveNote = "A scheduled derivation is running; nothing was reset. Try again."
+                }
+                autoConfig = await service.current()
+                applying = false
+            }
+        }
+
         func refreshLastDecision() async {
             guard let last = await boostRunner.history.latest() else { return }
             lastDecision = last

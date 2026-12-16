@@ -103,6 +103,14 @@ public struct BoostAutoConfigLedger: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// Forgets what re-derivation is waiting to see again and its baselines (AAPS MOVEMENT_LEDGERS), so the next run
+    /// measures from the settings as they are. The written ledger stays: it is how re-derivation knows a value is
+    /// auto-config's.
+    public mutating func clearMovement() {
+        baselines = [:]
+        pending = [:]
+    }
+
     /// Records what a reviewed proposal wrote as auto-config's, so re-derivation keeps following those values.
     public mutating func recordApplied(_ proposal: BoostAutoConfigProposal, settings: BoostSettings) {
         for item in proposal.items where item.isChange {

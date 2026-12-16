@@ -26,6 +26,7 @@ extension BoostConfig {
         @State private var scrollView = false
         @State private var graphics: (any View)?
         @State private var confirmClearModelLog = false
+        @State private var confirmResetAutoConfig = false
 
         var body: some View {
             Form {
@@ -463,6 +464,25 @@ extension BoostConfig {
                     state.derive()
                 }
                 .disabled(state.deriving || state.applying)
+                Button("Reset auto-config values", role: .destructive) {
+                    confirmResetAutoConfig = true
+                }
+                .disabled(state.deriving || state.applying || state.resetChanges.isEmpty)
+                .confirmationDialog(
+                    "Reset auto-config values?",
+                    isPresented: $confirmResetAutoConfig,
+                    titleVisibility: .visible
+                ) {
+                    Button("Reset", role: .destructive) {
+                        state.resetAutoConfigValues()
+                    }
+                } message: {
+                    Text(
+                        state.resetChanges
+                            .map { "\($0.setting.title): \(shown($0.now, $0.setting)) → \(shown($0.after, $0.setting))" }
+                            .joined(separator: "\n")
+                    )
+                }
                 if let note = state.deriveNote {
                     Text(note).font(.caption)
                 }
@@ -471,6 +491,9 @@ extension BoostConfig {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(
                         "Proposes the meal engine's caps and switches, the 60-minute SMB cap and the Boost bolus cap from your insulin and CGM history, as AAPS Boost does at its first setup. Nothing changes until you press Apply."
+                    )
+                    Text(
+                        "Reset auto-config values puts each derived setting that gives more insulin than its default back to the default; one at its default or on the side that gives less insulin stays."
                     )
                     if let lastDerived = state.lastDerived {
                         Text("Last derived \(Self.dateFormatter.string(from: lastDerived)).")
