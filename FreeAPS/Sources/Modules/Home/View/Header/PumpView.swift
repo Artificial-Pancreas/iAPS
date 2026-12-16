@@ -69,7 +69,7 @@ struct PumpView: View {
         guard let info else { return .noPump }
         guard info.isOnboarded else { return .reconnect }
 
-        let kind = KnownPlugins.headerPump(pluginIdentifier: info.identifier)
+        let kind = info.kind
         let wearable = kind == .pod || kind == .medtrum
 
         var lifetime: Lifetime?

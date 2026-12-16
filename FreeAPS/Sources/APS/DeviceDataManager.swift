@@ -81,27 +81,70 @@ protocol DeviceDataManager: Sendable {
 private let accessLock = NSRecursiveLock(label: "BaseDeviceDataManager.accessLock")
 
 private let staticCGMManagers: [CGMManagerDescriptor] = [
-    CGMManagerDescriptor(identifier: MockCGMManager.pluginIdentifier, localizedTitle: MockCGMManager.localizedTitle),
-    CGMManagerDescriptor(identifier: AppGroupCGM.pluginIdentifier, localizedTitle: AppGroupCGM.localizedTitle)
+    CGMManagerDescriptor(
+        identifier: MockCGMManager.managerIdentifier,
+        localizedTitle: MockCGMManager.localizedTitle,
+        manufacturer: nil,
+        image: nil
+    ),
+    CGMManagerDescriptor(
+        identifier: AppGroupCGM.managerIdentifier,
+        localizedTitle: AppGroupCGM.localizedTitle,
+        manufacturer: nil,
+        image: nil
+    )
 ]
 
 private let staticCGMManagersByIdentifier: [String: CGMManager.Type] = [
-    MockCGMManager.pluginIdentifier: MockCGMManager.self,
-    AppGroupCGM.pluginIdentifier: AppGroupCGM.self
+    MockCGMManager.managerIdentifier: MockCGMManager.self,
+    AppGroupCGM.managerIdentifier: AppGroupCGM.self
 ]
 
 private let staticPumpManagersByIdentifier: [String: PumpManagerUI.Type] = [
-    MockPumpManager.pluginIdentifier: MockPumpManager.self
+    MockPumpManager.managerIdentifier: MockPumpManager.self
 ]
 
 private let availableStaticPumpManagers: [PumpManagerDescriptor] = [
-    PumpManagerDescriptor(identifier: MockPumpManager.pluginIdentifier, localizedTitle: MockPumpManager.localizedTitle)
+    PumpManagerDescriptor(
+        identifier: MockPumpManager.managerIdentifier,
+        localizedTitle: MockPumpManager.localizedTitle,
+        manufacturer: nil,
+        image: nil
+    )
 ]
 
 extension WeakSynchronizedSet: @retroactive @unchecked Sendable {}
 
 private let lastEventDateKey = "BaseDeviceDataManager.lastEventDate"
-private let lastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
+/// No longer kept: the value an earlier version left is removed at launch.
+private let staleLastKnownReservoirKey = "BaseDeviceDataManager.lastKnownReservoir"
+
+/// A manager's raw state: in the app's documents, or in `directory` (tests).
+private func rawStateStore(key: String, in directory: URL?) -> PersistedProperty<[String: Any]> {
+    guard let directory else { return PersistedProperty(key: key) }
+    return PersistedProperty(key: key, storageURL: directory.appendingPathComponent(key + ".plist"))
+}
+
+private let rawStateBackupDoneKey = "BaseDeviceDataManager.rawStateBackupDone"
+
+/// Once, before LoopKit dev's first write: each raw-state file as the previous line left it, copied next to it
+/// (`PumpManagerState.plist` to `PumpManagerState.before-loopkit-dev.plist`).
+private func backUpRawStateOnce(_ files: [URL], defaults: UserDefaults) {
+    guard !defaults.bool(forKey: rawStateBackupDoneKey) else { return }
+    defaults.set(true, forKey: rawStateBackupDoneKey)
+
+    for file in files where FileManager.default.fileExists(atPath: file.path) {
+        let backup = file.deletingLastPathComponent()
+            .appendingPathComponent(file.deletingPathExtension().lastPathComponent + ".before-loopkit-dev.plist")
+        guard !FileManager.default.fileExists(atPath: backup.path) else { continue }
+        do {
+            try FileManager.default.copyItem(at: file, to: backup)
+            debug(.deviceManager, "Raw state backed up to \(backup.lastPathComponent)")
+        } catch {
+            warning(.deviceManager, "Raw state backup of \(file.lastPathComponent) failed: \(error.localizedDescription)")
+        }
+    }
+}
 
 private enum ConfigOverrides {
     static let allowUploadsFromNightscoutCGM = {
@@ -112,14 +155,25 @@ private enum ConfigOverrides {
     }()
 }
 
-final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
+/// Device state lives on `processQueue`, the actor's executor. The synchronous `DeviceDataManager` surface is
+/// `nonisolated` and reads the lock boxes.
+actor BaseDeviceDataManager: DeviceDataManager, AppService {
     // .userInitiated to match the QoS of the pump managers' session threads and avoid priority inversions.
     // (pump managers can block on the delegate, for example OmnipodKit's store(doses:) semaphore)
-    private let processQueue = DispatchQueue(
+    private nonisolated let processQueue = DispatchSerialQueue(
         label: "BaseDeviceDataManager.processQueue",
         qos: .userInitiated,
         autoreleaseFrequency: .workItem
     )
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        processQueue.asUnownedSerialExecutor()
+    }
+
+    /// Runs `body` on the actor, after everything queued before it. For synchronous entries from any thread.
+    nonisolated func onQueue(_ body: @escaping @Sendable(isolated BaseDeviceDataManager) -> Void) {
+        processQueue.async { self.assumeIsolated(body) }
+    }
 
     private let pumpHistoryStorage: PumpHistoryStorage
     private let deviceAlertManager: DeviceAlertManager
@@ -137,11 +191,16 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
 
     private let pluginManager = PluginManager()
 
+    /// What the device managers and their setup screens hold as their delegate.
+    private nonisolated let deviceDelegate = DeviceDelegate()
+
     private let displayGlucoseUnitObservers = WeakSynchronizedSet<DisplayGlucoseUnitObserver>()
 
     @MainActor private let displayGlucosePreference = DisplayGlucosePreference(displayGlucoseUnit: .milligramsPerDeciliter)
 
-    private let lastEventDateStore = Locked<Date?>(UserDefaults.standard.object(forKey: lastEventDateKey) as? Date)
+    private let defaults: UserDefaults
+
+    private let lastEventDateStore: Locked<Date?>
 
     private var lastEventDate: Date? {
         get {
@@ -152,9 +211,9 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
                 $0 = newValue
             }
             if let date {
-                UserDefaults.standard.set(date, forKey: lastEventDateKey)
+                defaults.set(date, forKey: lastEventDateKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: lastEventDateKey)
+                defaults.removeObject(forKey: lastEventDateKey)
             }
         }
     }
@@ -162,7 +221,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
     private let latestCgmReadingDate: Locked<Date?> = Locked(nil)
 
     // not using @PersistedProperty as an annotation directly because using a var breaks Sendable for DeviceDataManager
-    private let rawCGMManagerStore = PersistedProperty<CGMManager.RawValue>(key: "CGMManagerState")
+    private let rawCGMManagerStore: PersistedProperty<CGMManager.RawValue>
     private var rawCGMManager: CGMManager.RawValue? {
         get { rawCGMManagerStore.wrappedValue }
         set { rawCGMManagerStore.wrappedValue = newValue }
@@ -170,18 +229,17 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
 
     private let cgmManagerLocked: ManagerBox<CGMManager?> = ManagerBox(nil)
 
-    private var cgmManager: CGMManager? {
+    private nonisolated var cgmManager: CGMManager? {
         cgmManagerLocked.value
     }
 
     // not using @PersistedProperty as an annotation directly because using a var breaks Sendable for DeviceDataManager
-    private let rawPumpManagerStore = PersistedProperty<PumpManager.RawValue>(key: "PumpManagerState")
+    private let rawPumpManagerStore: PersistedProperty<PumpManager.RawValue>
     private var rawPumpManager: PumpManager.RawValue? {
         get { rawPumpManagerStore.wrappedValue }
         set {
             rawPumpManagerStore.wrappedValue = newValue
             if newValue == nil {
-                lastKnownReservoir = nil
                 lastEventDate = nil
             }
         }
@@ -189,37 +247,17 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
 
     private let pumpManagerLocked: ManagerBox<PumpManagerUI?> = ManagerBox(nil)
 
-    private var pumpManager: PumpManagerUI? {
+    private nonisolated var pumpManager: PumpManagerUI? {
         pumpManagerLocked.value
     }
 
-    private let lastKnownReservoirStore = Locked<ReservoirReading?>(
-        ReservoirReading(
-            from: UserDefaults.standard.object(forKey: lastKnownReservoirKey) as? ReservoirReading.RawValue
-        )
-    )
-    private var lastKnownReservoir: ReservoirReading? {
-        get {
-            lastKnownReservoirStore.value
-        }
-        set {
-            let updated = lastKnownReservoirStore.mutate {
-                $0 = newValue
-            }
-            if let updated {
-                UserDefaults.standard.set(updated.rawValue, forKey: lastKnownReservoirKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: lastKnownReservoirKey)
-            }
-        }
-    }
-
-    private let bolusReporter: SendableVar<DoseProgressReporter?> = SendableVar(nil)
-    private let bolusBarDoseStart: SendableVar<Date?> = SendableVar(nil) // the dose the bar shows (until its clear)
-    private let bolusObserver: SendableVar<DoseProgressObserver?> = SendableVar(nil)
-    private let bolusProgressClear: SendableVar<DispatchWorkItem?> = SendableVar(nil) // the bar's delayed (lingered) clear
-    private let bolusCancelLatest: SendableVar<Int> = SendableVar(0) // the latest cancel's number
-    private let bolusCancelOutcomeOf: SendableVar<Int?> = SendableVar(nil) // the cancel the shown outcome is for
+    private var bolusReporter: DoseProgressReporter?
+    private var bolusBarDoseStart: Date? // the dose the bar shows (until its clear)
+    private var bolusObserver: DoseProgressObserver?
+    private var bolusProgressClear: DispatchWorkItem? // the bar's delayed (lingered) clear
+    private var bolusCancelLatest = 0 // the latest cancel's number
+    private var bolusCancelOutcomeOf: Int? // the cancel the shown outcome is for
+    private var pumpEventsStoreFailing = false // a loop event was recorded for the current failure streak
 
     // This value is updated before each bolus is started.
     // It's only used to set appCoordinator.setBolusAmount in standard units instead of pump (adjusted) units (UI-only)
@@ -245,7 +283,9 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         calibrationService: CalibrationService,
         router: Router,
         appCoordinator: AppCoordinator,
-        loopEventsStorage: LoopEventsStorage
+        loopEventsStorage: LoopEventsStorage,
+        stateDirectory: URL? = nil,
+        defaults: UserDefaults = .standard
     ) {
         self.pumpHistoryStorage = pumpHistoryStorage
         self.deviceAlertManager = deviceAlertManager
@@ -258,10 +298,19 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         self.router = router
         self.appCoordinator = appCoordinator
         self.loopEventsStorage = loopEventsStorage
+        self.defaults = defaults
 
-        // TODO: does this belong here?
-        UIDevice.current.isBatteryMonitoringEnabled = true
+        lastEventDateStore = Locked(defaults.object(forKey: lastEventDateKey) as? Date)
+        defaults.removeObject(forKey: staleLastKnownReservoirKey)
+        let rawPumpManagerStore = rawStateStore(key: "PumpManagerState", in: stateDirectory)
+        let rawCGMManagerStore = rawStateStore(key: "CGMManagerState", in: stateDirectory)
+        backUpRawStateOnce([rawPumpManagerStore.storageURL, rawCGMManagerStore.storageURL], defaults: defaults)
+        self.rawPumpManagerStore = rawPumpManagerStore
+        self.rawCGMManagerStore = rawCGMManagerStore
+
         // initial managers restoration happens in start() which is called at the start of the app
+
+        deviceDelegate.manager = self
     }
 
     private func setCgmManager(_ cgmManager: CGMManager?) {
@@ -273,7 +322,6 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         cgmManagerLocked.mutate { $0 = cgmManager }
 
         oldValue?.cgmManagerDelegate = nil
-        oldValue?.delegateQueue = nil
 
         setupCGM()
 
@@ -297,10 +345,9 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         pumpManagerLocked.mutate { $0 = pumpManager }
 
         oldValue?.pumpManagerDelegate = nil
-        oldValue?.delegateQueue = nil
 
         // the reporter belongs to the old manager, and the new one could report .initiating/.canceling (kept as is)
-        if oldValue !== pumpManager, bolusReporter.value != nil {
+        if oldValue !== pumpManager, bolusReporter != nil {
             finishBolusReporter()
         }
 
@@ -342,44 +389,45 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
     }
 
     // this is called on app start
-    func start() {
-        processQueue.sync {
-            if let pumpManagerRawValue = rawPumpManager ?? UserDefaults.standard.legacyPumpManagerRawValue {
-                pumpManagerLocked.mutate { $0 = pumpManagerFromRawValue(pumpManagerRawValue) }
-            }
+    func start() async {
+        // TODO: does this belong here?
+        await MainActor.run { UIDevice.current.isBatteryMonitoringEnabled = true }
 
-            if let cgmManagerRawValue = rawCGMManager ?? UserDefaults.standard.legacyCgmManagerRawValue {
-                cgmManagerLocked.mutate { $0 = cgmManagerFromRawValue(cgmManagerRawValue) }
-
-                // Handle case of PumpManager providing CGM
-                if cgmManager == nil, pumpManagerTypeFromRawValue(cgmManagerRawValue) != nil {
-                    cgmManagerLocked.mutate { $0 = pumpManager as? CGMManager }
-                }
-            }
-
-            setupPump()
-            setupCGM()
+        if let pumpManagerRawValue = rawPumpManager ?? UserDefaults.standard.legacyPumpManagerRawValue {
+            pumpManagerLocked.mutate { $0 = pumpManagerFromRawValue(pumpManagerRawValue) }
         }
 
+        if let cgmManagerRawValue = rawCGMManager ?? UserDefaults.standard.legacyCgmManagerRawValue {
+            cgmManagerLocked.mutate { $0 = cgmManagerFromRawValue(cgmManagerRawValue) }
+
+            // Handle case of PumpManager providing CGM
+            if cgmManager == nil, pumpManagerTypeFromRawValue(cgmManagerRawValue) != nil {
+                cgmManagerLocked.mutate { $0 = pumpManager as? CGMManager }
+            }
+        }
+
+        setupPump()
+        setupCGM()
+
         appCoordinator.heartbeat
-            .receive(on: processQueue)
             .sink { [weak self] _ in
-                self?.heartbeat(forceRecommendLoop: true)
+                self?.onQueue { $0.heartbeat(forceRecommendLoop: true) }
             }
             .store(in: lifetime)
 
         appCoordinator.appBecomeActiveEvents
-            .receive(on: processQueue)
             .sink { [weak self] _ in
-                self?.updatePumpManagerBLEHeartbeatPreference()
-                self?.refreshPumpStatusHighlight()
+                self?.onQueue {
+                    $0.updatePumpManagerBLEHeartbeatPreference()
+                    $0.refreshPumpStatusHighlight()
+                }
             }
             .store(in: lifetime)
 
         appCoordinator.settings.map(\.units).removeDuplicates()
             .receive(on: DispatchQueue.main) // important to be on main because of MainActor.assumeIsolated below
             .sink { units in
-                let loopkitUnit: HKUnit = units == .mmolL ? .millimolesPerLiter : .milligramsPerDeciliter
+                let loopkitUnit: LoopUnit = units == .mmolL ? .millimolesPerLiter : .milligramsPerDeciliter
                 MainActor.assumeIsolated {
                     self.displayGlucosePreference.unitDidChange(to: loopkitUnit)
                     self.notifyObserversOfDisplayGlucoseUnitChange(to: loopkitUnit)
@@ -388,7 +436,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
             .store(in: lifetime)
     }
 
-    var availablePumpManagers: [PumpManagerDescriptor] {
+    nonisolated var availablePumpManagers: [PumpManagerDescriptor] {
         let pumpManagers = pluginManager.availablePumpManagers + availableStaticPumpManagers
         return pumpManagers.sorted(by: { $0.localizedTitle < $1.localizedTitle })
     }
@@ -410,7 +458,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         case let .success(success):
             switch success {
             case var .userInteractionRequired(viewController):
-                viewController.pumpManagerOnboardingDelegate = self
+                viewController.pumpManagerOnboardingDelegate = deviceDelegate
                 return .success(.userInteractionRequired(viewController))
             case let .createdAndOnboarded(pumpManagerUI):
                 return .success(.createdAndOnboarded(pumpManagerUI))
@@ -420,7 +468,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
 
     struct UnknownPumpManagerIdentifierError: Error {}
 
-    func setupPumpManagerUI(
+    @MainActor func setupPumpManagerUI(
         withIdentifier identifier: String,
         initialSettings settings: PumpManagerSetupSettings,
         allowedInsulinTypes: [InsulinType],
@@ -447,11 +495,11 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         return .success(result)
     }
 
-    public func pumpManagerTypeByIdentifier(_ identifier: String) -> PumpManagerUI.Type? {
+    public nonisolated func pumpManagerTypeByIdentifier(_ identifier: String) -> PumpManagerUI.Type? {
         pluginManager.getPumpManagerTypeByIdentifier(identifier) ?? staticPumpManagersByIdentifier[identifier]
     }
 
-    private func pumpManagerTypeFromRawValue(_ rawValue: [String: Any]) -> PumpManagerUI.Type? {
+    private nonisolated func pumpManagerTypeFromRawValue(_ rawValue: [String: Any]) -> PumpManagerUI.Type? {
         guard let managerIdentifier = rawValue["managerIdentifier"] as? String else {
             return nil
         }
@@ -472,7 +520,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         return nil
     }
 
-    func pumpManagerFromRawValue(_ rawValue: [String: Any]) -> PumpManagerUI? {
+    nonisolated func pumpManagerFromRawValue(_ rawValue: [String: Any]) -> PumpManagerUI? {
         guard let rawState = rawValue["state"] as? PumpManager.RawStateValue,
               let Manager = pumpManagerTypeFromRawValue(rawValue)
         else {
@@ -562,12 +610,14 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         updatePumpManagerBLEHeartbeatPreference()
     }
 
-    var availableCGMManagers: [CGMManagerDescriptor] {
+    nonisolated var availableCGMManagers: [CGMManagerDescriptor] {
         var availableCGMManagers = pluginManager.availableCGMManagers + staticCGMManagers
         if let pumpManagerAsCGMManager = pumpManager as? CGMManager {
             availableCGMManagers.append(CGMManagerDescriptor(
                 identifier: pumpManagerAsCGMManager.pluginIdentifier,
-                localizedTitle: pumpManagerAsCGMManager.localizedTitle
+                localizedTitle: pumpManagerAsCGMManager.localizedTitle,
+                manufacturer: nil,
+                image: nil
             ))
         }
         return availableCGMManagers.sorted(by: { $0.localizedTitle < $1.localizedTitle })
@@ -586,7 +636,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         case let .success(success):
             switch success {
             case var .userInteractionRequired(viewController):
-                viewController.cgmManagerOnboardingDelegate = self
+                viewController.cgmManagerOnboardingDelegate = deviceDelegate
                 return .success(.userInteractionRequired(viewController))
             case let .createdAndOnboarded(cgmManagerUI):
                 return .success(.createdAndOnboarded(cgmManagerUI))
@@ -602,7 +652,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
             colorPalette: .default,
             allowDebugFeatures: true
         )
-        vc.cgmManagerOnboardingDelegate = self
+        vc.cgmManagerOnboardingDelegate = deviceDelegate
         return vc
     }
 
@@ -614,31 +664,21 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
             allowDebugFeatures: true,
             allowedInsulinTypes: [.apidra, .humalog, .novolog, .fiasp, .lyumjev]
         )
-        vc.pumpManagerOnboardingDelegate = self
+        vc.pumpManagerOnboardingDelegate = deviceDelegate
         return vc
     }
 
     func removePumpAsCGM() async {
-        await withCheckedContinuation { continuation in
-            processQueue.async {
-                if let cgmManager = self.cgmManager, let pumpManager = self.pumpManager, cgmManager is PumpManagerUI,
-                   cgmManager.pluginIdentifier == pumpManager.pluginIdentifier
-                {
-                    self.setCgmManager(nil)
-                }
-                continuation.resume()
-            }
+        if let cgmManager, let pumpManager, cgmManager is PumpManagerUI,
+           cgmManager.pluginIdentifier == pumpManager.pluginIdentifier
+        {
+            setCgmManager(nil)
         }
     }
 
     func removePump() async {
-        await withCheckedContinuation { continuation in
-            processQueue.async {
-                if self.pumpManager != nil {
-                    self.setPumpManager(nil)
-                }
-                continuation.resume()
-            }
+        if pumpManager != nil {
+            setPumpManager(nil)
         }
     }
 
@@ -667,23 +707,25 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         return .success(result)
     }
 
-    func cgmManagerTypeByIdentifier(_ identifier: String) -> CGMManagerUI.Type? {
+    nonisolated func cgmManagerTypeByIdentifier(_ identifier: String) -> CGMManagerUI.Type? {
         pluginManager.getCGMManagerTypeByIdentifier(identifier) ?? staticCGMManagersByIdentifier[identifier] as? CGMManagerUI.Type
     }
 
-    public func setupCGMManagerFromPumpManager(withIdentifier identifier: String) -> CGMManager? {
-        processQueue.sync {
-            guard identifier == pumpManager?.pluginIdentifier, let cgmManager = pumpManager as? CGMManager else {
-                return nil
-            }
-
-            // We have a pump that is a CGM!
-            setCgmManager(cgmManager)
-            return cgmManager
+    public nonisolated func setupCGMManagerFromPumpManager(withIdentifier identifier: String) -> CGMManager? {
+        guard identifier == pumpManager?.pluginIdentifier, let cgmManager = pumpManager as? CGMManager else {
+            return nil
         }
+
+        // We have a pump that is a CGM! Adopted on the actor; the setup UI does not wait for it.
+        nonisolated(unsafe) let pumpAsCGM = cgmManager
+        onQueue {
+            guard $0.pumpManager === pumpAsCGM else { return }
+            $0.setCgmManager(pumpAsCGM)
+        }
+        return cgmManager
     }
 
-    private func cgmManagerTypeFromRawValue(_ rawValue: [String: Any]) -> CGMManager.Type? {
+    private nonisolated func cgmManagerTypeFromRawValue(_ rawValue: [String: Any]) -> CGMManager.Type? {
         guard let managerIdentifier = rawValue["managerIdentifier"] as? String else {
             return nil
         }
@@ -691,7 +733,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         return cgmManagerTypeByIdentifier(managerIdentifier)
     }
 
-    func cgmManagerFromRawValue(_ rawValue: [String: Any]) -> CGMManagerUI? {
+    nonisolated func cgmManagerFromRawValue(_ rawValue: [String: Any]) -> CGMManagerUI? {
         guard let rawState = rawValue["state"] as? CGMManager.RawStateValue,
               let Manager = cgmManagerTypeFromRawValue(rawValue)
         else {
@@ -701,7 +743,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         return Manager.init(rawState: rawState) as? CGMManagerUI
     }
 
-    func createBolusProgressReporter() -> DoseProgressReporter? {
+    nonisolated func createBolusProgressReporter() -> DoseProgressReporter? {
         pumpManager?.createBolusProgressReporter(reportingOn: processQueue)
     }
 
@@ -715,16 +757,17 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         refreshPumpStatusHighlight()
     }
 
-    private func processCGMReadingResultAndLoop(readingResult: CGMReadingResult, forceRecommendLoop: Bool) {
+    private nonisolated func processCGMReadingResultAndLoop(readingResult: CGMReadingResult, forceRecommendLoop: Bool) {
         // hop onto the process queue instead of blocking the calling thread
-        processQueue.async {
-            self.processCGMReadingResult(readingResult: readingResult) { bloodGlucose in
+        nonisolated(unsafe) let readingResult = readingResult
+        onQueue {
+            $0.processCGMReadingResult(readingResult: readingResult) { bloodGlucose in
                 self.processReceivedBloodGlucose(bloodGlucose: bloodGlucose, forceRecommendLoop: forceRecommendLoop)
             }
         }
     }
 
-    private func processReceivedBloodGlucose(bloodGlucose: [BloodGlucose], forceRecommendLoop: Bool) {
+    private nonisolated func processReceivedBloodGlucose(bloodGlucose: [BloodGlucose], forceRecommendLoop: Bool) {
         Task {
             await withBackgroundTask("process received blood glucose") {
                 let newGlucoseStored = await bloodGlucoseManager.storeNewBloodGlucose(bloodGlucose: bloodGlucose)
@@ -739,8 +782,8 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
                 await appCoordinator.startLoopPendingBackgroundTask()
 
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    self.processQueue.async {
-                        self.updatePumpData {
+                    self.onQueue {
+                        $0.updatePumpData {
                             self.appCoordinator.sendRecommendsLoop()
                             continuation.resume()
                         }
@@ -750,14 +793,14 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         }
     }
 
-    private func recordLoopEvent(type: LoopEventType, message: String?) {
+    private nonisolated func recordLoopEvent(type: LoopEventType, message: String?) {
         Task { [loopEventsStorage] in
             await loopEventsStorage.storeEvent(LoopEvent(type: type, message: message))
         }
     }
 
     /// records a pump command that the pump refused or didn't answer.
-    private func recordCommandFailure(_ command: PumpCommand, error: Error) {
+    private nonisolated func recordCommandFailure(_ command: PumpCommand, error: Error) {
         recordLoopEvent(
             type: LoopEventType(pumpManagerError: error) ?? .pumpCommunication,
             message: command.description + ": " + error.localizedDescription
@@ -772,12 +815,12 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         cgmManager.fetchNewDataIfNeeded(completion)
     }
 
-    func refreshDeviceData() {
-        processQueue.async {
-            guard let pumpManager = self.pumpManager, pumpManager.isOnboarded else {
+    nonisolated func refreshDeviceData() {
+        onQueue {
+            guard let pumpManager = $0.pumpManager, pumpManager.isOnboarded else {
                 return
             }
-            self.updatePumpData {}
+            $0.updatePumpData {}
         }
     }
 
@@ -797,7 +840,7 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         displayGlucoseUnitObservers.removeElement(observer)
     }
 
-    private func notifyObserversOfDisplayGlucoseUnitChange(to displayGlucoseUnit: HKUnit) {
+    private nonisolated func notifyObserversOfDisplayGlucoseUnitChange(to displayGlucoseUnit: LoopUnit) {
         displayGlucoseUnitObservers.forEach {
             $0.unitDidChange(to: displayGlucoseUnit)
         }
@@ -813,9 +856,9 @@ extension BaseDeviceDataManager {
         case let .inProgress(dose):
             // not (or no longer: a failed cancel) canceling
             appCoordinator.setBolusCanceling(false)
-            if bolusReporter.value != nil {
+            if bolusReporter != nil {
                 // already tracking this dose
-                guard bolusBarDoseStart.value != dose.startDate else { return }
+                guard bolusBarDoseStart != dose.startDate else { return }
                 // a different dose (the next bolus before the previous reporter completed, a pump switch)
                 finishBolusReporter()
             }
@@ -825,7 +868,7 @@ extension BaseDeviceDataManager {
             // still bolusing (a cancel can fail): keep the current reporter until the pump reports .noBolus,
             // but don't start one - there's no dose (and no amount) to report on.
             // The label goes only on a bar of the bolus being canceled, not on a previous bolus's lingering one
-            if bolusReporter.value != nil {
+            if bolusReporter != nil {
                 appCoordinator.setBolusCanceling(true)
             }
         case .initiating:
@@ -833,13 +876,13 @@ extension BaseDeviceDataManager {
             // where a different dose replaces a kept reporter.
             // A previous bolus's lingering bar goes now: "Starting bolus" takes its place, and a tap on it can't
             // cancel the new bolus
-            if bolusReporter.value == nil, bolusProgressClear.value != nil {
+            if bolusReporter == nil, bolusProgressClear != nil {
                 clearBolusBar()
             }
         case .noBolus:
-            guard let reporter = bolusReporter.value else {
+            guard let reporter = bolusReporter else {
                 // with a bar still lingering, its clear resets the label (a canceled bolus stays "Cancelling" until then)
-                if bolusProgressClear.value == nil {
+                if bolusProgressClear == nil {
                     appCoordinator.setBolusCanceling(false)
                 }
                 return
@@ -865,9 +908,9 @@ extension BaseDeviceDataManager {
               !reporter.progress.isComplete
         else { return }
 
-        bolusProgressClear.value?.cancel()
-        bolusProgressClear.value = nil
-        if bolusBarDoseStart.value != dose.startDate {
+        bolusProgressClear?.cancel()
+        bolusProgressClear = nil
+        if bolusBarDoseStart != dose.startDate {
             // a cancel outcome belongs to the bolus it was for, never to another bolus's bar
             setBolusCancelOutcome(nil)
         }
@@ -876,11 +919,11 @@ extension BaseDeviceDataManager {
         let observer = BolusObserver { [weak self] in
             guard let self else { return }
             // not every reporter honours reportingOn (DanaKit notifies on main): always hop to processQueue
-            self.processQueue.async { [weak self] in self?.handleBolusProgress(of: reporterID) }
+            self.onQueue { $0.handleBolusProgress(of: reporterID) }
         }
-        bolusReporter.value = reporter
-        bolusBarDoseStart.value = dose.startDate
-        bolusObserver.value = observer
+        bolusReporter = reporter
+        bolusBarDoseStart = dose.startDate
+        bolusObserver = observer
 
         let enactedAmount = DoseEntry.fromDeviceUnits(dose.programmedUnits, concentration: lastBolusConcentration.value)
         appCoordinator.setBolusAmount(enactedAmount)
@@ -896,7 +939,7 @@ extension BaseDeviceDataManager {
         dispatchPrecondition(condition: .onQueue(processQueue))
         // an update hopped before the reporter was finished or replaced must not republish after the clear;
         // the progress is read from the current reporter, so a reused address can't publish a stale value
-        guard let reporter = bolusReporter.value, ObjectIdentifier(reporter) == reporterID else { return }
+        guard let reporter = bolusReporter, ObjectIdentifier(reporter) == reporterID else { return }
         let progress = reporter.progress
         handleBolusProgress(percent: progress.percentComplete, isComplete: progress.isComplete)
     }
@@ -910,11 +953,11 @@ extension BaseDeviceDataManager {
     // detach the reporter and schedule the lingered clear; idempotent
     private func finishBolusReporter() {
         dispatchPrecondition(condition: .onQueue(processQueue))
-        if let bolusReporter = bolusReporter.value, let bolusObserver = bolusObserver.value {
+        if let bolusReporter = bolusReporter, let bolusObserver = bolusObserver {
             bolusReporter.removeObserver(bolusObserver)
         }
-        bolusReporter.value = nil
-        bolusObserver.value = nil
+        bolusReporter = nil
+        bolusObserver = nil
 
         if let outcome = appCoordinator.bolusCancelOutcome.value {
             // the bolus has ended: nothing to retry any more
@@ -926,57 +969,57 @@ extension BaseDeviceDataManager {
 
     private func scheduleBolusBarClear(after delay: TimeInterval) {
         dispatchPrecondition(condition: .onQueue(processQueue))
-        bolusProgressClear.value?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.clearBolusBar() }
-        bolusProgressClear.value = work
+        bolusProgressClear?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.assumeIsolated { $0.clearBolusBar() } }
+        bolusProgressClear = work
         processQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func clearBolusBar() {
         dispatchPrecondition(condition: .onQueue(processQueue))
         // a new bolus reported was started, don't clear
-        guard bolusReporter.value == nil else { return }
-        bolusProgressClear.value?.cancel()
-        bolusProgressClear.value = nil
+        guard bolusReporter == nil else { return }
+        bolusProgressClear?.cancel()
+        bolusProgressClear = nil
         appCoordinator.setBolusProgress(nil)
         appCoordinator.setBolusAmount(nil)
         appCoordinator.setBolusCanceling(false)
         setBolusCancelOutcome(nil)
-        bolusBarDoseStart.value = nil
+        bolusBarDoseStart = nil
     }
 
     private func setBolusCancelOutcome(_ outcome: BolusCancelOutcome?, of cancel: Int? = nil) {
         dispatchPrecondition(condition: .onQueue(processQueue))
-        bolusCancelOutcomeOf.value = outcome == nil ? nil : cancel
+        bolusCancelOutcomeOf = outcome == nil ? nil : cancel
         appCoordinator.setBolusCancelOutcome(outcome)
     }
 
-    func bolusCancelStarted(_ cancel: Int) {
-        processQueue.async {
-            self.bolusCancelLatest.value = cancel
-            self.setBolusCancelOutcome(nil)
+    nonisolated func bolusCancelStarted(_ cancel: Int) {
+        onQueue {
+            $0.bolusCancelLatest = cancel
+            $0.setBolusCancelOutcome(nil)
         }
     }
 
-    func showBolusCancelOutcome(_ kind: BolusCancelOutcome.Kind, cancel: Int, cancelStartedAt: Date) {
-        processQueue.async {
+    nonisolated func showBolusCancelOutcome(_ kind: BolusCancelOutcome.Kind, cancel: Int, cancelStartedAt: Date) {
+        onQueue { manager in
             // an earlier cancel's outcome, posted late: the newer cancel owns the bar
-            guard cancel == self.bolusCancelLatest.value else { return }
+            guard cancel == manager.bolusCancelLatest else { return }
             // no bar, or the bar of a bolus started since the cancel: nothing to show it on
-            guard let doseStart = self.bolusBarDoseStart.value, doseStart <= cancelStartedAt else { return }
-            let lingering = self.bolusReporter.value == nil
-            self.setBolusCancelOutcome(BolusCancelOutcome(kind: kind, bolusEnded: lingering), of: cancel)
-            if lingering, self.bolusProgressClear.value != nil {
+            guard let doseStart = manager.bolusBarDoseStart, doseStart <= cancelStartedAt else { return }
+            let lingering = manager.bolusReporter == nil
+            manager.setBolusCancelOutcome(BolusCancelOutcome(kind: kind, bolusEnded: lingering), of: cancel)
+            if lingering, manager.bolusProgressClear != nil {
                 // the bar is already lingering: let it linger long enough to be seen
-                self.scheduleBolusBarClear(after: 3)
+                manager.scheduleBolusBarClear(after: 3)
             }
         }
     }
 
-    func bolusCancelSucceeded(_ cancel: Int) {
-        processQueue.async {
-            guard let shownFor = self.bolusCancelOutcomeOf.value, shownFor <= cancel else { return }
-            self.setBolusCancelOutcome(nil)
+    nonisolated func bolusCancelSucceeded(_ cancel: Int) {
+        onQueue {
+            guard let shownFor = $0.bolusCancelOutcomeOf, shownFor <= cancel else { return }
+            $0.setBolusCancelOutcome(nil)
         }
     }
 }
@@ -991,9 +1034,9 @@ private final class BolusObserver: DoseProgressObserver {
     }
 }
 
-// MARK: - PumpManagerDelegate
+// MARK: - PumpManagerDelegate (reached through DeviceDelegate)
 
-extension BaseDeviceDataManager: PumpManagerDelegate {
+extension BaseDeviceDataManager {
     /// UTC ISO-8601 for the "Pump lifecycle:" log line (pump-side event dates).
     nonisolated(unsafe) static let lifecycleDateFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -1001,35 +1044,27 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         return f
     }()
 
-    func pumpManagerPumpWasReplaced(_: PumpManager) {
+    nonisolated func pumpManagerPumpWasReplaced(_: PumpManager) {
         debug(.deviceManager, "pumpManagerPumpWasReplaced")
     }
 
-    var detectedSystemTimeOffset: TimeInterval {
-        // TODO: [loopkit] loop has this:
-        // trustedTimeChecker.detectedSystemTimeOffset
-        // but is it even used by any real device manager?
-        0
-    }
-
-    func pumpManager(_ pumpManager: PumpManager, didAdjustPumpClockBy adjustment: TimeInterval) {
+    nonisolated func pumpManager(_ pumpManager: PumpManager, didAdjustPumpClockBy adjustment: TimeInterval) {
         debug(.deviceManager, "PumpManager \(pumpManager.pluginIdentifier) didAdjustPumpClockBy \(adjustment)")
     }
 
     func pumpManagerDidUpdateState(_ pumpManager: PumpManager) {
         dispatchPrecondition(condition: .onQueue(processQueue))
 
-        // TODO: what is this scenario?
-        if self.pumpManager == nil, let newPumpManager = pumpManager as? PumpManagerUI {
-            setPumpManager(newPumpManager)
-        } else {
-            rawPumpManager = pumpManager.rawValue
+        // a removed pump's late call must not save its state: it would be restored at the next launch
+        guard pumpManager === self.pumpManager else {
+            debug(
+                .deviceManager,
+                "State of pump manager '\(pumpManager.pluginIdentifier)', which is not the current one: ignored"
+            )
+            return
         }
-
-        // try reading reservoir, if nil is returned - keep the previous value (hopefully received in pumpManager(didReadReservoirValue))
-        if let reservoir = KnownPlugins.pumpReservoir(pumpManager) {
-            lastKnownReservoir = reservoir
-        }
+        // read and saved in this one synchronous step
+        rawPumpManager = pumpManager.rawValue
 
         dispatchPumpInfo()
         dispatchPumpStatus()
@@ -1038,16 +1073,17 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
     func pumpManagerBLEHeartbeatDidFire(_: PumpManager) {
         dispatchPrecondition(condition: .onQueue(processQueue))
         debug(.deviceManager, "PumpManager:\(String(describing: type(of: pumpManager))) did fire heartbeat")
+        // only starts the work: the pump manager awaits this call before its next one
         heartbeat(forceRecommendLoop: false)
     }
 
-    func pumpManagerMustProvideBLEHeartbeat(_: PumpManager) -> Bool {
-        dispatchPrecondition(condition: .onQueue(processQueue))
-        return pumpManagerMustProvideBLEHeartbeat
+    nonisolated func pumpManagerMustProvideBLEHeartbeat(_: PumpManager) -> Bool {
+        pumpManagerMustProvideBLEHeartbeat
     }
 
-    func pumpManager(_: PumpManager, didUpdate status: PumpManagerStatus, oldStatus: PumpManagerStatus) {
+    func pumpManager(_ pumpManager: PumpManager, didUpdate status: PumpManagerStatus, oldStatus: PumpManagerStatus) {
         dispatchPrecondition(condition: .onQueue(processQueue))
+        guard pumpManager === self.pumpManager else { return }
         debug(.deviceManager, "New pump status Bolus: \(status.bolusState)")
         debug(.deviceManager, "New pump status Basal: \(String(describing: status.basalDeliveryState))")
 
@@ -1083,22 +1119,28 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         }
     }
 
-    func pumpManagerWillDeactivate(_ pumpManager: PumpManager) {
+    func pumpManagerWantsDeletion(_ pumpManager: PumpManager) {
         dispatchPrecondition(condition: .onQueue(processQueue))
-        debug(.deviceManager, "Pump manager with identifier '\(pumpManager.pluginIdentifier)' will deactivate")
+        debug(.deviceManager, "Pump manager with identifier '\(pumpManager.pluginIdentifier)' wants deletion")
 
+        guard pumpManager === self.pumpManager else {
+            debug(.deviceManager, "Pump manager '\(pumpManager.pluginIdentifier)' is not the current one: nothing to delete")
+            return
+        }
         setPumpManager(nil)
     }
 
-    func pumpManager(_: PumpManager, didUpdatePumpRecordsBasalProfileStartEvents pumpRecordsBasalProfileStartEvents: Bool) {
+    nonisolated func pumpManager(
+        _: PumpManager,
+        didUpdatePumpRecordsBasalProfileStartEvents pumpRecordsBasalProfileStartEvents: Bool
+    ) {
         debug(
             .deviceManager,
             "PumpManager:\(String(describing: type(of: pumpManager))) did update pumpRecordsBasalProfileStartEvents to \(String(describing: pumpRecordsBasalProfileStartEvents))"
         )
     }
 
-    func pumpManager(_: PumpManager, didError error: PumpManagerError) {
-        dispatchPrecondition(condition: .onQueue(processQueue))
+    nonisolated func pumpManager(_: PumpManager, didError error: PumpManagerError) {
         debug(.deviceManager, "error: \(error.localizedDescription), reason: \(String(describing: error.failureReason))")
         appCoordinator.sendDeviceError(error)
         recordLoopEvent(
@@ -1107,26 +1149,13 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         )
     }
 
-    private struct PumpEventCompletion: @unchecked Sendable {
-        private let completion: ((any Error)?) -> Void
-        private let processQueue: DispatchQueue
-        init(_ completion: @escaping ((any Error)?) -> Void, processQueue: DispatchQueue) {
-            self.completion = completion
-            self.processQueue = processQueue
-        }
-
-        func callAsFunction(_ error: (any Error)?) {
-            processQueue.async { completion(error) }
-        }
-    }
-
+    /// Returns once the events are stored: the pump manager waits for this before its next call.
     func pumpManager(
-        _: any LoopKit.PumpManager,
-        hasNewPumpEvents events: [LoopKit.NewPumpEvent],
+        _ pumpManager: PumpManager,
+        hasNewPumpEvents events: [NewPumpEvent],
         lastReconciliation _: Date?,
-        replacePendingEvents: Bool,
-        completion: @escaping ((any Error)?) -> Void
-    ) {
+        replacePendingEvents: Bool
+    ) async throws {
         dispatchPrecondition(condition: .onQueue(processQueue))
         debug(
             .deviceManager,
@@ -1150,57 +1179,47 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
             }
         }
 
-        lastEventDate = events.map(\.date).max() ?? lastEventDate
-
-        let safeCompletion = PumpEventCompletion(completion, processQueue: processQueue)
-        // userInitiated: the pump manager's session thread may block waiting on this storage to complete
-        Task(priority: .userInitiated) { [pumpHistoryStorage] in
-            await withBackgroundTask("store pump events") {
-                do {
-                    try await pumpHistoryStorage.storePumpEvents(events, replacePendingEvents: replacePendingEvents)
-                    safeCompletion(nil)
-                } catch {
-                    safeCompletion(error)
-                }
+        do {
+            try await withBackgroundTask("store pump events") {
+                try await pumpHistoryStorage.storePumpEvents(events, replacePendingEvents: replacePendingEvents)
             }
+        } catch {
+            // The pump manager offers the events again on its next calls: one loop event per failure streak.
+            let message = NSLocalizedString(
+                "Pump history could not be saved",
+                comment: "Loop event: storing the pump's events failed"
+            )
+                + ": " + error.localizedDescription
+            warning(.deviceManager, message)
+            if !pumpEventsStoreFailing {
+                pumpEventsStoreFailing = true
+                recordLoopEvent(type: .pumpError, message: message)
+            }
+            throw error
         }
+        pumpEventsStoreFailing = false
+
+        // A removed pump's events are stored all the same (the insulin was delivered), but its event dates
+        // must not come back after the removal reset them.
+        guard pumpManager === self.pumpManager else { return }
+        lastEventDate = events.map(\.date).max() ?? lastEventDate
     }
 
     func pumpManager(
-        _: PumpManager,
+        _ pumpManager: PumpManager,
         didReadReservoirValue units: Double,
-        at date: Date,
-        completion: @escaping (Result<
-            (newValue: ReservoirValue, lastValue: ReservoirValue?, areStoredValuesContinuous: Bool),
-            Error
-        >) -> Void
+        at date: Date
     ) {
         dispatchPrecondition(condition: .onQueue(processQueue))
         debug(.deviceManager, "Reservoir Value \(units), at: \(date)")
 
-        lastKnownReservoir = .units(Decimal(units))
-
-        dispatchPumpStatus()
-
-        completion(.success((
-            newValue: Reservoir(startDate: Date(), unitVolume: units),
-            lastValue: nil,
-            areStoredValuesContinuous: true
-        )))
+        // the reading shown is the pump status' (`pumpStatus(for:status:)`)
+        if pumpManager === self.pumpManager {
+            dispatchPumpStatus()
+        }
     }
 
-    func pumpManager(
-        _: any LoopKit.PumpManager,
-        didRequestBasalRateScheduleChange _: LoopKit.BasalRateSchedule,
-        completion: @escaping ((any Error)?) -> Void
-    ) {
-        // TODO: [loopkit] should we do anything here?
-        // from loop:
-        // saveUpdatedBasalRateSchedule(basalRateSchedule)
-        completion(nil)
-    }
-
-    private var pumpManagerMustProvideBLEHeartbeat: Bool {
+    private nonisolated var pumpManagerMustProvideBLEHeartbeat: Bool {
         /// Controls the management of the RileyLink timer tick, which is a reliably-changing BLE
         /// characteristic which can cause the app to wake. For most users, the G5 Transmitter and
         /// G4 Receiver are reliable as hearbeats, but users who find their resources extremely constrained
@@ -1208,30 +1227,24 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         !(cgmManager?.providesBLEHeartbeat == true)
     }
 
-    func startDateToFilterNewPumpEvents(for _: PumpManager) -> Date {
-        lastEventDate?.subtractingTimeInterval(.minutes(35)) ?? Date().subtractingTimeInterval(.hours(2))
-    }
-
-    var automaticDosingEnabled: Bool {
-        // none of the actual pump plugins seem to even read this var
-        true
+    nonisolated func startDateToFilterNewPumpEvents(for _: PumpManager) -> Date {
+        lastEventDateStore.value?.subtractingTimeInterval(.minutes(35)) ?? Date().subtractingTimeInterval(.hours(2))
     }
 }
 
-// MARK: - DeviceManagerDelegate
+// MARK: - AlertIssuer, DeviceManagerDelegate (reached through DeviceDelegate)
 
-extension BaseDeviceDataManager: AlertIssuer {
-    func issueAlert(_ alert: Alert) {
+extension BaseDeviceDataManager {
+    /// Takes the alert without waiting (the alert manager queues it), so alerts keep the order the device sent them in.
+    nonisolated func issueAlert(_ alert: Alert) {
         deviceAlertManager.issueAlert(alert)
     }
 
-    func retractAlert(identifier: Alert.Identifier) {
+    nonisolated func retractAlert(identifier: Alert.Identifier) {
         deviceAlertManager.retractAlert(identifier: identifier)
     }
-}
 
-extension BaseDeviceDataManager: DeviceManagerDelegate {
-    func deviceManager(_ manager: DeviceManager, recordAnalyticsEvent name: String, properties: [AnyHashable: Any]?) {
+    nonisolated func deviceManager(_ manager: DeviceManager, recordAnalyticsEvent name: String, properties: [AnyHashable: Any]?) {
         // OmnipodKit reports "Pod Paired" and "Pod Ended" (lifetimeHours from the pod's own clock,
         // reason = fault / deactivated / discarded, faultCode) through this hook; LoopKit's default
         // implementation drops them. One line per event, keys sorted so the format is stable.
@@ -1242,7 +1255,7 @@ extension BaseDeviceDataManager: DeviceManagerDelegate {
         debug(.deviceManager, "Device analytics [\(manager.pluginIdentifier)] \(name): \(kv)")
     }
 
-    func deviceManager(
+    nonisolated func deviceManager(
         _: LoopKit.DeviceManager,
         logEventForDeviceIdentifier deviceIdentifier: String?,
         type: LoopKit.DeviceLogEntryType,
@@ -1254,13 +1267,11 @@ extension BaseDeviceDataManager: DeviceManagerDelegate {
     }
 }
 
-// MARK: - CGMManagerDelegate
+// MARK: - CGMManagerDelegate (reached through DeviceDelegate)
 
-extension BaseDeviceDataManager: CGMManagerDelegate {
-    func startDateToFilterNewData(for _: CGMManager) -> Date? {
-        dispatchPrecondition(condition: .onQueue(processQueue))
-
-        return latestCgmReadingDate.value
+extension BaseDeviceDataManager {
+    nonisolated func startDateToFilterNewData(for _: CGMManager) -> Date? {
+        latestCgmReadingDate.value
 //            .map { $0.addingTimeInterval(-10.minutes.timeInterval) } // additional time to calculate directions
     }
 
@@ -1268,6 +1279,10 @@ extension BaseDeviceDataManager: CGMManagerDelegate {
         dispatchPrecondition(condition: .onQueue(processQueue))
         debug(.deviceManager, "CGM Manager with identifier \(manager.pluginIdentifier) wants deletion")
 
+        guard manager === cgmManager else {
+            debug(.deviceManager, "CGM manager '\(manager.pluginIdentifier)' is not the current one: nothing to delete")
+            return
+        }
         if let cgmManagerUI = cgmManager as? CGMManagerUI {
             removeDisplayGlucoseUnitObserver(cgmManagerUI)
         }
@@ -1275,16 +1290,23 @@ extension BaseDeviceDataManager: CGMManagerDelegate {
         displayGlucoseUnitObservers.cleanupDeallocatedElements()
     }
 
-    func cgmManager(_: CGMManager, hasNew readingResult: CGMReadingResult) {
+    /// Only starts the work: the CGM manager awaits this call before its next one.
+    func cgmManager(_ manager: CGMManager, hasNew readingResult: CGMReadingResult) {
         dispatchPrecondition(condition: .onQueue(processQueue))
         debug(.deviceManager, "hasNew readingResult: \(readingResult)")
+        guard manager === cgmManager else {
+            debug(.deviceManager, "Reading from CGM manager '\(manager.pluginIdentifier)', which is not the current one: ignored")
+            return
+        }
         processCGMReadingResultAndLoop(readingResult: readingResult, forceRecommendLoop: false)
         // display only: a reading may come with a new session start (Dexcom) and no state update
         dispatchCgmStatus()
         refreshPumpStatusHighlight()
     }
 
-    func cgmManager(_: LoopKit.CGMManager, hasNew events: [PersistedCgmEvent]) {
+    func cgmManager(_ manager: LoopKit.CGMManager, hasNew events: [PersistedCgmEvent]) {
+        dispatchPrecondition(condition: .onQueue(processQueue))
+        guard manager === cgmManager else { return }
         for event in events {
             if event.type == .sensorStart {
                 // libre manager emits sensorStart when it detects a new sensor
@@ -1298,18 +1320,25 @@ extension BaseDeviceDataManager: CGMManagerDelegate {
 
     func cgmManagerDidUpdateState(_ manager: CGMManager) {
         dispatchPrecondition(condition: .onQueue(processQueue))
+        // a removed CGM's late call must not save its state: it would be restored at the next launch
+        guard manager === cgmManager else {
+            debug(.deviceManager, "State of CGM manager '\(manager.pluginIdentifier)', which is not the current one: ignored")
+            return
+        }
         rawCGMManager = manager.rawValue
         // display only: the name and the onboarded flag are part of the manager's state too
         dispatchCgmInfo()
         dispatchCgmStatus()
     }
 
-    func credentialStoragePrefix(for _: CGMManager) -> String {
+    nonisolated func credentialStoragePrefix(for _: CGMManager) -> String {
         // return string unique to this instance of the CGMManager
         UUID().uuidString
     }
 
-    func cgmManager(_: CGMManager, didUpdate _: CGMManagerStatus) {
+    func cgmManager(_ manager: CGMManager, didUpdate _: CGMManagerStatus) {
+        dispatchPrecondition(condition: .onQueue(processQueue))
+        guard manager === cgmManager else { return }
         // display only
         dispatchCgmStatus()
     }
@@ -1320,7 +1349,7 @@ extension BaseDeviceDataManager: CGMManagerDelegate {
 extension BaseDeviceDataManager {
     /// Must only ever be reached from a real user gesture, never automatically when an alert arrives:
     /// on a pod this is what stops the physical beeping.
-    func acknowledgeDeviceAlert(_ identity: AlertIdentity, recordIdentifier: String? = nil) async {
+    nonisolated func acknowledgeDeviceAlert(_ identity: AlertIdentity, recordIdentifier: String? = nil) async {
         // Captured before the device is told, and never re-read afterwards: an Omnipod round trip takes
         // seconds, and the device may re-issue the same alert while it is in flight. Only what the user
         // could have seen when they answered is acknowledged - a record issued after this point keeps
@@ -1340,7 +1369,7 @@ extension BaseDeviceDataManager {
         )
     }
 
-    func acknowledgeAllDeviceAlerts() async {
+    nonisolated func acknowledgeAllDeviceAlerts() async {
         // `outstandingAlerts()` also returns already-acknowledged repeating alerts; skip those so we
         // don't re-send acknowledgements the device has already received (same gate as the badge).
         let unacknowledged = await deviceAlertManager.outstandingAlerts().filter { $0.acknowledgedDate == nil }
@@ -1356,7 +1385,7 @@ extension BaseDeviceDataManager {
         }
     }
 
-    private func acknowledgeDeviceAlert(
+    private nonisolated func acknowledgeDeviceAlert(
         _ identity: AlertIdentity,
         recordIdentifiers: [String],
         recordIdentifier: String?
@@ -1370,7 +1399,7 @@ extension BaseDeviceDataManager {
         )
     }
 
-    private func tellDeviceAlertWasAcknowledged(_ identity: AlertIdentity) async -> Error? {
+    private nonisolated func tellDeviceAlertWasAcknowledged(_ identity: AlertIdentity) async -> Error? {
         var alertResponder: AlertResponder?
         if let pumpManager = pumpManager, identity.managerIdentifier == pumpManager.pluginIdentifier {
             alertResponder = pumpManager
@@ -1388,41 +1417,12 @@ extension BaseDeviceDataManager {
             return nil
         }
 
-        // protect against the completion being called more than once
-        let once = AcknowledgementOnce()
-        return await withCheckedContinuation { continuation in
-            once.arm(continuation)
-            alertResponder.acknowledgeAlert(alertIdentifier: identity.alertIdentifier) { error in
-                guard once.finish(error) else {
-                    warning(
-                        .deviceManager,
-                        "Duplicate acknowledgement completion for alert [\(identity.managerIdentifier)/\(identity.alertIdentifier)], ignored (error: \(error?.localizedDescription ?? "none"))"
-                    )
-                    return
-                }
-            }
+        do {
+            try await alertResponder.acknowledgeAlert(alertIdentifier: identity.alertIdentifier)
+            return nil
+        } catch {
+            return error
         }
-    }
-}
-
-/// Resumes an acknowledgement continuation exactly once, whichever thread gets there first.
-private final class AcknowledgementOnce: @unchecked Sendable {
-    private let lock = NSLock(label: "acknowledgeDeviceAlert")
-    private var continuation: CheckedContinuation<Error?, Never>?
-
-    func arm(_ continuation: CheckedContinuation<Error?, Never>) {
-        lock.perform { self.continuation = continuation }
-    }
-
-    /// Returns `true` if this call resumed the continuation, `false` if a previous call already did.
-    func finish(_ error: Error?) -> Bool {
-        let continuation: CheckedContinuation<Error?, Never>? = lock.perform {
-            defer { self.continuation = nil }
-            return self.continuation
-        }
-        guard let continuation else { return false }
-        continuation.resume(returning: error)
-        return true
     }
 }
 
@@ -1431,23 +1431,24 @@ extension BaseDeviceDataManager {
         pumpManager?.setMustProvideBLEHeartbeat(pumpManagerMustProvideBLEHeartbeat)
     }
 
-    func cgmInfo() -> GlucoseSourceInfo? {
+    nonisolated func cgmInfo() -> GlucoseSourceInfo? {
         guard let cgmManager = self.cgmManager else { return nil }
         return KnownPlugins.cgmInfo(for: cgmManager)
     }
 }
 
-// MARK: - CGMManagerOnboardingDelegate
+// MARK: - CGMManagerOnboardingDelegate (reached through DeviceDelegate)
 
-extension BaseDeviceDataManager: CGMManagerOnboardingDelegate {
-    func cgmManagerOnboarding(didCreateCGMManager cgmManager: CGMManagerUI) {
-        processQueue.async {
+extension BaseDeviceDataManager {
+    nonisolated func cgmManagerOnboarding(didCreateCGMManager cgmManager: CGMManagerUI) {
+        nonisolated(unsafe) let cgmManager = cgmManager
+        onQueue {
             debug(.deviceManager, "CGM manager with identifier '\(cgmManager.pluginIdentifier)' created")
-            self.setCgmManager(cgmManager)
+            $0.setCgmManager(cgmManager)
         }
     }
 
-    func cgmManagerOnboarding(didOnboardCGMManager cgmManager: CGMManagerUI) {
+    nonisolated func cgmManagerOnboarding(didOnboardCGMManager cgmManager: CGMManagerUI) {
         precondition(cgmManager.isOnboarded)
         debug(.deviceManager, "CGM manager with identifier '\(cgmManager.pluginIdentifier)' onboarded")
 
@@ -1455,52 +1456,28 @@ extension BaseDeviceDataManager: CGMManagerOnboardingDelegate {
     }
 }
 
-// MARK: - PumpManagerOnboardingDelegate
+// MARK: - PumpManagerOnboardingDelegate (reached through DeviceDelegate)
 
-extension BaseDeviceDataManager: PumpManagerOnboardingDelegate {
-    func pumpManagerOnboarding(didCreatePumpManager pumpManager: PumpManagerUI) {
-        processQueue.async {
+extension BaseDeviceDataManager {
+    nonisolated func pumpManagerOnboarding(didCreatePumpManager pumpManager: PumpManagerUI) {
+        nonisolated(unsafe) let pumpManager = pumpManager
+        onQueue {
             debug(.deviceManager, "Pump manager with identifier '\(pumpManager.pluginIdentifier)' created")
-            self.setPumpManager(pumpManager)
+            $0.setPumpManager(pumpManager)
             if let insulinType = pumpManager.status.insulinType {
-                Task {
-                    await self.settingsManager.updateInsulinCurve(insulinType)
+                Task { [settingsManager = $0.settingsManager] in
+                    await settingsManager.updateInsulinCurve(insulinType)
                 }
             }
         }
     }
 
-    func pumpManagerOnboarding(didOnboardPumpManager pumpManager: PumpManagerUI) {
+    nonisolated func pumpManagerOnboarding(didOnboardPumpManager pumpManager: PumpManagerUI) {
         precondition(pumpManager.isOnboarded)
         debug(.deviceManager, "Pump manager with identifier '\(pumpManager.pluginIdentifier)' onboarded")
 
         refreshDeviceData()
     }
-
-    func pumpManagerOnboarding(didPauseOnboarding _: PumpManagerUI) {}
-}
-
-// MARK: - PersistedAlertStore
-
-extension BaseDeviceDataManager: PersistedAlertStore {
-    // none of the device managers ever calls any of these functions ¯\_(ツ)_/¯
-
-    func doesIssuedAlertExist(identifier _: Alert.Identifier, completion: @escaping (Result<Bool, Error>) -> Void) {
-        completion(.success(false))
-    }
-
-    func lookupAllUnretracted(managerIdentifier _: String, completion: @escaping (Result<[PersistedAlert], Error>) -> Void) {
-        completion(.success([]))
-    }
-
-    func lookupAllUnacknowledgedUnretracted(
-        managerIdentifier _: String,
-        completion: @escaping (Result<[PersistedAlert], Error>) -> Void
-    ) {
-        completion(.success([]))
-    }
-
-    func recordRetractedAlert(_: Alert, at _: Date) {}
 }
 
 private extension BaseDeviceDataManager {
@@ -1512,6 +1489,7 @@ private extension BaseDeviceDataManager {
 
         let info = PumpDisplayInfo(
             identifier: pumpManager.pluginIdentifier,
+            kind: KnownPlugins.headerPump(for: pumpManager),
             name: pumpManager.localizedTitle,
             isOnboarded: pumpManager.isOnboarded,
             image: pumpManager.smallImage,
@@ -1589,7 +1567,7 @@ private extension BaseDeviceDataManager {
             shouldUploadGlucose: cgmManager.shouldSyncToRemoteService || ConfigOverrides.allowUploadsFromNightscoutCGM,
             oneMinuteReadings: KnownPlugins.isOneMinuteReadingsEnabled(for: cgmManager),
             // here, not in CgmDisplayInfo: the G7 lifetime (10 vs 15 days) is known only after the sensor connects
-            sensorDays: KnownPlugins.cgmExpirationByPluginIdentifier(cgmManager)
+            sensorDays: KnownPlugins.cgmSensorLifetime(cgmManager)
         )
 
         appCoordinator.setCgmStatus(status)
@@ -1601,8 +1579,7 @@ private extension BaseDeviceDataManager {
         updatePumpManagerBLEHeartbeatPreference()
 
         if let cgmManager {
-            cgmManager.cgmManagerDelegate = self
-            cgmManager.delegateQueue = processQueue
+            cgmManager.cgmManagerDelegate = deviceDelegate
 
             if let cgmManagerUI = cgmManager as? CGMManagerUI {
                 addDisplayGlucoseUnitObserver(cgmManagerUI)
@@ -1619,8 +1596,7 @@ private extension BaseDeviceDataManager {
         updatePumpManagerBLEHeartbeatPreference()
 
         if let pumpManager {
-            pumpManager.pumpManagerDelegate = self
-            pumpManager.delegateQueue = processQueue
+            pumpManager.pumpManagerDelegate = deviceDelegate
         }
         dispatchPumpInfo()
         dispatchPumpStatus()
@@ -1628,7 +1604,7 @@ private extension BaseDeviceDataManager {
 }
 
 extension BaseDeviceDataManager {
-    func enactTempBasal(unitsPerHour: Decimal, for duration: TimeInterval, concentration: Double) async throws {
+    nonisolated func enactTempBasal(unitsPerHour: Decimal, for duration: TimeInterval, concentration: Double) async throws {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
@@ -1637,11 +1613,16 @@ extension BaseDeviceDataManager {
             let unitsPerHourAdjustedForConcentrationAndRounded = pump
                 .roundToSupportedBasalRate(unitsPerHour: unitsPerHourAdjustedForConcentration)
 
-            pump.enactTempBasal(unitsPerHour: unitsPerHourAdjustedForConcentrationAndRounded, for: duration) { error in
+            let doseId = UUID()
+            pump.enactTempBasal(
+                doseId: doseId,
+                unitsPerHour: unitsPerHourAdjustedForConcentrationAndRounded,
+                for: duration
+            ) { error in
                 if let error = error {
                     debug(
                         .apsManager,
-                        "Temp basal failed: \(unitsPerHour) (adjusted: \(unitsPerHourAdjustedForConcentrationAndRounded)) for: \(duration) - \(error.localizedDescription)"
+                        "Temp basal failed: \(unitsPerHour) (adjusted: \(unitsPerHourAdjustedForConcentrationAndRounded)) for: \(duration), dose \(doseId) - \(error.localizedDescription)"
                     )
                     self.recordCommandFailure(
                         .tempBasal(unitsPerHour: unitsPerHour, duration: duration),
@@ -1651,7 +1632,7 @@ extension BaseDeviceDataManager {
                 } else {
                     debug(
                         .apsManager,
-                        "Temp basal succeeded: \(unitsPerHour) (adjusted: \(unitsPerHourAdjustedForConcentrationAndRounded)) for: \(duration)"
+                        "Temp basal succeeded: \(unitsPerHour) (adjusted: \(unitsPerHourAdjustedForConcentrationAndRounded)) for: \(duration), dose \(doseId)"
                     )
                     continuation.resume()
                 }
@@ -1659,7 +1640,7 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func enactBolus(units: Decimal, automatic: Bool, concentration: Double) async throws -> Decimal {
+    nonisolated func enactBolus(units: Decimal, automatic: Bool, concentration: Double) async throws -> Decimal {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
@@ -1680,19 +1661,27 @@ extension BaseDeviceDataManager {
             concentration: concentration
         )
 
+        let doseId = UUID()
         return try await withCheckedThrowingContinuation { continuation in
-            pump.enactBolus(units: unitsAdjustedForConcentrationAndRounded, activationType: automaticValue) { error in
+            pump.enactBolus(
+                doseId: doseId,
+                units: unitsAdjustedForConcentrationAndRounded,
+                activationType: automaticValue
+            ) { error in
                 // the pump has answered: .initiating is over for this request
                 self.lastRequestedBolusAmount.value = nil
                 if let error = error {
                     debug(
                         .apsManager,
-                        "bolus failed: \(units) (adjusted: \(unitsAdjustedForConcentrationAndRounded)) - \(error.localizedDescription)"
+                        "bolus failed: \(units) (adjusted: \(unitsAdjustedForConcentrationAndRounded)), dose \(doseId) - \(error.localizedDescription)"
                     )
                     self.recordCommandFailure(.bolus(units: units, automatic: automatic), error: error)
                     continuation.resume(throwing: APSError.pumpError(error))
                 } else {
-                    debug(.apsManager, "bolus started: \(units) (adjusted: \(unitsAdjustedForConcentrationAndRounded))")
+                    debug(
+                        .apsManager,
+                        "bolus started: \(units) (adjusted: \(unitsAdjustedForConcentrationAndRounded)), dose \(doseId)"
+                    )
                     let enactedAmount = DoseEntry.fromDeviceUnits(
                         unitsAdjustedForConcentrationAndRounded,
                         concentration: concentration
@@ -1703,7 +1692,7 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func cancelBolus() async throws {
+    nonisolated func cancelBolus() async throws {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
@@ -1722,7 +1711,7 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func suspendDelivery() async throws {
+    nonisolated func suspendDelivery() async throws {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
@@ -1738,7 +1727,7 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func resumeDelivery() async throws {
+    nonisolated func resumeDelivery() async throws {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
@@ -1754,21 +1743,21 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func roundBolus(amount: Decimal, maxBolus: Decimal) -> Decimal {
+    nonisolated func roundBolus(amount: Decimal, maxBolus: Decimal) -> Decimal {
         guard let pump = pumpManager else { return amount }
         let rounded = Decimal(pump.roundToSupportedBolusVolume(units: Double(amount)))
         let maxBolus = Decimal(pump.roundToSupportedBolusVolume(units: Double(maxBolus)))
         return min(rounded, maxBolus)
     }
 
-    func roundToSupportedBasalRate(unitsPerHour: Double) throws -> Double {
+    nonisolated func roundToSupportedBasalRate(unitsPerHour: Double) throws -> Double {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
         return pump.roundToSupportedBasalRate(unitsPerHour: unitsPerHour)
     }
 
-    func currentTempBasal(concentration: Double) throws -> TempBasal {
+    nonisolated func currentTempBasal(concentration: Double) throws -> TempBasal {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
@@ -1792,14 +1781,17 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func createBolusProgressReporter(reportingOn dispatchQueue: DispatchQueue) throws -> DoseProgressReporter? {
+    nonisolated func createBolusProgressReporter(reportingOn dispatchQueue: DispatchQueue) throws -> DoseProgressReporter? {
         guard let pump = pumpManager else {
             throw APSError.pumpNotConfigured
         }
         return pump.createBolusProgressReporter(reportingOn: dispatchQueue)
     }
 
-    func syncBasalRateSchedule(items basals: [BasalProfileEntry], concentration: Double) async throws -> [BasalProfileEntry]? {
+    nonisolated func syncBasalRateSchedule(
+        items basals: [BasalProfileEntry],
+        concentration: Double
+    ) async throws -> [BasalProfileEntry]? {
         guard let pump = pumpManager else { return nil }
 
         let scheduleItems = basals.map { $0.toLoopKit(concentration: concentration) }
@@ -1820,11 +1812,13 @@ extension BaseDeviceDataManager {
         }
     }
 
-    func syncDeliveryLimits(pumpSettings: PumpSettings) async throws -> (maximumBolus: Double?, maximumBasalRate: Double?)? {
+    nonisolated func syncDeliveryLimits(pumpSettings: PumpSettings) async throws
+        -> (maximumBolus: Double?, maximumBasalRate: Double?)?
+    {
         guard let pump = pumpManager else { return nil }
         let limits = DeliveryLimits(
-            maximumBasalRate: HKQuantity(unit: .internationalUnitsPerHour, doubleValue: Double(pumpSettings.maxBasal)),
-            maximumBolus: HKQuantity(unit: .internationalUnit(), doubleValue: Double(pumpSettings.maxBolus))
+            maximumBasalRate: LoopQuantity(unit: .internationalUnitsPerHour, doubleValue: Double(pumpSettings.maxBasal)),
+            maximumBolus: LoopQuantity(unit: .internationalUnit, doubleValue: Double(pumpSettings.maxBolus))
         )
         return try await withCheckedThrowingContinuation { continuation in
             pump.syncDeliveryLimits(limits: limits) { result in
@@ -1834,7 +1828,7 @@ extension BaseDeviceDataManager {
                     // Example: Dana pumps don't allow to set these limits, only to fetch them
                     // This will ensure we always have the correct values stored
                     let settings = (
-                        maximumBolus: actual.maximumBolus?.doubleValue(for: .internationalUnit()),
+                        maximumBolus: actual.maximumBolus?.doubleValue(for: .internationalUnit),
                         maximumBasalRate: actual.maximumBasalRate?.doubleValue(for: .internationalUnitsPerHour)
                     )
 
@@ -1847,7 +1841,10 @@ extension BaseDeviceDataManager {
         }
     }
 
-    private func pumpStatus(for pumpManager: PumpManagerUI, status pumpManagerStatus: PumpManagerStatus) -> PumpDisplayStatus? {
+    private nonisolated func pumpStatus(
+        for pumpManager: PumpManagerUI,
+        status pumpManagerStatus: PumpManagerStatus
+    ) -> PumpDisplayStatus? {
         let batteryPercent = Int((pumpManagerStatus.pumpBatteryChargeRemaining ?? 1) * 100)
         let battery = Battery(
             percent: batteryPercent,
@@ -1864,13 +1861,15 @@ extension BaseDeviceDataManager {
 
         return PumpDisplayStatus(
             status: statusType,
-            reservoir: lastKnownReservoir,
+            reservoir: KnownPlugins.pumpReservoir(pumpManagerStatus, of: pumpManager),
             statusHighlight: highlight?.message,
             highlight: highlight,
             timeZone: pumpManagerStatus.timeZone,
             battery: battery,
             deliveryIsUncertain: pumpManagerStatus.deliveryIsUncertain,
             isSuspended: isSuspended,
+            isInoperable: pumpManagerStatus.basalDeliveryState == .pumpInoperable || pumpManager.isInoperable,
+            inoperableDescription: pumpManager.localizedInoperableDescription,
             tempBasal: TempBasalDisplay(basalDeliveryState: pumpManagerStatus.basalDeliveryState),
             isBolusing: isBolusing,
             supportedBasalRates: pumpManager.supportedBasalRates,
@@ -1888,9 +1887,247 @@ extension BaseDeviceDataManager {
         appCoordinator.setPumpStatus(pumpStatus(for: pumpManager, status: pumpManager.status))
     }
 
-    func currentPumpStatus() -> PumpDisplayStatus? {
+    nonisolated func currentPumpStatus() -> PumpDisplayStatus? {
         guard let pumpManager else { return nil }
         return pumpStatus(for: pumpManager, status: pumpManager.status)
+    }
+}
+
+// MARK: - DeviceDelegate
+
+/// The device managers' delegate. LoopKit's delegate protocols refine main-actor protocols (`PersistedAlertStore`,
+/// the onboarding delegates) that an actor cannot adopt: this object adopts them and hands each call to the
+/// device data manager. Awaited calls run there on the process queue; none of them awaits the main actor or the loop.
+///
+/// LoopKit's manager and value types are not Sendable. The drivers call their delegate from their own queues and
+/// expect it to be callable from any thread, so the values are handed to the manager as `nonisolated(unsafe)`.
+private final class DeviceDelegate: @unchecked Sendable {
+    /// Set once, in the manager's init, before any device or screen holds this object.
+    weak var manager: BaseDeviceDataManager?
+
+    private struct ManagerGone: Error {}
+}
+
+extension DeviceDelegate: PumpManagerDelegate {
+    func pumpManagerBLEHeartbeatDidFire(_ pumpManager: PumpManager) async {
+        nonisolated(unsafe) let pumpManager = pumpManager
+        await manager?.pumpManagerBLEHeartbeatDidFire(pumpManager)
+    }
+
+    func pumpManagerMustProvideBLEHeartbeat(_ pumpManager: PumpManager) async -> Bool {
+        manager?.pumpManagerMustProvideBLEHeartbeat(pumpManager) ?? true
+    }
+
+    func pumpManagerWantsDeletion(_ pumpManager: PumpManager) async {
+        nonisolated(unsafe) let pumpManager = pumpManager
+        await manager?.pumpManagerWantsDeletion(pumpManager)
+    }
+
+    func pumpManagerPumpWasReplaced(_ pumpManager: PumpManager) async {
+        manager?.pumpManagerPumpWasReplaced(pumpManager)
+    }
+
+    func pumpManager(
+        _ pumpManager: PumpManager,
+        didUpdatePumpRecordsBasalProfileStartEvents pumpRecordsBasalProfileStartEvents: Bool
+    ) async {
+        manager?.pumpManager(pumpManager, didUpdatePumpRecordsBasalProfileStartEvents: pumpRecordsBasalProfileStartEvents)
+    }
+
+    func pumpManager(_ pumpManager: PumpManager, didError error: PumpManagerError) async {
+        manager?.pumpManager(pumpManager, didError: error)
+    }
+
+    func pumpManager(
+        _ pumpManager: PumpManager,
+        hasNewPumpEvents events: [NewPumpEvent],
+        lastReconciliation: Date?,
+        replacePendingEvents: Bool
+    ) async throws {
+        guard let manager else { throw ManagerGone() }
+        nonisolated(unsafe) let pumpManager = pumpManager
+        let started = ContinuousClock.now
+        defer {
+            let elapsed = ContinuousClock.now - started
+            if elapsed > .seconds(1) {
+                warning(.deviceManager, "Storing \(events.count) pump events held the pump manager for \(elapsed)")
+            }
+        }
+        try await manager.pumpManager(
+            pumpManager,
+            hasNewPumpEvents: events,
+            lastReconciliation: lastReconciliation,
+            replacePendingEvents: replacePendingEvents
+        )
+    }
+
+    func pumpManager(
+        _ pumpManager: PumpManager,
+        didReadReservoirValue units: Double,
+        at date: Date
+    ) async throws -> (newValue: ReservoirValue, lastValue: ReservoirValue?, areStoredValuesContinuous: Bool) {
+        guard let manager else { throw ManagerGone() }
+        nonisolated(unsafe) let pumpManager = pumpManager
+        await manager.pumpManager(pumpManager, didReadReservoirValue: units, at: date)
+        return (
+            newValue: Reservoir(startDate: Date(), unitVolume: units),
+            lastValue: nil,
+            areStoredValuesContinuous: true
+        )
+    }
+
+    func pumpManager(_ pumpManager: PumpManager, didAdjustPumpClockBy adjustment: TimeInterval) async {
+        manager?.pumpManager(pumpManager, didAdjustPumpClockBy: adjustment)
+    }
+
+    func pumpManagerDidUpdateState(_ pumpManager: PumpManager) async {
+        nonisolated(unsafe) let pumpManager = pumpManager
+        await manager?.pumpManagerDidUpdateState(pumpManager)
+    }
+
+    func pumpManager(_: PumpManager, didRequestBasalRateScheduleChange _: BasalRateSchedule) async throws {
+        // TODO: [loopkit] should we do anything here?
+        // from loop:
+        // saveUpdatedBasalRateSchedule(basalRateSchedule)
+    }
+
+    func startDateToFilterNewPumpEvents(for pumpManager: PumpManager) async -> Date {
+        manager?.startDateToFilterNewPumpEvents(for: pumpManager) ?? Date().subtractingTimeInterval(.hours(2))
+    }
+
+    var detectedSystemTimeOffset: TimeInterval {
+        // TODO: [loopkit] loop has this:
+        // trustedTimeChecker.detectedSystemTimeOffset
+        // but is it even used by any real device manager?
+        0
+    }
+
+    nonisolated var automaticDosingEnabled: Bool {
+        // none of the actual pump plugins seem to even read this var
+        true
+    }
+
+    nonisolated var automatedTreatmentState: AutomatedTreatmentState? { nil }
+
+    /// Synchronous, from any thread. The pump managers send it from inside their delegate chain, so it is queued
+    /// in order with the awaited calls.
+    func pumpManager(_ pumpManager: PumpManager, didUpdate status: PumpManagerStatus, oldStatus: PumpManagerStatus) {
+        nonisolated(unsafe) let pumpManager = pumpManager
+        nonisolated(unsafe) let status = status
+        nonisolated(unsafe) let oldStatus = oldStatus
+        manager?.onQueue { $0.pumpManager(pumpManager, didUpdate: status, oldStatus: oldStatus) }
+    }
+}
+
+extension DeviceDelegate: CGMManagerDelegate {
+    func startDateToFilterNewData(for cgmManager: CGMManager) async -> Date? {
+        manager?.startDateToFilterNewData(for: cgmManager)
+    }
+
+    func cgmManager(_ cgmManager: CGMManager, hasNew readingResult: CGMReadingResult) async {
+        nonisolated(unsafe) let cgmManager = cgmManager
+        nonisolated(unsafe) let readingResult = readingResult
+        await manager?.cgmManager(cgmManager, hasNew: readingResult)
+    }
+
+    func cgmManager(_ cgmManager: CGMManager, hasNew events: [PersistedCgmEvent]) async {
+        nonisolated(unsafe) let cgmManager = cgmManager
+        nonisolated(unsafe) let events = events
+        await manager?.cgmManager(cgmManager, hasNew: events)
+    }
+
+    func cgmManagerWantsDeletion(_ cgmManager: CGMManager) async {
+        nonisolated(unsafe) let cgmManager = cgmManager
+        await manager?.cgmManagerWantsDeletion(cgmManager)
+    }
+
+    func cgmManagerDidUpdateState(_ cgmManager: CGMManager) async {
+        nonisolated(unsafe) let cgmManager = cgmManager
+        await manager?.cgmManagerDidUpdateState(cgmManager)
+    }
+
+    func credentialStoragePrefix(for cgmManager: CGMManager) -> String {
+        manager?.credentialStoragePrefix(for: cgmManager) ?? UUID().uuidString
+    }
+
+    /// Display only: order does not matter.
+    func cgmManager(_ cgmManager: CGMManager, didUpdate status: CGMManagerStatus) {
+        nonisolated(unsafe) let cgmManager = cgmManager
+        nonisolated(unsafe) let status = status
+        manager?.onQueue { $0.cgmManager(cgmManager, didUpdate: status) }
+    }
+}
+
+// shared by the pump and CGM delegate protocols
+extension DeviceDelegate {
+    nonisolated func issueAlert(_ alert: Alert) {
+        manager?.issueAlert(alert)
+    }
+
+    nonisolated func retractAlert(identifier: Alert.Identifier) {
+        manager?.retractAlert(identifier: identifier)
+    }
+
+    func deviceManager(_ deviceManager: DeviceManager, recordAnalyticsEvent name: String, properties: [AnyHashable: Any]?) {
+        manager?.deviceManager(deviceManager, recordAnalyticsEvent: name, properties: properties)
+    }
+
+    func deviceManager(
+        _ deviceManager: DeviceManager,
+        logEventForDeviceIdentifier deviceIdentifier: String?,
+        type: DeviceLogEntryType,
+        message: String,
+        completion: ((Error?) -> Void)?
+    ) {
+        guard let manager else {
+            completion?(nil)
+            return
+        }
+        manager.deviceManager(
+            deviceManager,
+            logEventForDeviceIdentifier: deviceIdentifier,
+            type: type,
+            message: message,
+            completion: completion
+        )
+    }
+
+    // PersistedAlertStore: none of the device managers ever calls any of these functions ¯\_(ツ)_/¯
+
+    nonisolated func doesIssuedAlertExist(identifier _: Alert.Identifier) async throws -> Bool {
+        false
+    }
+
+    nonisolated func lookupAllUnretracted(managerIdentifier _: String) async throws -> [PersistedAlert] {
+        []
+    }
+
+    nonisolated func lookupAllUnacknowledgedUnretracted(managerIdentifier _: String) async throws -> [PersistedAlert] {
+        []
+    }
+
+    nonisolated func recordRetractedAlert(_: Alert, at _: Date) async throws {}
+}
+
+extension DeviceDelegate: PumpManagerOnboardingDelegate {
+    func pumpManagerOnboarding(didCreatePumpManager pumpManager: PumpManagerUI) {
+        manager?.pumpManagerOnboarding(didCreatePumpManager: pumpManager)
+    }
+
+    func pumpManagerOnboarding(didOnboardPumpManager pumpManager: PumpManagerUI) {
+        manager?.pumpManagerOnboarding(didOnboardPumpManager: pumpManager)
+    }
+
+    func pumpManagerOnboarding(didPauseOnboarding _: PumpManagerUI) {}
+}
+
+extension DeviceDelegate: CGMManagerOnboardingDelegate {
+    func cgmManagerOnboarding(didCreateCGMManager cgmManager: CGMManagerUI) {
+        manager?.cgmManagerOnboarding(didCreateCGMManager: cgmManager)
+    }
+
+    func cgmManagerOnboarding(didOnboardCGMManager cgmManager: CGMManagerUI) {
+        manager?.cgmManagerOnboarding(didOnboardCGMManager: cgmManager)
     }
 }
 
@@ -1903,14 +2140,6 @@ private final class ManagerBox<T>: @unchecked Sendable {
     init(_ value: T) { locked = Locked(value) }
     var value: T { get { locked.value } set { locked.value = newValue } }
     @discardableResult func mutate(_ body: (inout T) -> Void) -> T { locked.mutate(body) }
-}
-
-// A Sendable wrapper around an unsendable LoopKit's type.
-// Values inside this wrapper MUST be accessed/modified EXCLUSIVELY on the DeviceDataManager's process queue
-private final class SendableVar<T>: @unchecked Sendable {
-    private var value_: T
-    init(_ value: T) { value_ = value }
-    var value: T { get { value_ } set { value_ = newValue } }
 }
 
 /// used to describe what failed in a recorded `LoopEvent`

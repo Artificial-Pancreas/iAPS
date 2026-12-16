@@ -330,8 +330,18 @@ actor BaseAPSManager: APSManager, LifetimeOwner, AppService {
     }
 
     private func verifyStatus() async -> Error? {
-        guard let status = deviceDataManager.currentPumpStatus() else {
+        Self.statusError(deviceDataManager.currentPumpStatus())
+    }
+
+    /// Why no command may go to a pump in this status; nil when one may.
+    static func statusError(_ status: PumpDisplayStatus?) -> Error? {
+        guard let status else {
             return APSError.invalidPumpState(message: "Pump not set")
+        }
+
+        if status.isInoperable {
+            let message = NSLocalizedString("Pump inoperable", comment: "Pump error: the pump can't deliver insulin")
+            return APSError.invalidPumpState(message: status.inoperableDescription.map { message + ": " + $0 } ?? message)
         }
 
         if status.isBolusing {

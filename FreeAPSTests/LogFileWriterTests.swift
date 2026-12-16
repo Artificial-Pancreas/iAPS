@@ -492,9 +492,10 @@ final class HomePumpElementTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
-    private func info(_ identifier: String, onboarded: Bool = true, expiresAt: Date? = nil) -> PumpDisplayInfo {
+    private func info(_ kind: HeaderPump, onboarded: Bool = true, expiresAt: Date? = nil) -> PumpDisplayInfo {
         PumpDisplayInfo(
-            identifier: identifier,
+            identifier: "an identifier the element must not read",
+            kind: kind,
             name: "a title the element must not read",
             isOnboarded: onboarded,
             image: nil,
@@ -523,6 +524,8 @@ final class HomePumpElementTests: XCTestCase {
             battery: Battery(percent: battery ?? 100, voltage: nil, string: .normal, display: battery != nil),
             deliveryIsUncertain: uncertain,
             isSuspended: suspended,
+            isInoperable: false,
+            inoperableDescription: nil,
             tempBasal: nil,
             isBolusing: false,
             supportedBasalRates: [],
@@ -547,16 +550,16 @@ final class HomePumpElementTests: XCTestCase {
     }
 
     func testPumpNotOnboarded() {
-        XCTAssertEqual(element(info("Dana", onboarded: false), status()), .reconnect)
+        XCTAssertEqual(element(info(.dana, onboarded: false), status()), .reconnect)
     }
 
     func testPodAndPatchWithoutAnActiveOne() {
-        XCTAssertEqual(element(info("Omni"), status()), .noPod)
-        XCTAssertEqual(element(info("Medtrum"), status(highlight: .critical)), .noPatch)
+        XCTAssertEqual(element(info(.pod), status()), .noPod)
+        XCTAssertEqual(element(info(.medtrum), status(highlight: .critical)), .noPatch)
     }
 
     func testPod() {
-        let pod = device(info("Omni", expiresAt: now.addingTimeInterval(3600)), status(reservoir: .aboveThreshold))
+        let pod = device(info(.pod, expiresAt: now.addingTimeInterval(3600)), status(reservoir: .aboveThreshold))
         XCTAssertEqual(
             pod,
             PumpView.Device(
@@ -571,7 +574,7 @@ final class HomePumpElementTests: XCTestCase {
     }
 
     func testActivePatch() {
-        let patch = device(info("Medtrum", expiresAt: now.addingTimeInterval(86400)), status(reservoir: .units(150)))
+        let patch = device(info(.medtrum, expiresAt: now.addingTimeInterval(86400)), status(reservoir: .units(150)))
         XCTAssertEqual(
             patch,
             PumpView.Device(
@@ -586,15 +589,15 @@ final class HomePumpElementTests: XCTestCase {
     }
 
     func testExpiredPatchCountsUpFromItsExpiry() {
-        let patch = device(info("Medtrum", expiresAt: now.addingTimeInterval(-1800)), status())
+        let patch = device(info(.medtrum, expiresAt: now.addingTimeInterval(-1800)), status())
         XCTAssertEqual(patch?.lifetime, .expired(1800))
-        XCTAssertEqual(device(info("Medtrum", expiresAt: now), status())?.lifetime, .expired(0))
+        XCTAssertEqual(device(info(.medtrum, expiresAt: now), status())?.lifetime, .expired(0))
     }
 
     func testFaultedPatchIsNotANormalOne() {
         // its activation and so its expiry outlive the fault
         let patch = device(
-            info("Medtrum", expiresAt: now.addingTimeInterval(86400)),
+            info(.medtrum, expiresAt: now.addingTimeInterval(86400)),
             status(highlight: .critical, suspended: true)
         )
         XCTAssertEqual(patch?.state, .critical)
@@ -602,19 +605,19 @@ final class HomePumpElementTests: XCTestCase {
     }
 
     func testPumpsWithABatteryAndNoExpiry() {
-        for identifier in ["Dana", "Minimed500"] {
-            let pump = device(info(identifier), status(reservoir: .units(87), battery: 55))
+        for kind in [HeaderPump.dana, .medtronic] {
+            let pump = device(info(kind), status(reservoir: .units(87), battery: 55))
             XCTAssertEqual(pump?.batteryPercent, 55)
             XCTAssertNil(pump?.lifetime)
             XCTAssertEqual(pump?.reservoir, .units(87))
             XCTAssertEqual(pump?.state, .normal)
         }
-        XCTAssertEqual(device(info("Dana"), status())?.kind, .dana)
-        XCTAssertEqual(device(info("Minimed500"), status())?.kind, .medtronic)
+        XCTAssertEqual(device(info(.dana), status())?.kind, .dana)
+        XCTAssertEqual(device(info(.medtronic), status())?.kind, .medtronic)
     }
 
     func testSimulator() {
-        let simulator = device(info("MockPumpManager"), status(reservoir: .units(200), battery: 100))
+        let simulator = device(info(.other), status(reservoir: .units(200), battery: 100))
         XCTAssertEqual(
             simulator,
             PumpView.Device(
@@ -629,15 +632,15 @@ final class HomePumpElementTests: XCTestCase {
     }
 
     func testNoBatteryForAPumpThatReportsNoneNorForAPodOrPatch() {
-        XCTAssertNil(device(info("Minimed500"), status(battery: nil))?.batteryPercent)
-        XCTAssertNil(device(info("Omni", expiresAt: now.addingTimeInterval(60)), status(battery: 80))?.batteryPercent)
-        XCTAssertNil(device(info("Medtrum", expiresAt: now.addingTimeInterval(60)), status(battery: 80))?.batteryPercent)
+        XCTAssertNil(device(info(.medtronic), status(battery: nil))?.batteryPercent)
+        XCTAssertNil(device(info(.pod, expiresAt: now.addingTimeInterval(60)), status(battery: 80))?.batteryPercent)
+        XCTAssertNil(device(info(.medtrum, expiresAt: now.addingTimeInterval(60)), status(battery: 80))?.batteryPercent)
     }
 
     func testUnknownReservoirAndNoStatusYet() {
-        XCTAssertNil(device(info("Minimed500"), status(reservoir: nil))?.reservoir)
+        XCTAssertNil(device(info(.medtronic), status(reservoir: nil))?.reservoir)
         XCTAssertEqual(
-            device(info("Dana"), nil),
+            device(info(.dana), nil),
             PumpView.Device(
                 kind: .dana,
                 reservoir: nil,
@@ -661,8 +664,8 @@ final class HomePumpElementTests: XCTestCase {
 
     func testClockOffset() {
         let other = TimeZone(secondsFromGMT: 3600)!
-        XCTAssertEqual(device(info("Dana"), status(timeZone: other))?.clockOffset, true)
-        XCTAssertEqual(device(info("Dana"), status(timeZone: utc))?.clockOffset, false)
+        XCTAssertEqual(device(info(.dana), status(timeZone: other))?.clockOffset, true)
+        XCTAssertEqual(device(info(.dana), status(timeZone: utc))?.clockOffset, false)
     }
 
     func testEmptyPortion() {
@@ -684,14 +687,6 @@ final class HomePumpElementTests: XCTestCase {
         XCTAssertEqual(PumpView.batterySymbolLevel(percent: 60), 50)
         XCTAssertEqual(PumpView.batterySymbolLevel(percent: 40), 25)
         XCTAssertEqual(PumpView.batterySymbolLevel(percent: 0), 25)
-    }
-
-    func testPumpKindByPluginIdentifier() {
-        XCTAssertEqual(KnownPlugins.headerPump(pluginIdentifier: "Omni"), .pod)
-        XCTAssertEqual(KnownPlugins.headerPump(pluginIdentifier: "Medtrum"), .medtrum)
-        XCTAssertEqual(KnownPlugins.headerPump(pluginIdentifier: "Dana"), .dana)
-        XCTAssertEqual(KnownPlugins.headerPump(pluginIdentifier: "Minimed500"), .medtronic)
-        XCTAssertEqual(KnownPlugins.headerPump(pluginIdentifier: "MockPumpManager"), .other)
     }
 }
 
