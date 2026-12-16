@@ -86,6 +86,33 @@ final class BoostInputAssemblyTests: XCTestCase {
         XCTAssertTrue(try BoostInputAssembly.assemble(f.inputs, settings: allowing).boostActive)
     }
 
+    func testAnOverridesHighTargetClosesTheGateUnlessATempTargetIsSet() throws {
+        func gate(override target: Decimal, tempTarget: Double? = nil, settings s: BoostSettings = BoostSettings()) throws
+            -> String?
+        {
+            var f = BoostFixture()
+            f.dynamicVariables = BoostFixture.overrideVariables(percentage: 100, target: target)
+            if let tempTarget {
+                f.temptargetSet = true
+                f.minBG = tempTarget
+                f.maxBG = tempTarget
+            }
+            let a = try BoostInputAssembly.assemble(f.inputs, settings: s)
+            XCTAssertEqual(a.boostActive, a.gateClosedBy == nil)
+            return a.gateClosedBy
+        }
+        XCTAssertEqual(try gate(override: 150), "high override target")
+        XCTAssertNil(try gate(override: 99)) // at the normal target is not above it
+        XCTAssertNil(try gate(override: 0)) // no target
+        XCTAssertNil(try gate(override: 6)) // no target either
+        var allowing = settings
+        allowing.allowBoostWithHighTempTarget = true
+        XCTAssertNil(try gate(override: 150, settings: allowing))
+        // a temp target decides over the override's target, both ways
+        XCTAssertNil(try gate(override: 150, tempTarget: 90))
+        XCTAssertEqual(try gate(override: 90, tempTarget: 140), "high temp target")
+    }
+
     func testTargetsAreHeldToBoostsLimits() throws {
         var f = BoostFixture()
         f.dynamicVariables = BoostFixture.overrideVariables(percentage: 100, target: 70)

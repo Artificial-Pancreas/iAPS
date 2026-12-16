@@ -193,6 +193,45 @@ final class BoostEnvironmentTests: XCTestCase {
         let a = try BoostInputAssembly.assemble(f.inputs, settings: stepsOn)
         XCTAssertEqual(a.gateClosedBy, "high temp target")
         XCTAssertEqual(a.environment.profilePercent, 100)
+
+        // an override's high target, at 100%, closes it the same way
+        var o = BoostFixture()
+        o.dynamicVariables = BoostFixture.overrideVariables(percentage: 100, target: 150)
+        o.steps = counts(0, 0, 0, 100)
+        let byOverride = try BoostInputAssembly.assemble(o.inputs, settings: stepsOn)
+        XCTAssertEqual(byOverride.gateClosedBy, "high override target")
+        XCTAssertEqual(byOverride.environment.profilePercent, 100)
+        o.dynamicVariables = BoostFixture.overrideVariables(percentage: 100, target: 90)
+        XCTAssertEqual(try BoostInputAssembly.assemble(o.inputs, settings: stepsOn).environment.profilePercent, 130)
+    }
+
+    func testNoInactivityRaiseInTheRecoveryWindowOrOnTheCycleABoutEnds() throws {
+        var settings = stepsOn
+        settings.postExerciseEnabled = true
+        var f = BoostFixture()
+        f.steps = counts(0, 0, 0, 100)
+        let nowMs = Double(f.nowMs)
+        func percent(_ recovery: RecoveryState, _ s: BoostSettings) throws -> Double {
+            var env = BoostEnvironmentState()
+            env.recovery = recovery
+            return try BoostInputAssembly.assemble(f.inputs, settings: s, environment: env).environment.profilePercent
+        }
+        XCTAssertEqual(try percent(RecoveryState(), settings), 130)
+        // inside the window
+        XCTAssertEqual(try percent(RecoveryState(recoveryWindowEndMs: nowMs + 3_600_000), settings), 100)
+        // the cycle a bout ends, too short to open a window
+        let ended = RecoveryState(wasExerciseActive: true, exerciseStartMs: nowMs - 5 * 60000)
+        var env = BoostEnvironmentState()
+        env.recovery = ended
+        XCTAssertFalse(
+            try BoostInputAssembly.assemble(f.inputs, settings: settings, environment: env).environment
+                .inPostExerciseWindow
+        )
+        XCTAssertEqual(try percent(ended, settings), 100)
+        // after the window
+        XCTAssertEqual(try percent(RecoveryState(recoveryWindowEndMs: nowMs - 1), settings), 130)
+        // with recovery off the last window's state does not hold it
+        XCTAssertEqual(try percent(RecoveryState(recoveryWindowEndMs: nowMs + 3_600_000), stepsOn), 130)
     }
 
     func testNoActivityPercentUnderAnOverridePercentage() throws {
@@ -255,7 +294,7 @@ final class BoostEnvironmentTests: XCTestCase {
         f.steps = counts(0, 0, 0, 100)
         XCTAssertTrue(try BoostInputAssembly.assemble(f.inputs, settings: noLieIn).boostActive)
 
-        // steps in the window clear it for the morning
+        // steps in the window clear it for the morning, for every reader: the gate, night mode and the inactivity hold
         f.steps = counts(0, 0, 0, 300)
         a = try BoostInputAssembly.assemble(f.inputs, settings: stepsOn)
         XCTAssertTrue(a.boostActive)
@@ -263,9 +302,14 @@ final class BoostEnvironmentTests: XCTestCase {
         f.clock = BoostFixture.at(hour: 8, minute: 30)
         f.steps = counts(0, 0, 0, 50)
         let later = try BoostInputAssembly.assemble(f.inputs, settings: stepsOn, environment: a.environment.state)
-        XCTAssertTrue(later.environment.sleepInActive)
+        XCTAssertFalse(later.environment.sleepInActive)
         XCTAssertTrue(later.boostActive)
         XCTAssertTrue(later.environment.tags.contains("lie-in (woke)"))
+        XCTAssertEqual(later.environment.profilePercent, 130) // the inactivity raise may apply after the wake
+        // later clearing steps do not move the wake time
+        f.steps = counts(0, 0, 0, 300)
+        let again = try BoostInputAssembly.assemble(f.inputs, settings: stepsOn, environment: a.environment.state)
+        XCTAssertEqual(again.environment.state.lastGenuineWakeMs, a.nowMs)
 
         // after the window
         f.clock = BoostFixture.at(hour: 9, minute: 30)

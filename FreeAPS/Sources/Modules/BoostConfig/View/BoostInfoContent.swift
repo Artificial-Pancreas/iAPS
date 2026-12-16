@@ -147,7 +147,7 @@ enum BoostInfoTopic {
         case .logOnly:
             return "Runs Boost after every loop cycle on the same inputs and records its decision next to what iAPS enacted (History). It never doses. Boost's own state (meal engine, sleep, model history) advances as if it were dosing. Off by default."
         case .tierEngine:
-            return "Each cycle the tier engine takes the first tier whose trigger holds (table). Tiers 1 to 7 need the Boost gate open: outside the night window, no high temp target, and with steps on, awake and not in a lie-in. Regular oref1 does not. After the tier come the fast-carb rebound and post-rescue scaling (a low under \(g(75)) in the last 45 minutes), the hypo model's damping, the 60-minute cap and max IOB. Outside a confirmed or committed meal, the meal engine can only lower the tier's SMB."
+            return "Each cycle the tier engine takes the first tier whose trigger holds (table). Tiers 1 to 7 need the Boost gate open: outside the night window, no high temp or override target, and with steps on, awake and not in a lie-in. Regular oref1 does not. After the tier come the fast-carb rebound and post-rescue scaling (a low under \(g(75)) in the last 45 minutes), the hypo model's damping, the 60-minute cap and max IOB. Outside a confirmed or committed meal, the meal engine can only lower the tier's SMB."
         case .boostBolus:
             return "The largest SMB of tiers 3 to 7, and the floor of the COB secondary cap. Higher is more aggressive. Default 2.5 U, 0.1 to 10 U. The pump's max bolus still caps every SMB; COB primary is not bound by this cap. Post-exercise recovery multiplies it by its scale."
         case .boostMaxIOB:
@@ -161,11 +161,11 @@ enum BoostInfoTopic {
         case .percentScale:
             return "The share of insulin required at \(g(108)) and below; it falls to the insulin required % at \(g(180)) (table, for your current values). Only the percent scale tier (above \(g(110)), below \(g(181)), rising and accelerating) and UAM boost on an accelerating rise use it. Higher is more aggressive. Default 200%, 50 to 500%; the active and inactive profile % multiply it."
         case .normalTarget:
-            return "A temp target above this closes the Boost gate unless Allow with high temp target is on, leaving only regular oref1 SMBs. Only temp targets count; an override's target does not. Higher is more aggressive. Default \(g(99)), \(g(70)) to \(g(120))."
+            return "A temp target above this, or an override's target above it while no temp target is set, closes the Boost gate unless Allow with high temp target is on, leaving only regular oref1 SMBs. A temp target decides over an override's target. Higher is more aggressive. Default \(g(99)), \(g(70)) to \(g(120))."
         case .cumulativeCap:
             return "When the SMBs of the last 60 minutes (from pump history; manual boluses and primer temp basals not counted) reach this, neither engine gives another SMB; temp basals continue. Lower is more conservative; 0 turns the cap off. Default 10 U, 0 to 10 U. Derive from history sets it to the confirmed cap plus twice the committed cap."
         case .allowHighTempTarget:
-            return "Off, a temp target above the normal target closes the Boost gate: tiers 1 to 7 and the meal engine stop. Regular oref1 still follows iAPS's own rule, with no SMBs at a temp target above \(g(100)) unless iAPS's Allow SMB with high temp target is on. On keeps Boost running under a high temp target, which is more aggressive. Off by default."
+            return "Off, a temp target above the normal target, or an override's target above it without a temp target, closes the Boost gate: tiers 1 to 7 and the meal engine stop. Regular oref1 still follows iAPS's own rule, with no SMBs at a temp target above \(g(100)) unless iAPS's Allow SMB with high temp target is on. On keeps Boost running under a high temp or override target, which is more aggressive. Off by default."
         case .night:
             return "The night window always closes the Boost gate: tiers 1 to 7 and the meal engine are off, regular oref1 can still give SMBs, and temp basals continue. Night mode adds, in the window, no SMB at all while glucose is below the profile target plus the offset (table)."
         case .nightWindow:
@@ -190,7 +190,7 @@ enum BoostInfoTopic {
         case .activityPct:
             return "Profile % while active: ISF is divided by it, and the basal, Boost scale and percent scale are multiplied by it. Lower is more conservative. Default 80%, 30 to 150%. Not applied while an override's percentage is not 100%."
         case .inactivity:
-            return "Marks a cycle inactive when the 60-minute steps are below the threshold, outside the night window, awake, with no lie-in and the gate open; the inactive profile % applies and the target is not changed. On by default; on is more aggressive."
+            return "Marks a cycle inactive when the 60-minute steps are below the threshold, outside the night window, awake, with no lie-in, the gate open and outside a post-exercise recovery window; the inactive profile % applies and the target is not changed. On by default; on is more aggressive."
         case .inactivitySteps:
             return "60-minute steps below which a cycle is inactive. Higher marks more cycles inactive, which is more aggressive. Default 500, 0 to 1000."
         case .inactivityPct:
@@ -198,7 +198,7 @@ enum BoostInfoTopic {
         case .sleep:
             return "Sleep is read from the clock and the steps (no heart rate). Pre-sleep is the lead before the learned night start. Asleep is in the window with fewer than 50 steps in 15 minutes and no likely meal, held for the hysteresis. Asleep closes the Boost gate even with night mode off, and pre-sleep or asleep blocks the inactive profile."
         case .sleepIn:
-            return "After the night ends, for these hours, the Boost gate stays closed while the 60-minute steps stay below the lie-in threshold (and night mode, if on, applies). Longer is more conservative. Default 2 h, up to 18 h; 0 is off."
+            return "After the night ends, for these hours, the Boost gate stays closed while the 60-minute steps stay below the lie-in threshold (and night mode, if on, applies). Once steps reach the threshold, or the detector reads a wake on steps, the lie-in is over for the rest of the morning, also when you go back to bed. Longer is more conservative. Default 2 h, up to 18 h; 0 is off."
         case .sleepInSteps:
             return "60-minute steps that end the lie-in and the asleep state (held 5 minutes). Higher keeps the gate closed longer, which is more conservative. Default 250, 0 to 1000; 0 acts as 250 for waking."
         case .nightModeAutoBySleep:
@@ -208,7 +208,7 @@ enum BoostInfoTopic {
         case .sleepHysteresis:
             return "Minutes the asleep reading must hold before it counts, and the extra hold (plus 5 minutes) after the window ends. Longer holds sleep, and the closed gate, longer. Default 10 min, 5 to 30."
         case .postExercise:
-            return "After an active spell of at least the minimum, for the window, the Boost bolus cap and Boost scale are multiplied by the recovery scale, and the meal engine halves its budget (a fixed 0.5, not the recovery scale). No temp target is set. Off by default; on is more conservative."
+            return "After an active spell of at least the minimum, for the window, the Boost bolus cap and Boost scale are multiplied by the recovery scale, and the meal engine halves its budget (a fixed 0.5, not the recovery scale). The inactive profile does not apply in the window. No temp target is set. Off by default; on is more conservative."
         case .postExerciseWindow:
             return "Hours after the active spell ends during which recovery applies. Longer is more conservative. Default 2 h, 0.5 to 8 h."
         case .postExerciseScale:
@@ -228,7 +228,7 @@ enum BoostInfoTopic {
         case .committedCap:
             return "The largest dose per cycle in committed and recovering, the cycles after the shot until the rise ends. Higher is more aggressive. Default 0.5 U, 0 to 5 U."
         case .primerCap:
-            return "An early dose while observing, before a meal is confirmed, up to this cap: scaled by the rise, by glucose (ramps up from \(g(90)) to \(g(110)), fades from \(g(180)) to \(g(220))), by IOB against Boost max IOB and by the hypo model. Once per meal, and not after a low under \(g(80)) in the last hour, asleep, exercising or for an announced meal; primer above one cap is netted off later doses. Default 0 (off), up to 2.5 U."
+            return "An early dose while observing, before a meal is confirmed, up to this cap: scaled by the rise, by glucose (ramps up from \(g(90)) to \(g(110)), fades from \(g(180)) to \(g(220))), by IOB against Boost max IOB and by the hypo model. Once per meal, and not on a slowing rise (the last 5-minute change below the short average), after a low under \(g(80)) in the last hour, asleep, exercising or for an announced meal; primer above one cap is netted off later doses. Default 0 (off), up to 2.5 U."
         case .primerAs:
             return "Bolus folds the primer into the SMB. Temp basal gives it as a temp of the basal plus 2 × primer U/h for at least 30 minutes, skipped while a lower temp runs and held to max safe basal. Bolus by default; temp basal is gentler."
         case .fastCarbConfirm:

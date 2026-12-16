@@ -180,6 +180,9 @@ final class BoostHourStripTests: XCTestCase {
         XCTAssertEqual(tt.now.symbol, "pause.circle")
         XCTAssertEqual(tt.now.caption, "oref1 only")
         XCTAssertEqual(tt.mode, .init(kind: .highTempTarget, pausing: true))
+        let overrideTarget = latest(record { $0.gateClosedBy = "high override target" })
+        XCTAssertEqual(overrideTarget.now.caption, "oref1 only")
+        XCTAssertEqual(overrideTarget.mode, .init(kind: .highTempTarget, pausing: true))
         // a cause no mode shows: named
         let closed = latest(record { $0.gateClosedBy = "closed" })
         XCTAssertEqual(closed.now.caption, "gate closed")
@@ -549,6 +552,7 @@ final class BoostHourStripTests: XCTestCase {
         XCTAssertEqual(mode { $0.environment = ["sleep preSleep"] }, .preSleep)
         XCTAssertEqual(mode { $0.gateClosedBy = "night window" }, .nightWindow)
         XCTAssertEqual(mode { $0.gateClosedBy = "high temp target" }, .highTempTarget)
+        XCTAssertEqual(mode { $0.gateClosedBy = "high override target" }, .highTempTarget)
         XCTAssertEqual(mode { $0.exercise = true }, .exercise)
         // an older record: the exercise state's tag
         XCTAssertEqual(mode { $0.environment = ["activity vigorousAerobic 70%"] }, .exercise)

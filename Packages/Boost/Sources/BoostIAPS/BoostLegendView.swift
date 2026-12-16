@@ -53,7 +53,7 @@ public enum BoostLegend {
         case .idle: return ("bolt", "Idle", "No SMB needed")
         case .acting: return ("gauge.medium", "Dosing", "An SMB this cycle")
         case .watching: return ("fork.knife", "Meal engine", "Watching a possible meal, or a meal")
-        case .paused: return ("pause.circle", "Paused", "On purpose: night, sleep, high temp target, Auto ISF")
+        case .paused: return ("pause.circle", "Paused", "On purpose: night, sleep, a high temp or override target, Auto ISF")
         case .limited: return ("arrow.down.to.line", "Limit", "A cap, a low ahead or SMBs off held it back")
         case .problem: return ("exclamationmark.triangle", "Problem", "No decision, or no new one")
         }

@@ -20,7 +20,8 @@ public struct BoostSettings: Codable, Equatable, Sendable {
     /// Insulin required share at 108 mg/dL when the percent scale is on, %.
     public var boostPercentScale: Double = 200
     public var enableBoostPercentScale: Bool = true
-    /// A temp target above `normalTargetMgdl` closes the Boost gate unless this is on.
+    /// A temp target above `normalTargetMgdl`, or an override's target above it without one, closes the Boost gate
+    /// unless this is on.
     public var allowBoostWithHighTempTarget: Bool = false
     public var normalTargetMgdl: Double = 99
     /// Sum of SMBs in the last 60 minutes at which further SMBs stop, U; 0 turns the cap off.

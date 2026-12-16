@@ -9,7 +9,7 @@ struct BoostEnvironmentResult {
     var gateClosedBy: String?
     /// Night mode's sleep input: the detector reads PRE_SLEEP or SLEEPING.
     var detectorAsleep: Bool
-    /// Inside the lie-in window with fewer steps than the threshold.
+    /// Inside the lie-in window with fewer steps than the threshold, and no genuine wake this morning.
     var sleepInActive: Bool
     var autoBySleep: Bool
     /// V6's `asleep`: the detector reads SLEEPING.
@@ -41,6 +41,9 @@ public enum BoostEnvironment {
     /// How long after the last full step read the sleep detector's lie-in still counts steps as available: AAPS's
     /// `availableForLieIn` grace for its pulled step source (`WearStepSource.RESOLVE_GRACE_MS`).
     static let lieInStepGrace: TimeInterval = 30 * 60
+    /// What closed the gate when a high target did: a temp target, or an override's target without one.
+    static let highTempTargetCause = "high temp target"
+    static let highOverrideTargetCause = "high override target"
 
     /// Days since 1970-01-01 in local time: the step history's day.
     public static func dayIndex(_ date: Date, timeZone: TimeZone) -> Int {
@@ -56,8 +59,9 @@ public enum BoostEnvironment {
         var minuteOfDay: Int
         var clock: Date
         var timeZone: TimeZone
-        /// A temp target above the normal target closes the gate.
-        var highTempTarget: Bool
+        /// The cause when a high temp or override target closes the gate (`BoostGate.highTargetClosesBoost`); nil when
+        /// none does.
+        var highTarget: String?
         /// 100 without an override percentage.
         var overridePercent: Double
     }
@@ -75,9 +79,9 @@ public enum BoostEnvironment {
                 v6Active: true, detectorSleeping: false
             )
             var closedBy: String? = open ? nil : "night window"
-            if open, i.highTempTarget {
+            if open, let cause = i.highTarget {
                 open = false
-                closedBy = "high temp target"
+                closedBy = cause
             }
             return BoostEnvironmentResult(
                 inNightWindow: inNightWindow, boostActive: open, gateClosedBy: closedBy, detectorAsleep: false,
@@ -179,9 +183,9 @@ public enum BoostEnvironment {
             detectorSleeping: signals.detectorSleeping
         )
         var closedBy: String? = open ? nil : (inNightWindow ? "night window" : "sleep")
-        if open, i.highTempTarget {
+        if open, let cause = i.highTarget {
             open = false
-            closedBy = "high temp target"
+            closedBy = cause
         }
 
         // The lie-in, from the configured night end to the learned end plus the lie-in hours
@@ -190,29 +194,33 @@ public enum BoostEnvironment {
             BoostGate.inNightWindow(nowMinuteOfDay: i.minuteOfDay, startMinute: $0.start, endMinute: $0.end)
         } ?? false
         let measuredSleepIn = available && inLieInWindow && steps60 < s.sleepInSteps
-        if LieIn.clearedBySteps(
+        func wokeThisMorning() -> Bool {
+            LieIn.wokeThisMorning(
+                nowMs: i.nowMs, nowMinuteOfDay: i.minuteOfDay, learnedEnd: nightEnd, lastWakeMs: next.lastGenuineWakeMs
+            )
+        }
+        // The first steps that clear the lie-in set the wake time; later steps do not move it.
+        if !wokeThisMorning(), LieIn.clearedBySteps(
             stepsAvailable: available, nowMs: i.nowMs, nowMinuteOfDay: i.minuteOfDay, window: window,
             sleepInSteps: Double(s.sleepInSteps),
             counts: [LieIn.StepCount(endMs: i.nowMs, steps15: Double(steps15), steps60: Double(steps60))]
         ) {
             next.lastGenuineWakeMs = i.nowMs
         }
-        let midnightMs = (i.nowMs / minuteMs).rounded(.down) * minuteMs - Double(i.minuteOfDay) * minuteMs
-        let learnedEndMs = midnightMs + Double(nightEnd) * minuteMs
-        let genuineWake = next.lastGenuineWakeMs >= learnedEndMs - Double(SleepStateConstants.sleepScheduleToleranceMin) *
-            minuteMs
+        let genuineWake = wokeThisMorning()
         // Without counts, a lie-in the previous cycle had, before or after getting up, carries on inside the window.
         let lieInHeld = !available && lieInStepsAvailable && inLieInWindow
             && state.lieInMs.map { abs(i.nowMs - $0) <= lieInStepGrace * 1000 } ?? false
-        let sleepInActive = measuredSleepIn || lieInHeld
-        next.lieInMs = sleepInActive ? i.nowMs : nil
-        let lieInEngages = sleepInActive && !genuineWake &&
-            !(s.nightModeEnabled && s.nightModeAutoBySleep && signals.detectorSleeping)
+        let stepLieIn = measuredSleepIn || lieInHeld
+        next.lieInMs = stepLieIn ? i.nowMs : nil
+        // A genuine wake this morning ends the lie-in for every reader: the gate, night mode and the inactivity hold.
+        let sleepInActive = stepLieIn && !genuineWake
+        let lieInEngages = sleepInActive && !(s.nightModeEnabled && s.nightModeAutoBySleep && signals.detectorSleeping)
         if open, lieInEngages {
             open = false
             closedBy = "lie-in"
         }
-        if sleepInActive { tags.append(lieInEngages ? "lie-in" : "lie-in (woke)") }
+        if stepLieIn { tags.append(lieInEngages ? "lie-in" : "lie-in (woke)") }
 
         // Activity. A profile % only without an override percentage, as AAPS's only at a 100% profile.
         let activity = ActivityClassifier.classify(ActivityInputs(
@@ -221,7 +229,13 @@ public enum BoostEnvironment {
             inNightWindow: inNightWindow,
             asleep: signals.detectorAsleep,
             sleepInActive: sleepInActive,
-            raiseGateOpen: open,
+            // The inactivity raise adds insulin: closed with the gate, and for the whole recovery window and on the cycle
+            // a bout ends, read from the last cycle's recovery state.
+            raiseGateOpen: RecoveryTarget.inactivityRaiseGateOpen(
+                boostActive: open, boostRecoveryTt: false, recoveryEnabled: s.postExerciseEnabled,
+                recoveryWindowEndMs: state.recovery.recoveryWindowEndMs, boutRunning: state.recovery.wasExerciseActive,
+                nowMs: i.nowMs
+            ),
             stepsAvailable: available,
             thresholds: ActivityThresholds(
                 steps5: s.activitySteps5, steps15: s.activitySteps15, steps30: s.activitySteps30,

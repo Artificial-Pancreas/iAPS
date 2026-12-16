@@ -198,10 +198,12 @@ final class BoostStepAvailabilityTests: XCTestCase {
         XCTAssertTrue(morning[3].boostActive)
         XCTAssertEqual(morning[3].state.lastGenuineWakeMs, ms(at(8, 15)))
         XCTAssertNil(morning[3].state.lieInMs)
-        // for the morning: fewer steps again read as a lie-in after getting up, which a failed read carries too
+        // for the morning: fewer steps again read as a lie-in after getting up, which a failed read carries too; since
+        // the wake ended the lie-in, it is a tag only
         XCTAssertTrue(morning[4].tags.contains("lie-in (woke)"))
         XCTAssertTrue(morning[4].boostActive)
-        XCTAssertTrue(morning[5].sleepInActive)
+        XCTAssertFalse(morning[4].sleepInActive)
+        XCTAssertFalse(morning[5].sleepInActive)
         XCTAssertTrue(morning[5].tags.contains("lie-in (woke)"))
         XCTAssertTrue(morning[5].boostActive)
         XCTAssertEqual(morning[5].state.lieInMs, ms(at(8, 25)))
@@ -292,7 +294,9 @@ final class BoostStepAvailabilityTests: XCTestCase {
         return s
     }
 
-    func testAFailedReadKeepsAWokeLieInAndNightModesRule() throws {
+    /// A genuine wake ends the lie-in for night mode and the inactivity hold too: a lie-in after getting up, read or
+    /// carried over a failed read, holds neither.
+    func testAWokeLieInHoldsNeitherNightModeNorTheInactivityHold() throws {
         let settings = lieInWithNightMode
         // rising below the target plus night mode's offset, nothing on board
         var f = fixture(at: at(8, 10), counts(0, 100), lastRead: at(8, 10))
@@ -305,7 +309,9 @@ final class BoostStepAvailabilityTests: XCTestCase {
         let measuredWoke = try BoostCycle.run(f.inputs, settings: settings, state: start)
         XCTAssertTrue(measuredWoke.decision.environmentTags.contains("lie-in (woke)"))
         XCTAssertTrue(measuredWoke.decision.boostActive)
-        XCTAssertTrue(measuredWoke.decision.nightModeActive)
+        XCTAssertFalse(measuredWoke.decision.nightModeActive)
+        XCTAssertTrue(measuredWoke.decision.microBolusAllowed)
+        XCTAssertEqual(measuredWoke.decision.profilePercent, 130) // the inactivity raise applies after the wake
 
         f.clock = at(8, 15)
         f.steps = Self.timeout
@@ -314,35 +320,22 @@ final class BoostStepAvailabilityTests: XCTestCase {
         XCTAssertTrue(held.decision.environmentTags.contains("last step read 5 min ago"))
         XCTAssertTrue(held.decision.boostActive)
         XCTAssertNil(held.decision.gateClosedBy)
-        XCTAssertTrue(held.decision.nightModeActive)
-        XCTAssertEqual(held.decision.nightModePeriod, true)
-        XCTAssertFalse(held.decision.microBolusAllowed)
-        XCTAssertEqual(held.decision.units ?? 0, 0)
+        XCTAssertFalse(held.decision.nightModeActive)
+        XCTAssertEqual(held.decision.nightModePeriod, false)
+        XCTAssertTrue(held.decision.microBolusAllowed)
+        XCTAssertEqual(held.decision.profilePercent, 100) // no counts, no activity rule
         XCTAssertEqual(held.state.environment.lieInMs, ms(at(8, 15)))
         let record = BoostDecisionRecord(date: at(8, 15), mode: .dosing, decision: held.decision, enacted: nil)
-        XCTAssertTrue(BoostHourStrip.applies(.lieIn, record))
+        XCTAssertFalse(BoostHourStrip.applies(.lieIn, record))
 
-        // the same cycle with a read: the same decision, apart from the step tags
-        var read = f
-        read.steps = counts(0, 100)
-        read.lastStepRead = at(8, 15)
-        var measured = try BoostCycle.run(read.inputs, settings: settings, state: measuredWoke.state).decision
-        let stepTag = { (tag: String) in tag.hasPrefix("steps ") || tag.hasPrefix("last step read") }
-        XCTAssertEqual(measured.environmentTags.filter { !stepTag($0) }, held.decision.environmentTags.filter { !stepTag($0) })
-        measured.environmentTags = held.decision.environmentTags
-        measured.reason = held.decision.reason
-        XCTAssertEqual(measured, held.decision)
-
-        // without the hold, night mode's rule is off and the same cycle gives an SMB through the same open gate
+        // without the hold: the same decision, apart from the tags
         var noHold = measuredWoke.state
         noHold.environment.lieInMs = nil
-        let dropped = try BoostCycle.run(f.inputs, settings: settings, state: noHold).decision
+        var dropped = try BoostCycle.run(f.inputs, settings: settings, state: noHold).decision
         XCTAssertFalse(dropped.environmentTags.contains { $0.hasPrefix("lie-in") })
-        XCTAssertFalse(dropped.nightModeActive)
-        XCTAssertTrue(dropped.microBolusAllowed)
-        XCTAssertGreaterThan(dropped.units ?? 0, 0)
-        XCTAssertTrue(dropped.boostActive)
-        XCTAssertNil(dropped.gateClosedBy)
+        dropped.environmentTags = held.decision.environmentTags
+        dropped.reason = held.decision.reason
+        XCTAssertEqual(dropped, held.decision)
     }
 
     func testAWokeLieInIsHeldThirtyMinutesAfterTheLastFullRead() throws {
@@ -352,7 +345,7 @@ final class BoostStepAvailabilityTests: XCTestCase {
         }
         let results = try run(cycles, from: woke(at: at(8, 5)), lastRead: nil, settings: lieInOnly)
         for r in results.prefix(7) {
-            XCTAssertTrue(r.sleepInActive)
+            XCTAssertFalse(r.sleepInActive) // the wake ended it: a tag only
             XCTAssertTrue(r.tags.contains("lie-in (woke)"))
             XCTAssertTrue(r.boostActive)
             XCTAssertNil(r.gateClosedBy)

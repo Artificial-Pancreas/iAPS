@@ -106,7 +106,7 @@ public struct BoostHourStrip: Equatable, Sendable {
             case .lieIn: return "lie-in"
             case .preSleep: return "pre-sleep"
             case .nightWindow: return "night"
-            case .highTempTarget: return "high TT"
+            case .highTempTarget: return "high target"
             case .exercise: return "exercise"
             case .afterLow: return "after low"
             case .recovery: return "recovery"
@@ -264,6 +264,14 @@ public struct BoostHourStrip: Equatable, Sendable {
                     short: "high TT",
                     category: .paused
                 )
+            case "high override target":
+                return Now(
+                    symbol: "pause.circle",
+                    value: "Paused",
+                    caption: "high override target",
+                    short: "high override",
+                    category: .paused
+                )
             case "closed": return Now(symbol: "pause.circle", value: "Paused", caption: "gate closed", category: .paused)
             default: return Now(symbol: "pause.circle", value: "Paused", caption: gate, category: .paused)
             }
@@ -358,12 +366,17 @@ public struct BoostHourStrip: Equatable, Sendable {
                 || (tags.contains("lie-in (woke)") && r.nightMode == true)
         case .preSleep: return tags.contains("sleep preSleep")
         case .nightWindow: return r.gateClosedBy == "night window"
-        case .highTempTarget: return r.gateClosedBy == "high temp target"
+        case .highTempTarget: return isHighTarget(r.gateClosedBy)
         case .exercise: return r.exercise == true || tags.contains(where: isExerciseTag)
         case .afterLow: return r.postRescue == true
         case .recovery: return tags.contains { $0.hasPrefix("recovery ") }
         case .preMeal: return r.preMeal?.first?.isNumber == true
         }
+    }
+
+    /// A high temp target, or an override's target without one, closed the gate.
+    static func isHighTarget(_ gateClosedBy: String?) -> Bool {
+        gateClosedBy == "high temp target" || gateClosedBy == "high override target"
     }
 
     /// The mode on its own closes the gate or starts night mode, as the record's pause says.
@@ -373,7 +386,7 @@ public struct BoostHourStrip: Equatable, Sendable {
              .lieIn,
              .nightWindow: return true
         case .preSleep: return r.gateClosedBy == "sleep" || r.nightMode == true
-        case .highTempTarget: return r.gateClosedBy == "high temp target"
+        case .highTempTarget: return isHighTarget(r.gateClosedBy)
         case .afterLow,
              .exercise,
              .preMeal,
@@ -501,6 +514,7 @@ public extension BoostDecisionRecord {
             case "night window": return "gate: night"
             case "sleep": return "gate: asleep"
             case "high temp target": return "gate: high TT"
+            case "high override target": return "gate: high override"
             default: return "gate: \(gate)"
             }
         }

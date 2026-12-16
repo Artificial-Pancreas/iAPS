@@ -262,8 +262,15 @@ enum BoostInputAssembly {
         let lows = recentLows(inputs.glucose, nowMs: nowMs)
 
         // The gate, sleep, the lie-in and activity
-        let highTempTarget = temptargetSet && !boost.allowBoostWithHighTempTarget && targetBG > boost.normalTargetMgdl
         let variables = inputs.profile.dynamicVariables
+        let overrideTarget = variables.overrideTarget.boostDouble
+        let highTarget = BoostGate.highTargetClosesBoost(
+            allowWithHighTt: boost.allowBoostWithHighTempTarget,
+            tempTargetMgdl: temptargetSet ? targetBG : nil,
+            overrideTargetMgdl: variables.useOverride && overrideTarget != 0 && overrideTarget != 6 ? overrideTarget : nil,
+            normalTargetMgdl: boost.normalTargetMgdl,
+            boostRecoveryTt: false
+        )
         let overridePercent = variables.useOverride ? variables.overridePercentage.boostDouble : 100
         let env = BoostEnvironment.evaluate(
             BoostEnvironment.Inputs(
@@ -274,7 +281,9 @@ enum BoostInputAssembly {
                 minuteOfDay: minuteOfDay,
                 clock: inputs.clock,
                 timeZone: inputs.timeZone,
-                highTempTarget: highTempTarget,
+                highTarget: highTarget
+                    ? (temptargetSet ? BoostEnvironment.highTempTargetCause : BoostEnvironment.highOverrideTargetCause)
+                    : nil,
                 overridePercent: overridePercent
             ),
             state: environment

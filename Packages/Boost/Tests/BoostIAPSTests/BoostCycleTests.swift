@@ -416,6 +416,21 @@ final class BoostCycleTests: XCTestCase {
         )
     }
 
+    /// A low suspend zeroes the temp, which the gate never does, so it is named before a closed gate.
+    func testAV1LowSuspendIsNamedBeforeAClosedGate() throws {
+        var f = BoostFixture()
+        f.clock = BoostFixture.at(hour: 2)
+        f.glucose = [62, 66, 70, 74, 78, 82, 86, 90, 94, 98]
+        var inputs = f.inputs
+        inputs.currentTemp = TempBasal(duration: 120, rate: 0, temp: .absolute, timestamp: f.clock)
+        let d = try BoostCycle.run(inputs, settings: .enabledDefaults, state: .initial).decision
+        XCTAssertFalse(d.boostActive)
+        XCTAssertEqual(d.gateClosedBy, "night window")
+        XCTAssertTrue(d.v1.reason.contains(BoostV1Engine.lowSuspendTag))
+        XCTAssertTrue(d.reason.hasSuffix("; V6 override skipped (V1 low suspend, state=IDLE) — base SMB 0U; "), d.reason)
+        XCTAssertFalse(d.reason.contains("Boost inactive"), d.reason)
+    }
+
     // MARK: Labels
 
     func testAutoISFIsLabelled() throws {

@@ -281,7 +281,8 @@ final class BoostEventsTests: XCTestCase {
         let reasons: [((inout BoostDecisionRecord) -> Void, String)] = [
             ({ $0.gateClosedBy = "sleep"
                 $0.environment = ["sleep sleeping"] }, "no dose: asleep"),
-            ({ $0.gateClosedBy = "high temp target" }, "no dose: high TT"),
+            ({ $0.gateClosedBy = "high temp target" }, "no dose: high target"),
+            ({ $0.gateClosedBy = "high override target" }, "no dose: high target"),
             ({ $0.nightMode = true }, "no dose: night mode"),
             ({ $0.smbBlocked = "SMB off" }, "no dose: SMBs off (override)"),
             ({ $0.limits = ["smb interval"] }, "no dose: SMB interval"),

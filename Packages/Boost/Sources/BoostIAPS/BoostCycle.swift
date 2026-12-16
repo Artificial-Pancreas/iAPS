@@ -324,15 +324,16 @@ public enum BoostCycle {
             units = 0
             reason +=
                 "V6 suppressed (cumulative SMB cap \(fmt(a.recentSmbVolume60Min))U/\(fmt(settings.cumulativeSmbCap60Min))U reached); "
+        } else if v1LowSuspend {
+            // Named before sleep and the gate: a low suspend zeroes the temp, which neither does. V6 still ran (its meal
+            // state moves on); its dose is not used.
+            reason +=
+                "V6 override skipped (V1 low suspend, state=\(v5.mealHypothesis.rawValue)) — base SMB \(fmt(units ?? 0))U; "
         } else if asleep {
             reason += "V6 suppressed (SLEEPING) — base SMB \(fmt(units ?? 0))U; "
         } else if !a.boostActive {
             let cause = a.gateClosedBy.map { ": \($0)" } ?? ""
             reason += "V6 override skipped (Boost inactive\(cause)) — base SMB \(fmt(units ?? 0))U; "
-        } else if v1LowSuspend {
-            // V6 still ran (its meal state moves on); its dose is not used
-            reason +=
-                "V6 override skipped (V1 low suspend, state=\(v5.mealHypothesis.rawValue)) — base SMB \(fmt(units ?? 0))U; "
         } else if !a.microBolusAllowed, !a.smbPreferencesOff {
             // SMBs off by an override (or night mode): V6 ran with its SMB pre-check off, so its meal state moves on and
             // its dose and primer are 0. The preferences-off tag above already covers that cause.

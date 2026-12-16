@@ -278,6 +278,7 @@ public enum BoostEvents {
             switch gate {
             case "sleep": return "asleep"
             case "high temp target": return "high TT"
+            case "high override target": return "high override"
             case "closed": return "gate closed"
             default: return gate
             }
