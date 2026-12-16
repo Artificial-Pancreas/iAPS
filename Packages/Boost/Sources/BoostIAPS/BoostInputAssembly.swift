@@ -221,13 +221,11 @@ enum BoostInputAssembly {
             ("currentBasal", settings.currentBasal), ("sens", settings.sens)
         )
 
-        let sensitivityRatio = sensitivityRatio(settings: settings, autosensRatio: preparation.autosensRatio)
-        let sensitivitySource = sensitivityRatio.map { _ in
-            sensitivitySource(
-                settings: settings, dynamicISF: profile.useNewFormula,
-                autosensRatio: inputs.autosens?.ratio.boostDouble, preparedRatio: preparation.autosensRatio
-            )
-        }
+        let sensitivityRatio = Self.sensitivityRatio(settings: settings, autosensRatio: preparation.autosensRatio)
+        let sensitivitySource: BoostSensitivitySource? = sensitivityRatio == nil ? nil : Self.sensitivitySource(
+            settings: settings, dynamicISF: profile.useNewFormula,
+            autosensRatio: inputs.autosens?.ratio.boostDouble, preparedRatio: preparation.autosensRatio
+        )
         let profileISF = settings.sens
         let profileBasal = settings.currentBasal
         var effectiveSens = effectiveSensitivity(settings: settings, autosensRatio: preparation.autosensRatio)
