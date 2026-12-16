@@ -188,7 +188,6 @@ public enum BoostCycle {
             cumulativeSmbCap60Min: settings.cumulativeSmbCap60Min,
             recentLowBG45Min: a.recentLowBG45Min,
             timeSinceLastSmbMin: a.timeSinceLastSmbMin,
-            postRescueTightRampCap: nil,
             calendar: a.calendar
         )
         let rT: V1Result

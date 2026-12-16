@@ -517,45 +517,14 @@ public enum BoostV5AutoConfigApply {
 
         // The computed knobs follow the operative caps, exactly as the derivation computes them, but
         // only while auto-config still owns them (computedKnobOwned). A value the user set is kept.
-        let cum = BoostAutoConfigKnob.cumulativeSmbCap60Min
-        let currentCum = operative[cum]!
-        let newCum = BoostV5AutoConfig.cumulativeCap60Min(
-            confirmedCapU: operative[.confirmedCapU]!,
-            committedCapU: operative[.committedCapU]!
+        let followed = followCumulativeCap(
+            caps: { operative[$0] ?? currentDefault($0) }, capsAtStart: { start[$0] ?? currentDefault($0) },
+            raiseGuard: raiseGuard,
+            tbrBelow70Pct: tbrBelow70Pct, timeBelow54Pct: timeBelow54Pct,
+            storedValue: storedValue, isUserTuned: isUserTuned, lastWritten: lastWritten,
+            put: put, recordWritten: recordWritten
         )
-        let cumAtStart = BoostV5AutoConfig.cumulativeCap60Min(
-            confirmedCapU: start[.confirmedCapU]!, committedCapU: start[.committedCapU]!
-        )
-        let cumStored = storedValue(cum)
-        if let cumStored, !computedKnobOwned(
-            userTuned: isUserTuned(cum), stored: cumStored, lastWritten: lastWritten(cum),
-            autoValues: [cumAtStart], tolerance: Self.defaultEps
-        ) {
-            out.append(Resolution(
-                knob: cum, outcome: .keptUserTuned, suggestedValue: newCum, operativeValue: currentCum,
-                reason: "kept:user-set \(currentCum) (recomputed \(newCum) not written)"
-            ))
-        } else if abs(newCum - currentCum) > Self.defaultEps {
-            if newCum > currentCum, raiseGuard {
-                out.append(Resolution(
-                    knob: cum, outcome: .suggestedNotAppliedTbr,
-                    suggestedValue: newCum, operativeValue: currentCum,
-                    reason: "raise held: \(currentCum) → \(newCum); TBR<70=\(tbrBelow70Pct)% <54=\(timeBelow54Pct)%"
-                ))
-            } else {
-                put(cum, newCum)
-                recordWritten(cum, newCum)
-                out.append(Resolution(
-                    knob: cum, outcome: .redriven, suggestedValue: newCum,
-                    operativeValue: newCum,
-                    reason: "recomputed \(currentCum) → \(newCum) from the operative caps"
-                ))
-            }
-        } else if let cumStored, lastWritten(cum) == nil {
-            // Owned, unchanged and no record of a write yet: record it, so a later edit by the user
-            // is recognised exactly rather than by the tolerance test.
-            recordWritten(cum, cumStored)
-        }
+        if let r = followed.resolution { out.append(r) }
         // The primer ceiling is a fraction of the committed cap, the fraction taken from the
         // derivation so the hypo-prone and well-controlled policy is not duplicated here.
         if suggestion.committedCapU > 0 {
@@ -796,5 +765,171 @@ public enum BoostV5AutoConfigApply {
         let tuned = knobs.filter(isUserTuned)
         tuned.forEach(markResolved)
         return tuned
+    }
+
+    // MARK: - Reset and Re-run (AAPS 6.3.4, 2983abbd2f)
+
+    /// The cumulative 60-min cap follows the per-shot caps, exactly as the derivation computes it, while
+    /// auto-config owns it (`computedKnobOwned`); a value the person set is kept, and a raise waits for the
+    /// TBR guard. `capsAtStart` are the caps before this run moved them. Used by the weekly re-derivation and
+    /// by Re-run (AAPS followCumulativeCap). Returns the classification, if any, and the value now operative.
+    public static func followCumulativeCap(
+        caps: (BoostAutoConfigKnob) -> Double,
+        capsAtStart: (BoostAutoConfigKnob) -> Double,
+        raiseGuard: Bool,
+        tbrBelow70Pct: Double,
+        timeBelow54Pct: Double,
+        storedValue: (BoostAutoConfigKnob) -> Double?,
+        isUserTuned: (BoostAutoConfigKnob) -> Bool,
+        lastWritten: (BoostAutoConfigKnob) -> Double?,
+        put: (BoostAutoConfigKnob, Double) -> Void,
+        recordWritten: (BoostAutoConfigKnob, Double) -> Void
+    ) -> (resolution: Resolution?, operative: Double) {
+        let cum = BoostAutoConfigKnob.cumulativeSmbCap60Min
+        let currentCum = caps(cum)
+        let newCum = BoostV5AutoConfig.cumulativeCap60Min(
+            confirmedCapU: caps(.confirmedCapU),
+            committedCapU: caps(.committedCapU)
+        )
+        let cumAtStart = BoostV5AutoConfig.cumulativeCap60Min(
+            confirmedCapU: capsAtStart(.confirmedCapU), committedCapU: capsAtStart(.committedCapU)
+        )
+        let cumStored = storedValue(cum)
+        if let cumStored, !computedKnobOwned(
+            userTuned: isUserTuned(cum), stored: cumStored, lastWritten: lastWritten(cum),
+            autoValues: [cumAtStart], tolerance: Self.defaultEps
+        ) {
+            return (Resolution(
+                knob: cum, outcome: .keptUserTuned, suggestedValue: newCum, operativeValue: currentCum,
+                reason: "kept:user-set \(currentCum) (recomputed \(newCum) not written)"
+            ), currentCum)
+        }
+        if abs(newCum - currentCum) > Self.defaultEps {
+            if newCum > currentCum, raiseGuard {
+                return (Resolution(
+                    knob: cum, outcome: .suggestedNotAppliedTbr,
+                    suggestedValue: newCum, operativeValue: currentCum,
+                    reason: "raise held: \(currentCum) → \(newCum); TBR<70=\(tbrBelow70Pct)% <54=\(timeBelow54Pct)%"
+                ), currentCum)
+            }
+            put(cum, newCum)
+            recordWritten(cum, newCum)
+            return (Resolution(
+                knob: cum, outcome: .redriven, suggestedValue: newCum,
+                operativeValue: newCum,
+                reason: "recomputed \(currentCum) → \(newCum) from the operative caps"
+            ), newCum)
+        }
+        if let cumStored, lastWritten(cum) == nil {
+            // Owned, unchanged and no record of a write yet: record it, so a later edit by the user
+            // is recognised exactly rather than by the tolerance test.
+            recordWritten(cum, cumStored)
+        }
+        return (nil, currentCum)
+    }
+
+    /// Re-run is allowed this long after auto-config last ran, whatever the values.
+    public static let rerunMinDays = 5.0
+
+    /// Hypo Caution gives more insulin when lower (AAPS; Trio holds it at or above its default of 1.0, so a reset
+    /// never finds it raised); every other managed number when higher.
+    public static func moreInsulinWhenHigher(_ knob: BoostAutoConfigKnob) -> Bool { knob != .hypoCaution }
+
+    /// On gives more insulin for every managed switch but the primer's temp-basal route, where off does.
+    public static func moreInsulinWhenOn(_ knob: BoostAutoConfigKnob) -> Bool { knob != .primerTbrFallback }
+
+    /// Reset: a value that gives more insulin than its factory default goes back to the default. A value at
+    /// or on the less-insulin side of the default, such as one lowered by hand, stays.
+    public static func resetValue(_ knob: BoostAutoConfigKnob, current: Double, defaultValue: Double) -> Double {
+        let raised = moreInsulinWhenHigher(knob)
+            ? current > defaultValue + defaultEps
+            : current < defaultValue - defaultEps
+        return raised ? defaultValue : current
+    }
+
+    /// Reset for a switch: one set to its more-insulin side, against its default, goes back to the default.
+    public static func resetSwitch(_ knob: BoostAutoConfigKnob, current: Bool, defaultValue: Bool) -> Bool {
+        current != defaultValue && current == moreInsulinWhenOn(knob) ? defaultValue : current
+    }
+
+    /// Whether Re-run sets a setting: only one at its current factory default. After a reset a value at an
+    /// old factory default is one the person lowered, and Re-run keeps it.
+    public static func rerunSets(current: Double, defaultValue: Double) -> Bool { abs(current - defaultValue) <= defaultEps }
+
+    /// Whether Re-run may run: straight after a reset while no setting is above its default (the reset came
+    /// after the last re-run), or once auto-config last ran `rerunMinDays` ago. `lastRunMs` is the later of
+    /// the last re-derivation and the last re-run; 0 means it never ran.
+    public static func rerunAllowed(
+        nowMs: Double, lastRunMs: Double, lastRerunMs: Double, lastResetMs: Double, nothingRaised: Bool
+    ) -> Bool {
+        (nothingRaised && lastResetMs > lastRerunMs) || nowMs - lastRunMs >= rerunMinDays * 86_400_000
+    }
+
+    /// What Re-run writes: onboarding run again for the settings at their current default, with its TBR
+    /// guard, every other value kept, then a cumulative cap auto-config owns following the new caps. Pure,
+    /// so the screen previews exactly what the confirm writes.
+    public struct RerunPlan: Equatable {
+        public var values: [BoostAutoConfigKnob: Double]
+        public var switches: [BoostAutoConfigKnob: Bool]
+        /// The number settings whose raise the TBR guard held.
+        public var heldByGuard: Set<BoostAutoConfigKnob>
+        /// The number settings Re-run writes, for the written ledger.
+        public var written: [BoostAutoConfigKnob: Double]
+    }
+
+    public static func planRerun(
+        suggestion: BoostV5AutoConfig.Suggestion,
+        tbrBelow70Pct: Double,
+        timeBelow54Pct: Double,
+        current: (BoostAutoConfigKnob) -> Double,
+        defaults: (BoostAutoConfigKnob) -> Double,
+        currentSwitch: (BoostAutoConfigKnob) -> Bool,
+        defaultSwitch: (BoostAutoConfigKnob) -> Bool,
+        isUserTuned: (BoostAutoConfigKnob) -> Bool,
+        lastWritten: (BoostAutoConfigKnob) -> Double?
+    ) -> RerunPlan {
+        var store = Dictionary(uniqueKeysWithValues: BoostAutoConfigKnob.doubleKnobs.map { ($0, current($0)) })
+        var written: [BoostAutoConfigKnob: Double] = [:]
+        func picked(_ k: BoostAutoConfigKnob) -> Bool { rerunSets(current: current(k), defaultValue: defaults(k)) }
+        var res = applyAutoConfig(
+            suggestion: suggestion, tbrBelow70Pct: tbrBelow70Pct, timeBelow54Pct: timeBelow54Pct,
+            isResolved: { !picked($0) },
+            storedValue: { store[$0] },
+            currentDefault: defaults,
+            // A setting at its default is set from history even where a slider once marked it as the person's.
+            isUserTuned: { _ in false },
+            put: { store[$0] = $1 },
+            markResolved: { _ in },
+            recordWritten: { written[$0] = $1 }
+        )
+        // Onboarding keeps a cumulative cap that is off its default; one auto-config owns follows the new caps.
+        if !picked(.cumulativeSmbCap60Min) {
+            let followed = followCumulativeCap(
+                caps: { store[$0] ?? current($0) }, capsAtStart: current,
+                raiseGuard: raiseGuardTripped(tbrBelow70Pct: tbrBelow70Pct, timeBelow54Pct: timeBelow54Pct),
+                tbrBelow70Pct: tbrBelow70Pct, timeBelow54Pct: timeBelow54Pct,
+                storedValue: { current($0) }, isUserTuned: isUserTuned,
+                lastWritten: { written[$0] ?? lastWritten($0) },
+                put: { store[$0] = $1 }, recordWritten: { written[$0] = $1 }
+            )
+            if let r = followed.resolution { res.append(r) }
+        }
+        func suggested(_ k: BoostAutoConfigKnob) -> Bool {
+            switch k {
+            case .fastCarbConfirm: return suggestion.fastCarbConfirm
+            case .aggressiveEarlyConfirm: return suggestion.aggressiveEarlyConfirm
+            case .velocityBudgetFloor: return suggestion.velocityBudgetFloor
+            default: return suggestion.primerTbrFallback
+            }
+        }
+        // A switch at its default takes the suggestion; any other is kept.
+        let switches = Dictionary(uniqueKeysWithValues: BoostAutoConfigKnob.booleanKnobs.map {
+            ($0, currentSwitch($0) == defaultSwitch($0) ? suggested($0) : currentSwitch($0))
+        })
+        return RerunPlan(
+            values: store, switches: switches,
+            heldByGuard: Set(res.filter { $0.outcome == .suggestedNotAppliedTbr }.map(\.knob)),
+            written: written
+        )
     }
 }

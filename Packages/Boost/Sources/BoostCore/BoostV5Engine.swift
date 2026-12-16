@@ -602,6 +602,10 @@ public enum BoostV5Engine {
     ) -> (bolusU: Double, debug: String) {
         let open = inputs.primerCapU > 0 && state == .observing && alreadyPrimedU <= 0
             && inputs.delta >= Primer.deltaMin && inputs.shortAvgDelta >= Primer.riseShortAvgMin
+            // No primer on a slowing rise, delta under shortAvgDelta (AAPS 6.4.3, b7aaacdec7); it can still
+            // open on a later cycle of the session. Cohort replay: 64 of 1,265 openings blocked, 23% of them
+            // confirmed within 45 min against 47% of the rest (boost-experiments 57c8c5d).
+            && inputs.delta >= inputs.shortAvgDelta
             && inputs.recentLowBg >= Primer.minRecentLowMgdl && !inputs.asleep
             && !inputs.exerciseActive && !inputs.postRescueWindow
             && !inputs.mealAnnounced

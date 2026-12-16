@@ -53,21 +53,42 @@ final class LieInTests: XCTestCase {
             bins.filter { ((nowMin - span + 1) ... nowMin).contains($0.key) }.values.reduce(0, +)
         }
         let w = try XCTUnwrap(LieIn.window(configuredEnd: 420, learnedEnd: 510, sleepInMin: 240))
-        var woke = false
+        var lastWakeMs = 0.0
         var off: [Int: Bool] = [:]
         for m in stride(from: 6 * 60 + 53, through: 12 * 60 + 38, by: 5) {
             let nowMs = midnight + Double(m) * minute
-            if LieIn.clearedBySteps(
-                stepsAvailable: true, nowMs: nowMs, nowMinuteOfDay: m, window: w, sleepInSteps: 30,
-                counts: [LieIn.StepCount(endMs: nowMs, steps15: steps(m, 15), steps60: steps(m, 60))]
-            ) { woke = true }
-            off[m] = NightMode.minuteInWindow(now: m, start: w.start, end: w.end) && steps(m, 60) < 30 && !woke
+            if !LieIn.wokeThisMorning(nowMs: nowMs, nowMinuteOfDay: m, learnedEnd: 510, lastWakeMs: lastWakeMs),
+               LieIn.clearedBySteps(
+                   stepsAvailable: true, nowMs: nowMs, nowMinuteOfDay: m, window: w, sleepInSteps: 30,
+                   counts: [LieIn.StepCount(endMs: nowMs, steps15: steps(m, 15), steps60: steps(m, 60))]
+               ) { lastWakeMs = nowMs }
+            off[m] = LieIn.active(
+                stepsAvailable: true, nowMs: nowMs, nowMinuteOfDay: m, window: w, learnedEnd: 510,
+                steps60: steps(m, 60), sleepInSteps: 30, lastWakeMs: lastWakeMs
+            )
         }
+        XCTAssertEqual(lastWakeMs, midnight + Double(10 * 60 + 33) * minute) // later steps do not move it
         XCTAssertEqual(off[6 * 60 + 58], false) // the clock night window covers this
         XCTAssertEqual(off[7 * 60 + 3], true) // 6.4.0 left Boost on until 08:30
         XCTAssertEqual(off[10 * 60 + 28], true)
         XCTAssertEqual(off[10 * 60 + 33], false) // 69 steps clear it
         XCTAssertEqual(off[11 * 60 + 43], false) // 60-min steps 14: 6.4.0 switched Boost off again here
         XCTAssertFalse(off.filter { $0.key >= 10 * 60 + 33 }.values.contains(true))
+    }
+
+    func testAGenuineWakeThisMorningEndsTheLieInForEveryReader() {
+        // AAPS 6.4.3 (783adfa13c): night end 07:00, learned 08:30, 4 h lie-in, 10 steps in the last hour at 10:00.
+        let w = LieIn.window(configuredEnd: 420, learnedEnd: 510, sleepInMin: 240)
+        func active(lastWakeMin: Double, stepsAvailable: Bool = true) -> Bool {
+            LieIn.active(
+                stepsAvailable: stepsAvailable, nowMs: midnight + 600 * minute, nowMinuteOfDay: 600, window: w,
+                learnedEnd: 510, steps60: 10, sleepInSteps: 30, lastWakeMs: midnight + lastWakeMin * minute
+            )
+        }
+        XCTAssertTrue(active(lastWakeMin: -600)) // last wake yesterday
+        XCTAssertTrue(active(lastWakeMin: 419)) // before 07:00, the learned end less 90 min
+        XCTAssertFalse(active(lastWakeMin: 420)) // from 07:00 it counts
+        XCTAssertFalse(active(lastWakeMin: 540)) // up at 09:00, back to bed: the lie-in stays off
+        XCTAssertFalse(active(lastWakeMin: -600, stepsAvailable: false)) // unread steps are not a person in bed
     }
 }

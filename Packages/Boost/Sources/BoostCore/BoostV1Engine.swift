@@ -267,7 +267,6 @@ public struct V1Inputs {
     public var cumulativeSmbCap60Min: Double
     public var recentLowBG45Min: Double
     public var timeSinceLastSmbMin: Double
-    public var postRescueTightRampCap: Double?
     /// The local calendar used for the circadian hour and the minutes past the hour.
     public var calendar: Calendar
 
@@ -286,7 +285,6 @@ public struct V1Inputs {
         cumulativeSmbCap60Min: Double,
         recentLowBG45Min: Double,
         timeSinceLastSmbMin: Double,
-        postRescueTightRampCap: Double?,
         calendar: Calendar = .current
     ) {
         self.glucoseStatus = glucoseStatus
@@ -303,7 +301,6 @@ public struct V1Inputs {
         self.cumulativeSmbCap60Min = cumulativeSmbCap60Min
         self.recentLowBG45Min = recentLowBG45Min
         self.timeSinceLastSmbMin = timeSinceLastSmbMin
-        self.postRescueTightRampCap = postRescueTightRampCap
         self.calendar = calendar
     }
 }
@@ -371,8 +368,6 @@ public enum BoostV1Engine {
     /// Post-rescue window threshold (mg/dL) for the 45-min rolling minimum (DetermineBasalBoost
     /// POST_RESCUE_LOW_THRESHOLD_MGDL), shared with the V6 seam's post-rescue cap.
     public static let postRescueLowThresholdMgdl = 75.0
-    /// Treatment-arm cap on the post-rescue scale (DetermineBasalBoost TIGHT_RAMP_CAP).
-    public static let tightRampCap = 0.60
 
     // MARK: Kotlin arithmetic
 
@@ -1547,12 +1542,9 @@ public enum BoostV1Engine {
                 }
             }
 
-            // Composed post-rescue rebound guard, with the tight-ramp trial cap
-            let tightRamp = input.postRescueTightRampCap != nil
-            if inPostRescueWindow, COB == 0.0, bg < 170.0 || tightRamp, microBolus > 0, !fastCarbScaleApplied {
-                let prScale = tightRamp
-                    ? jmin(postRescueReboundScale(bg: bg), input.postRescueTightRampCap!)
-                    : postRescueReboundScale(bg: bg)
+            // Composed post-rescue rebound guard (the tight-ramp trial arm was removed in Boost 6.4.4)
+            if inPostRescueWindow, COB == 0.0, bg < 170.0, microBolus > 0, !fastCarbScaleApplied {
+                let prScale = postRescueReboundScale(bg: bg)
                 let preSMB = microBolus
                 microBolus = floorTo(microBolus * prScale, roundSMBTo)
                 rT

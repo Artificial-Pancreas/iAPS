@@ -320,4 +320,27 @@ final class BoostGateTests: XCTestCase {
         XCTAssertEqual(r.state, .inactive)
         XCTAssertEqual(r.profilePercent, 130)
     }
+
+    func testAHighTargetSwitchesBoostOffUnlessAllowedOrBoostsOwn() {
+        func closes(allow: Bool = false, tt: Double? = nil, override: Double? = nil, own: Bool = false) -> Bool {
+            BoostGate.highTargetClosesBoost(
+                allowWithHighTt: allow, tempTargetMgdl: tt, overrideTargetMgdl: override, normalTargetMgdl: 99,
+                boostRecoveryTt: own
+            )
+        }
+        XCTAssertTrue(closes(tt: 150))
+        XCTAssertFalse(closes(tt: 99)) // at the setting is not above it
+        XCTAssertFalse(closes(allow: true, tt: 150))
+        XCTAssertFalse(closes(tt: 144, own: true)) // Boost's own recovery target keeps Boost on
+        // An override's target counts when no temp target is set.
+        XCTAssertTrue(closes(override: 150))
+        XCTAssertFalse(closes(override: 99))
+        XCTAssertFalse(closes(allow: true, override: 150))
+        XCTAssertFalse(closes())
+        // A set temp target decides over the override, in both directions.
+        XCTAssertFalse(closes(tt: 90, override: 150))
+        XCTAssertTrue(closes(tt: 150, override: 90))
+        // Boost's own target does not exempt an override when no temp target is running.
+        XCTAssertTrue(closes(override: 150, own: true))
+    }
 }

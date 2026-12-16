@@ -82,7 +82,6 @@ final class BoostV1NonFiniteTests: XCTestCase {
             cumulativeSmbCap60Min: 10,
             recentLowBG45Min: 999,
             timeSinceLastSmbMin: 720,
-            postRescueTightRampCap: nil,
             calendar: utc
         )
     }

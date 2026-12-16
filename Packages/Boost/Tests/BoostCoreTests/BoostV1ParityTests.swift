@@ -11,8 +11,8 @@ import XCTest
 /// number to 1e-9 and each prediction series exactly. Reason strings are not compared, except the
 /// `lowSuspend=1; ` tag, which the V6 seam reads from the reason.
 ///
-/// The local oracle in `artificial-pancreas/boost-oracle` (run.sh) generates both files against AAPS
-/// Boost 6.4.2. `BOOST_V1_PARITY_KOTLIN` names another Kotlin output in the same directory, e.g. the one
+/// The local oracle in `artificial-pancreas/boost-oracle` (run.sh) generates both files. The Kotlin output must
+/// come from the AAPS Boost the engine is synced to (6.4.4, which removed the post-rescue tight-ramp trial). `BOOST_V1_PARITY_KOTLIN` names another Kotlin output in the same directory, e.g. the one
 /// from the oracle built without a patch, to see which cases that patch accounts for.
 final class BoostV1ParityTests: XCTestCase {
     private func fixtureDir() -> URL? {
@@ -101,7 +101,10 @@ final class BoostV1ParityTests: XCTestCase {
             boostActive: bool(p, "boostActive"), profileSwitch: int(p, "profileSwitch"), boostBolus: dbl(p, "boostBolus"),
             boostMaxIOB: dbl(p, "boostMaxIOB"), boostInsulinReq: dbl(p, "boostInsulinReq"), boostScale: dbl(p, "boostScale"),
             boostPercentScale: dbl(p, "boostPercentScale"), enableBoostPercentScale: bool(p, "enableBoostPercentScale"),
-            enableCircadianISF: bool(p, "enableCircadianISF"), recentLowBG: dbl(p, "recentLowBG"),
+            // AAPS removed Circadian ISF from the engine in 6.4.0 (a558eb1d0f), and the adapter always passes it
+            // off. The cases may still draw it, so it is read as off here; the engine's circadian branch is
+            // not reachable from the adapter and is not compared.
+            enableCircadianISF: false, recentLowBG: dbl(p, "recentLowBG"),
             dynIsfMode: bool(p, "dynIsfMode")
         )
         return V1Inputs(
@@ -126,7 +129,6 @@ final class BoostV1ParityTests: XCTestCase {
             cumulativeSmbCap60Min: dbl(c, "cumulativeSmbCap60Min"),
             recentLowBG45Min: dbl(c, "recentLowBG45Min"),
             timeSinceLastSmbMin: dbl(c, "timeSinceLastSmbMin"),
-            postRescueTightRampCap: dblN(c, "postRescueTightRampCap"),
             calendar: calendar
         )
     }

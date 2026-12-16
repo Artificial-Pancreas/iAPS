@@ -37,7 +37,6 @@ final class BoostTier4Tests: XCTestCase {
             cumulativeSmbCap60Min: 10,
             recentLowBG45Min: 999,
             timeSinceLastSmbMin: 720,
-            postRescueTightRampCap: nil,
             calendar: utc
         )
         let rT = try BoostV1Engine.determineBasal(input)

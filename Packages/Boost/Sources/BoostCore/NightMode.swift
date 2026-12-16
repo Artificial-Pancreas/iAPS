@@ -184,6 +184,29 @@ public enum LieIn {
         return (min(configuredEnd, learnedEnd), (learnedEnd + sleepInMin) % 1440)
     }
 
+    /// Whether `lastWakeMs` falls on or after the learned night end less the schedule tolerance, judged on
+    /// the clock from `nowMs` (AAPS StepFeed.lieIn's wakeFromMs). Valid inside the lie-in window only: before the
+    /// wake-from time it measures from yesterday's.
+    public static func wokeThisMorning(nowMs: Double, nowMinuteOfDay: Int, learnedEnd: Int, lastWakeMs: Double) -> Bool {
+        let sinceWakeFromMin = (nowMinuteOfDay - learnedEnd + SleepStateConstants.sleepScheduleToleranceMin + 1440) % 1440
+        return lastWakeMs >= nowMs - Double(sinceWakeFromMin) * 60000
+    }
+
+    /// The lie-in for one cycle, as every reader takes it: the Boost gate, night mode and the inactivity hold.
+    /// Inside the window, with steps read, the last 60 min under the setting and no genuine wake this morning.
+    /// Since 6.4.3 (AAPS 783adfa13c) the wake ends it for the rest of the morning for every reader, also when
+    /// the person goes back to bed; before, the inactivity hold came back once the 60-min steps fell under
+    /// the setting.
+    public static func active(
+        stepsAvailable: Bool, nowMs: Double, nowMinuteOfDay: Int, window: (start: Int, end: Int)?, learnedEnd: Int,
+        steps60: Double, sleepInSteps: Double, lastWakeMs: Double
+    ) -> Bool {
+        guard stepsAvailable, let window,
+              NightMode.minuteInWindow(now: nowMinuteOfDay, start: window.start, end: window.end) else { return false }
+        return steps60 < sleepInSteps
+            && !wokeThisMorning(nowMs: nowMs, nowMinuteOfDay: nowMinuteOfDay, learnedEnd: learnedEnd, lastWakeMs: lastWakeMs)
+    }
+
     /// One source's trailing step counts, as they stood at `endMs`.
     public struct StepCount {
         public var endMs: Double
@@ -239,6 +262,21 @@ public enum BoostGate {
         detectorSleeping: Bool
     ) -> Bool {
         !nightSleepPeriod && !inNightWindow && !(v6Active && detectorSleeping)
+    }
+
+    /// Whether a high target switches Boost off (AAPS highTtSwitchesBoostOff): a temp target above the normal
+    /// target, with Allow Boost with High Temp Targets off, unless it is Boost's own post-exercise recovery
+    /// target. An override's target counts the same way when no temp target is set (a Trio addition, owner's
+    /// decision 13 December 2026: AAPS has no override target); a set temp target decides over the override, as
+    /// it does for the engine's targets. One rule for the Boost gate and for the inactivity raise, which AAPS
+    /// closes with the gate.
+    public static func highTargetClosesBoost(
+        allowWithHighTt: Bool, tempTargetMgdl: Double?, overrideTargetMgdl: Double?, normalTargetMgdl: Double,
+        boostRecoveryTt: Bool
+    ) -> Bool {
+        guard !allowWithHighTt else { return false }
+        if let tempTargetMgdl { return tempTargetMgdl > normalTargetMgdl && !boostRecoveryTt }
+        return overrideTargetMgdl.map { $0 > normalTargetMgdl } ?? false
     }
 
     /// The sleep signals the gate and the inactivity exclusion use, after the boundary-exit hold.

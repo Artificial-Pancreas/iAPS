@@ -103,6 +103,20 @@ final class PrimerTests: XCTestCase {
         XCTAssertGreaterThan(d.primerBolusU, 0)
     }
 
+    func testASlowingRiseDoesNotOpenThePrimer() {
+        // AAPS 6.4.3 b7aaacdec7: delta 10.0 under shortAvgDelta 10.7 is a slowing rise.
+        XCTAssertEqual(
+            BoostV5Engine.decide(inputs(delta: 10, shortAvgDelta: 10.7, deltaAccl: -6.5), persisted: observing()).primerBolusU, 0
+        )
+        // Boundary: delta equal to shortAvgDelta is not slowing.
+        XCTAssertGreaterThan(
+            BoostV5Engine.decide(inputs(delta: 6, shortAvgDelta: 6, deltaAccl: 0), persisted: observing()).primerBolusU, 0
+        )
+        XCTAssertEqual(
+            BoostV5Engine.decide(inputs(delta: 6, shortAvgDelta: 6.01, deltaAccl: -0.2), persisted: observing()).primerBolusU, 0
+        )
+    }
+
     func testNoPrimerOnceTheSessionHasCommitted() {
         // AAPS f1d0c93a8e: no primer on a second rise once a meal has been committed.
         var s = observing()

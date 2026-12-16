@@ -38,8 +38,7 @@ final class RequiredDosingInputsTests: XCTestCase {
                 "recentSmbVolume60Min",
                 "cumulativeSmbCap60Min",
                 "recentLowBG45Min",
-                "timeSinceLastSmbMin",
-                "postRescueTightRampCap"
+                "timeSinceLastSmbMin"
             ]
         )
     ]

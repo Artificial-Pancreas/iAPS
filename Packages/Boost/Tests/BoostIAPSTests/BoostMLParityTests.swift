@@ -146,7 +146,6 @@ final class BoostMLParityTests: XCTestCase {
             cumulativeSmbCap60Min: dbl(c, "cumulativeSmbCap60Min"),
             recentLowBG45Min: dbl(c, "recentLowBG45Min"),
             timeSinceLastSmbMin: dbl(c, "timeSinceLastSmbMin"),
-            postRescueTightRampCap: dblN(c, "postRescueTightRampCap"),
             calendar: calendar
         )
     }
