@@ -282,7 +282,7 @@ public struct BoostHourStrip: Equatable, Sendable {
                 category: .limited
             )
         }
-        if let limit = r.limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" }) {
+        if let limit = r.limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" || $0 == "recovery target" }) {
             return Now(symbol: "arrow.down.to.line", value: "Capped", caption: limit, category: .limited)
         }
         if let state = r.v6State, state != "IDLE" {
@@ -330,7 +330,7 @@ public struct BoostHourStrip: Equatable, Sendable {
             caption = tier.map { "SMB · \($0)" } ?? "SMB"
             short = tier ?? "SMB"
         }
-        if let limit = r.limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" }) {
+        if let limit = r.limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" || $0 == "recovery target" }) {
             caption += " · \(limit)"
             short = limit
         }
@@ -519,7 +519,7 @@ public extension BoostDecisionRecord {
             }
         }
         if capReached == true || tier == "CUMULATIVE_SMB_CAP" { return "60m cap" }
-        if let limit = limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" }) { return limit }
+        if let limit = limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" || $0 == "recovery target" }) { return limit }
         return nil
     }
 }

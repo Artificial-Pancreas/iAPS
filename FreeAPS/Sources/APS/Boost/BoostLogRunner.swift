@@ -14,6 +14,8 @@ actor BoostRunner {
     let modelLog: BoostModelLogStore
     private let autoConfig: BoostAutoConfigService
     private let glucoseHistory: CoreDataStorage
+    /// Reads the running temp target, and sets and cancels Boost's own recovery temp target.
+    private let tempTargets: TempTargetsStorage
     let stepSource = BoostStepSource()
     /// The 14-day low gate, recomputed off the dosing path at most hourly; nil until the first computation.
     private var lowGate: BoostLowExposureGate?
@@ -29,9 +31,11 @@ actor BoostRunner {
         history: BoostDecisionHistoryStore,
         modelLog: BoostModelLogStore,
         autoConfig: BoostAutoConfigService,
-        glucoseHistory: CoreDataStorage
+        glucoseHistory: CoreDataStorage,
+        tempTargets: TempTargetsStorage
     ) {
         self.storage = storage
+        self.tempTargets = tempTargets
         self.glucoseHistory = glucoseHistory
         self.settingsStore = settingsStore
         self.history = history
@@ -50,9 +54,9 @@ actor BoostRunner {
     func dose(_ inputs: BoostCycleInputs, context: BoostSuggestionContext, advancesState: Bool) async throws -> Suggestion? {
         let settings = await settingsStore.settings()
         guard settings.enabled else { return nil }
-        let inputs = withLowGate(await withSteps(inputs, settings: settings), settings: settings)
+        let inputs = await withTempTarget(withLowGate(await withSteps(inputs, settings: settings), settings: settings))
         defer { if advancesState { autoConfig.checkSoon() } }
-        return try await serializer.run {
+        let (suggestion, decision) = try await serializer.run {
             let prior = await loadState()
             do {
                 let (suggestion, decision, newState) = try BoostCycle.dose(
@@ -72,7 +76,7 @@ actor BoostRunner {
                     let computed = record.boost.map(BoostDecisionRecord.doseText) ?? "-"
                     debug(.openAPS, "Boost (state kept), computed only: \(computed) | \(suggestion.reason)")
                 }
-                return suggestion
+                return (suggestion, decision)
             } catch {
                 let record = BoostDecisionRecord(date: inputs.clock, mode: .dosing, error: "\(error)", enacted: nil)
                 if advancesState {
@@ -82,6 +86,30 @@ actor BoostRunner {
                     debug(.openAPS, "Boost (state kept): no decision: \(error)")
                 }
                 throw error
+            }
+        }
+        if advancesState { applyRecoveryTarget(decision) }
+        return suggestion
+    }
+
+    /// Sets or cancels Boost's own recovery temp target as the loop's cycle decided, each only if the running temp
+    /// target still allows it. Not awaited: the temp target store publishes the change to the loop.
+    private func applyRecoveryTarget(_ decision: BoostDecision) {
+        let tempTargets = tempTargets
+        if let start = decision.recoveryTargetCancel {
+            Task.detached(priority: .userInitiated) {
+                let cancelled = await tempTargets.cancelTempTarget(startedAt: start)
+                debug(.openAPS, "Boost recovery target: \(cancelled ? "cancelled" : "not running, nothing cancelled")")
+            }
+        }
+        if let request = decision.recoveryTargetRequest {
+            Task.detached(priority: .userInitiated) {
+                let set = await tempTargets.enactUnlessRunning(request.tempTarget(enteredBy: TempTarget.manual))
+                debug(
+                    .openAPS,
+                    set ? "Boost recovery target: \(request.targetMgdl) mg/dL for \(request.durationMin) min"
+                        : "Boost recovery target: a temp target is running, so none is set"
+                )
             }
         }
     }
@@ -118,7 +146,7 @@ actor BoostRunner {
             rate: suggestion.rate.map { NSDecimalNumber(decimal: $0).doubleValue },
             duration: suggestion.duration
         )
-        let inputs = withLowGate(await withSteps(inputs, settings: settings), settings: settings)
+        let inputs = await withTempTarget(withLowGate(await withSteps(inputs, settings: settings), settings: settings))
         await serializer.run {
             let prior = await loadState()
             do {
@@ -191,6 +219,13 @@ actor BoostRunner {
         let current = await serializer.run { await loadState() }
         let offsetMs = Double(TimeZone.current.secondsFromGMT()) * 1000
         return BoostPreMeal.learned(current.mealTimes, settings: settings, localOffsetMs: offsetMs)
+    }
+
+    /// The temp target running now, from which Boost tells its own recovery target.
+    private func withTempTarget(_ inputs: BoostCycleInputs) async -> BoostCycleInputs {
+        var inputs = inputs
+        inputs.activeTempTarget = await tempTargets.current()
+        return inputs
     }
 
     /// The phone's steps when "Use steps" is on, read before the cycle within the step source's time bound.

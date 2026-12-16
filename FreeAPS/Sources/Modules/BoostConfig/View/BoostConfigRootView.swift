@@ -357,11 +357,17 @@ extension BoostConfig {
                         row("Window", number(\.postExerciseHours), unit: "h", .postExerciseWindow)
                         row("Boost scale", number(\.postExerciseScale), .postExerciseScale)
                         row("Minimum exercise", integer(\.postExerciseMinDurationMin), unit: "min", .postExerciseMinimum)
+                        row(
+                            "Recovery target",
+                            glucose(\.postExerciseTargetMgdl),
+                            unit: state.units.rawValue,
+                            .postExerciseTarget
+                        )
                     }
                 } header: { header("After exercise", .postExercise) }
                 footer: {
                     Text(
-                        "After at least the minimum of activity, the Boost bolus cap and Boost scale are multiplied by the scale for the window. No temp target is set."
+                        "After at least the minimum of activity, the Boost bolus cap and Boost scale are multiplied by the scale for the window, and Boost sets a temp target at the recovery target for it unless a temp target or an override is running."
                     )
                 }
             }

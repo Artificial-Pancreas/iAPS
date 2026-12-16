@@ -56,6 +56,8 @@ struct BoostAssembly {
     var maxBG: Double
     var targetBG: Double
     var temptargetSet: Bool
+    /// Boost's own recovery temp target is the one running (`BoostRecoveryTarget.active`).
+    var recoveryTt: Bool
     /// The scheduled profile target, without override or temp target (night mode's reference).
     var profileTargetBG: Double
 
@@ -264,12 +266,15 @@ enum BoostInputAssembly {
         // The gate, sleep, the lie-in and activity
         let variables = inputs.profile.dynamicVariables
         let overrideTarget = variables.overrideTarget.boostDouble
+        let recoveryTt = BoostRecoveryTarget.active(
+            inputs.activeTempTarget, tempTargetSet: temptargetSet, settings: boost, nowMs: nowMs, state: environment
+        )
         let highTarget = BoostGate.highTargetClosesBoost(
             allowWithHighTt: boost.allowBoostWithHighTempTarget,
             tempTargetMgdl: temptargetSet ? targetBG : nil,
             overrideTargetMgdl: variables.useOverride && overrideTarget != 0 && overrideTarget != 6 ? overrideTarget : nil,
             normalTargetMgdl: boost.normalTargetMgdl,
-            boostRecoveryTt: false
+            boostRecoveryTt: recoveryTt
         )
         let overridePercent = variables.useOverride ? variables.overridePercentage.boostDouble : 100
         let env = BoostEnvironment.evaluate(
@@ -284,6 +289,7 @@ enum BoostInputAssembly {
                 highTarget: highTarget
                     ? (temptargetSet ? BoostEnvironment.highTempTargetCause : BoostEnvironment.highOverrideTargetCause)
                     : nil,
+                boostRecoveryTt: recoveryTt,
                 overridePercent: overridePercent
             ),
             state: environment
@@ -347,6 +353,7 @@ enum BoostInputAssembly {
             maxBG: maxBG,
             targetBG: targetBG,
             temptargetSet: temptargetSet,
+            recoveryTt: recoveryTt,
             profileTargetBG: profileTargetBG,
             maxIOB: maxIOB,
             boostMaxIOB: boostMaxIOB,

@@ -284,7 +284,9 @@ public enum BoostEvents {
             }
         }
         if r.capReached == true || r.tier == "CUMULATIVE_SMB_CAP" { return "60-min cap" }
-        if let limit = r.limits?.first(where: { $0 == "max IOB" || $0 == "max bolus" || $0 == "smb interval" }) {
+        if let limit = r.limits?
+            .first(where: { $0 == "max IOB" || $0 == "max bolus" || $0 == "recovery target" || $0 == "smb interval" })
+        {
             return limit == "smb interval" ? "SMB interval" : limit
         }
         return nil

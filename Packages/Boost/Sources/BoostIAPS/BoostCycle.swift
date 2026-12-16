@@ -43,7 +43,7 @@ public struct BoostDecision: Equatable, Sendable {
     public var cumulativeCapReached: Bool
     /// What the step-driven rules applied: steps, sleep, lie-in, activity, recovery, the load shadow.
     public var environmentTags: [String]
-    /// Adapter limits that changed the dose: "smb interval", "max bolus", "max IOB", "max safe basal".
+    /// Adapter limits that changed the dose: "recovery target", "smb interval", "max bolus", "max IOB", "max safe basal".
     public var limits: [String]
     public var reason: String
 
@@ -88,6 +88,12 @@ public struct BoostDecision: Equatable, Sendable {
     /// Inside night mode's period (the window, a sleep-driven night or a lie-in), before its glucose, COB and low
     /// temp target conditions; nil with night mode off.
     public var nightModePeriod: Bool?
+    /// Boost's own recovery temp target ran this cycle (`BoostRecoveryTarget`).
+    public var recoveryTarget = false
+    /// The recovery temp target Boost asks the app to set; the app sets it on the loop's own cycle, when Boost doses.
+    public var recoveryTargetRequest: BoostRecoveryTarget.Request?
+    /// The start of Boost's own recovery temp target to cancel, as for `recoveryTargetRequest`.
+    public var recoveryTargetCancel: Date?
 
     /// One log line.
     public static let smbPreferencesOffTag = "SMB not allowed (SMB preferences off)"
@@ -200,6 +206,17 @@ public enum BoostCycle {
 
         var newState = state
         newState.environment = a.environment.state
+        let overrideRunning = variables.useOverride
+        let recoveryRequest = BoostRecoveryTarget.request(
+            settings: settings, nowMs: a.nowMs, previous: state.environment, next: newState.environment.recovery,
+            tempTargetRunning: a.temptargetSet || inputs.activeTempTarget != nil, overrideRunning: overrideRunning
+        )
+        if let recoveryRequest {
+            newState.environment.recoveryTtStartMs = recoveryRequest.start.timeIntervalSince1970 * 1000
+        }
+        let recoveryCancel = BoostRecoveryTarget.cancellation(
+            inputs.activeTempTarget, state: state.environment, overrideRunning: overrideRunning
+        )
         if settings.useSteps { newState.environment.lastMlMealLikely = rT.mlMealLikely }
         if let ring = scoring.ring { newState.mlRing = ring }
         if let vector = scoring.hypoVector { newState.lastHypoVector = vector }
@@ -344,6 +361,24 @@ public enum BoostCycle {
             reason += dropped.reasonText
             tranche = dropped
         }
+        // Boost's own recovery target: every SMB to the Boost bolus cap times the recovery scale, and the part of a
+        // temp basal above the current basal V1 was given to the scale (AAPS recoveryTtSmbCap, recoveryTtRateCap)
+        var limits: [String] = []
+        if a.recoveryTt {
+            let held = recoveryTargetCaps(
+                units: units, rate: rate, currentBasal: a.settings.currentBasal, boostBolus: settings.boostBolus,
+                scale: a.environment.state.recovery.activeRecoveryScale, increment: a.bolusIncrement
+            )
+            units = held.units
+            rate = held.rate
+            if held.limited { limits.append("recovery target") }
+            reason += held.reason
+        }
+        if let recoveryRequest {
+            reason +=
+                "Boost recovery target \(fmt(recoveryRequest.targetMgdl.boostDouble)) for \(recoveryRequest.durationMin) min; "
+        }
+        if recoveryCancel != nil { reason += "Boost recovery target cancelled: an override is in use; " }
         if let text = preMeal.reason { reason += text }
         // Only while it holds a feature off; the decision and its record keep the status every cycle
         if let status = gate.status, !gate.open { reason += "lowGate=\(status); " }
@@ -356,7 +391,6 @@ public enum BoostCycle {
         }
 
         // The SMB interval, against the newest bolus of any kind
-        var limits: [String] = []
         if let smb = units, smb > 0, a.lastBolusTimeMs > 0 {
             let intervalMs = a.settings.smbInterval * 60000
             if a.lastBolusTimeMs + intervalMs - smbIntervalToleranceMs > a.nowMs {
@@ -446,9 +480,39 @@ public enum BoostCycle {
             v1LowSuspend: v1LowSuspend,
             exerciseActive: a.environment.v6ExerciseActive,
             postRescueWindow: inPostRescueWindow,
-            nightModePeriod: nightModePeriod(a.nightMode)
+            nightModePeriod: nightModePeriod(a.nightMode),
+            recoveryTarget: a.recoveryTt,
+            recoveryTargetRequest: recoveryRequest,
+            recoveryTargetCancel: recoveryCancel
         )
         return (decision, newState)
+    }
+
+    /// Under Boost's own recovery target: the SMB to the Boost bolus cap times the recovery scale, floored to the
+    /// increment, and the part of a temp basal above the current basal times the scale. `limited` names the cap when it
+    /// cut the SMB, or the temp on a cycle without an SMB (AAPS limit("recovery_tt")).
+    static func recoveryTargetCaps(
+        units: Double?, rate: Double?, currentBasal: Double, boostBolus: Double, scale: Double, increment: Double
+    ) -> (units: Double?, rate: Double?, limited: Bool, reason: String) {
+        var units = units
+        var rate = rate
+        var limited = false
+        var reason = "Boost recovery target ×\(fmt(scale)); "
+        let capU = RecoveryTarget.smbCapU(boostBolusU: boostBolus, recoveryScale: scale, bolusIncrement: increment)
+        if let smb = units, smb > capU {
+            units = capU
+            limited = true
+            reason += "recovery target: SMB \(fmt(smb))U to \(fmt(capU))U; "
+        }
+        if let requested = rate {
+            let scaled = RecoveryTarget.rate(requested, currentBasal: currentBasal, recoveryScale: scale)
+            if abs(scaled - requested) > 1E-9 {
+                rate = scaled
+                if (units ?? 0) <= 0 { limited = true }
+                reason += "recovery target: temp \(fmt(requested))U/h to \(fmt(scaled))U/h; "
+            }
+        }
+        return (units, rate, limited, reason)
     }
 
     /// From `NightMode.evaluate`'s deciding gate: past the period gate unless disabled or outside it.
@@ -520,7 +584,8 @@ public enum BoostCycle {
             smbInterval: Int(s.smbInterval.rounded()),
             enableSMBWithCOB: s.enableSMBWithCOB,
             enableSMBWithTemptarget: s.enableSMBWithTemptarget,
-            allowSMBWithHighTemptarget: s.allowSMBWithHighTemptarget,
+            // Boost's own recovery target allows SMBs while the gate is open (AAPS smbAllowedWithHighTt)
+            allowSMBWithHighTemptarget: s.allowSMBWithHighTemptarget || (a.boostActive && a.recoveryTt),
             enableSMBAlways: s.enableSMBAlways,
             enableSMBAfterCarbs: s.enableSMBAfterCarbs,
             maxSMBBasalMinutes: Int(s.maxSMBBasalMinutes.rounded()),

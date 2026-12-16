@@ -40,6 +40,7 @@ enum BoostInfoTopic {
     case postExerciseWindow
     case postExerciseScale
     case postExerciseMinimum
+    case postExerciseTarget
     case mealEngine
     case aggression
     case hypoCaution
@@ -108,6 +109,7 @@ enum BoostInfoTopic {
         case .postExerciseWindow: return "Recovery window"
         case .postExerciseScale: return "Recovery scale"
         case .postExerciseMinimum: return "Minimum exercise"
+        case .postExerciseTarget: return "Recovery target"
         case .mealEngine: return "Meal engine"
         case .aggression: return "Aggression"
         case .hypoCaution: return "Hypo caution"
@@ -165,7 +167,7 @@ enum BoostInfoTopic {
         case .cumulativeCap:
             return "When the SMBs of the last 60 minutes (from pump history; manual boluses and primer temp basals not counted) reach this, neither engine gives another SMB; temp basals continue. Lower is more conservative; 0 turns the cap off. Default 10 U, 0 to 10 U. Derive from history sets it to the confirmed cap plus twice the committed cap."
         case .allowHighTempTarget:
-            return "Off, a temp target above the normal target, or an override's target above it without a temp target, closes the Boost gate: tiers 1 to 7 and the meal engine stop. Regular oref1 still follows iAPS's own rule, with no SMBs at a temp target above \(g(100)) unless iAPS's Allow SMB with high temp target is on. On keeps Boost running under a high temp or override target, which is more aggressive. Off by default."
+            return "Off, a temp target above the normal target, or an override's target above it without a temp target, closes the Boost gate: tiers 1 to 7 and the meal engine stop. Regular oref1 still follows iAPS's own rule, with no SMBs at a temp target above \(g(100)) unless iAPS's Allow SMB with high temp target is on. Boost's own recovery target does not close it. On keeps Boost running under a high temp or override target, which is more aggressive. Off by default."
         case .night:
             return "The night window always closes the Boost gate: tiers 1 to 7 and the meal engine are off, regular oref1 can still give SMBs, and temp basals continue. Night mode adds, in the window, no SMB at all while glucose is below the profile target plus the offset (table)."
         case .nightWindow:
@@ -208,11 +210,13 @@ enum BoostInfoTopic {
         case .sleepHysteresis:
             return "Minutes the asleep reading must hold before it counts, and the extra hold (plus 5 minutes) after the window ends. Longer holds sleep, and the closed gate, longer. Default 10 min, 5 to 30."
         case .postExercise:
-            return "After an active spell of at least the minimum, for the window, the Boost bolus cap and Boost scale are multiplied by the recovery scale, and the meal engine halves its budget (a fixed 0.5, not the recovery scale). The inactive profile does not apply in the window. No temp target is set. Off by default; on is more conservative."
+            return "After an active spell of at least the minimum, for the window, the Boost bolus cap and Boost scale are multiplied by the recovery scale, and the meal engine halves its budget (a fixed 0.5, not the recovery scale). The inactive profile does not apply in the window. When the window opens, Boost sets a temp target named Boost recovery at the recovery target for the window, unless a temp target or an override is running. Under it Boost stays on, each SMB is at most the Boost bolus cap times the recovery scale, and a temp basal above the current basal is reduced by the scale. A temp target you set replaces it; an override you set cancels it. Off by default; on is more conservative."
         case .postExerciseWindow:
             return "Hours after the active spell ends during which recovery applies. Longer is more conservative. Default 2 h, 0.5 to 8 h."
         case .postExerciseScale:
             return "Multiplies the Boost bolus cap and Boost scale in the recovery window. Lower is more conservative. Default 0.5, 0 to 1; below 0.1 acts as 0.1."
+        case .postExerciseTarget:
+            return "The temp target Boost sets for the recovery window, 10 mg/dL higher after resistance exercise. Default 144 mg/dL (8.0 mmol/L), 90 to 200 mg/dL."
         case .postExerciseMinimum:
             return "Minutes an active spell must last for its end to open a recovery window. Default 10 min, 1 to 120."
         case .mealEngine:

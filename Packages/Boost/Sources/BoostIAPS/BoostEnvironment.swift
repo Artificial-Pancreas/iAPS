@@ -62,6 +62,8 @@ public enum BoostEnvironment {
         /// The cause when a high temp or override target closes the gate (`BoostGate.highTargetClosesBoost`); nil when
         /// none does.
         var highTarget: String?
+        /// Boost's own recovery temp target is running (`BoostRecoveryTarget.active`).
+        var boostRecoveryTt = false
         /// 100 without an override percentage.
         var overridePercent: Double
     }
@@ -93,6 +95,7 @@ public enum BoostEnvironment {
         }
 
         var next = state
+        next.lastCycleMs = i.nowMs
         var tags: [String] = []
         let counts = i.steps.counts
         // A lie-in's start and clearing and the activity rules decide only on this cycle's counts (AAPS `available`).
@@ -232,7 +235,7 @@ public enum BoostEnvironment {
             // The inactivity raise adds insulin: closed with the gate, and for the whole recovery window and on the cycle
             // a bout ends, read from the last cycle's recovery state.
             raiseGateOpen: RecoveryTarget.inactivityRaiseGateOpen(
-                boostActive: open, boostRecoveryTt: false, recoveryEnabled: s.postExerciseEnabled,
+                boostActive: open, boostRecoveryTt: i.boostRecoveryTt, recoveryEnabled: s.postExerciseEnabled,
                 recoveryWindowEndMs: state.recovery.recoveryWindowEndMs, boutRunning: state.recovery.wasExerciseActive,
                 nowMs: i.nowMs
             ),

@@ -104,6 +104,10 @@ public struct BoostEnvironmentState: Codable, Equatable, Sendable {
     public var stepHistory: ActivityLoadTracker.StepHistory
     /// The last cycle in a lie-in; nil once it ends. A cycle without counts carries it on.
     public var lieInMs: Double?
+    /// When Boost last asked for its own recovery temp target (`BoostRecoveryTarget`); nil before the first.
+    public var recoveryTtStartMs: Double?
+    /// The previous cycle with steps on; nil before the first.
+    public var lastCycleMs: Double?
 
     public init(
         sleep: SleepDetectorState = SleepDetectorState(),
@@ -114,7 +118,9 @@ public struct BoostEnvironmentState: Codable, Equatable, Sendable {
         recovery: RecoveryState = RecoveryState(),
         lastExerciseState: ExerciseState = .active,
         stepHistory: ActivityLoadTracker.StepHistory = ActivityLoadTracker.StepHistory(),
-        lieInMs: Double? = nil
+        lieInMs: Double? = nil,
+        recoveryTtStartMs: Double? = nil,
+        lastCycleMs: Double? = nil
     ) {
         self.sleep = sleep
         self.sleepHistory = sleepHistory
@@ -125,6 +131,8 @@ public struct BoostEnvironmentState: Codable, Equatable, Sendable {
         self.lastExerciseState = lastExerciseState
         self.stepHistory = stepHistory
         self.lieInMs = lieInMs
+        self.recoveryTtStartMs = recoveryTtStartMs
+        self.lastCycleMs = lastCycleMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -142,5 +150,7 @@ public struct BoostEnvironmentState: Codable, Equatable, Sendable {
         lastExerciseState = value(.lastExerciseState, d.lastExerciseState)
         stepHistory = value(.stepHistory, d.stepHistory)
         lieInMs = (try? c.decodeIfPresent(Double.self, forKey: .lieInMs)) ?? nil
+        recoveryTtStartMs = (try? c.decodeIfPresent(Double.self, forKey: .recoveryTtStartMs)) ?? nil
+        lastCycleMs = (try? c.decodeIfPresent(Double.self, forKey: .lastCycleMs)) ?? nil
     }
 }

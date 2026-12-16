@@ -67,7 +67,8 @@ final class APSAssembly: Assembly {
                 history: r.resolve(BoostDecisionHistoryStore.self)!,
                 modelLog: r.resolve(BoostModelLogStore.self)!,
                 autoConfig: r.resolve(BoostAutoConfigService.self)!,
-                glucoseHistory: CoreDataStorage()
+                glucoseHistory: CoreDataStorage(),
+                tempTargets: r.resolve(TempTargetsStorage.self)!
             )
         }
         container.register(OpenAPS.self) { r in

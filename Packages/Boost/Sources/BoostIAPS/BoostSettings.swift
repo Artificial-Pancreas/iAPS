@@ -21,7 +21,7 @@ public struct BoostSettings: Codable, Equatable, Sendable {
     public var boostPercentScale: Double = 200
     public var enableBoostPercentScale: Bool = true
     /// A temp target above `normalTargetMgdl`, or an override's target above it without one, closes the Boost gate
-    /// unless this is on.
+    /// unless this is on. Boost's own recovery target does not (`BoostRecoveryTarget`).
     public var allowBoostWithHighTempTarget: Bool = false
     public var normalTargetMgdl: Double = 99
     /// Sum of SMBs in the last 60 minutes at which further SMBs stop, U; 0 turns the cap off.
@@ -93,6 +93,8 @@ public struct BoostSettings: Codable, Equatable, Sendable {
     public var postExerciseScale: Double = 0.5
     /// Minutes of exercise before its end opens a recovery window.
     public var postExerciseMinDurationMin: Int = 10
+    /// The temp target Boost sets for a recovery window, mg/dL (`BoostRecoveryTarget`).
+    public var postExerciseTargetMgdl: Double = 144
     /// Night mode also while the sleep detector reads asleep.
     public var nightModeAutoBySleep: Bool = false
     public var preSleepLeadMin: Int = 60
@@ -167,6 +169,7 @@ public struct BoostSettings: Codable, Equatable, Sendable {
         postExerciseHours = try value(.postExerciseHours, d.postExerciseHours)
         postExerciseScale = try value(.postExerciseScale, d.postExerciseScale)
         postExerciseMinDurationMin = try value(.postExerciseMinDurationMin, d.postExerciseMinDurationMin)
+        postExerciseTargetMgdl = try value(.postExerciseTargetMgdl, d.postExerciseTargetMgdl)
         nightModeAutoBySleep = try value(.nightModeAutoBySleep, d.nightModeAutoBySleep)
         preSleepLeadMin = try value(.preSleepLeadMin, d.preSleepLeadMin)
         sleepHysteresisMin = try value(.sleepHysteresisMin, d.sleepHysteresisMin)
@@ -210,6 +213,7 @@ public enum BoostSettingsLimits {
     public static let postExerciseHours = 0.5 ... 8.0
     public static let postExerciseScale = 0.0 ... 1.0
     public static let postExerciseMinDurationMin = 1 ... 120
+    public static let postExerciseTargetMgdl = 90.0 ... 200.0
     public static let preSleepLeadMin = 0 ... 180
     public static let sleepHysteresisMin = 5 ... 30
     public static let weekday = 1 ... 7
@@ -259,6 +263,7 @@ public extension BoostSettings {
         s.postExerciseHours = clamp(postExerciseHours, L.postExerciseHours, d.postExerciseHours)
         s.postExerciseScale = clamp(postExerciseScale, L.postExerciseScale, d.postExerciseScale)
         s.postExerciseMinDurationMin = clamp(postExerciseMinDurationMin, L.postExerciseMinDurationMin)
+        s.postExerciseTargetMgdl = clamp(postExerciseTargetMgdl, L.postExerciseTargetMgdl, d.postExerciseTargetMgdl)
         s.preSleepLeadMin = clamp(preSleepLeadMin, L.preSleepLeadMin)
         s.sleepHysteresisMin = clamp(sleepHysteresisMin, L.sleepHysteresisMin)
         s.autoConfigMinute = clamp(autoConfigMinute, L.minuteOfDay)

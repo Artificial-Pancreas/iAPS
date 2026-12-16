@@ -266,6 +266,7 @@ final class BoostHourStripTests: XCTestCase {
         XCTAssertEqual(iob.now.value, "Capped")
         XCTAssertEqual(iob.now.caption, "max IOB")
         XCTAssertEqual(latest(record { $0.limits = ["max bolus"] }).now.caption, "max bolus")
+        XCTAssertEqual(latest(record { $0.limits = ["recovery target"] }).now.caption, "recovery target")
         // V1's low suspend: its predictions below the threshold, not glucose low now
         let low = latest(record { $0.lowSuspend = true })
         XCTAssertEqual(
