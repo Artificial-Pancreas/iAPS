@@ -221,12 +221,44 @@ final class RedriveTests: XCTestCase {
     }
 
     func testReDerivationHoldsACommittedCapItWouldCarryPast5To5() {
-        // The Kotlin coerces every knob to its range; Trio clamps the committed cap explicitly.
+        // The Kotlin coerces every knob to its range, and so does Trio.
         let store = Store()
         store.value[.committedCapU] = 4.8
         store.run(derived(tdd: 160)) // baseline: derived 4.0
         store.run(derived(tdd: 240)) // derived 5.0: 4.8 x 1.25 = 6.0, inside the 25% step
         XCTAssertEqual(store.value[.committedCapU]!, 5.0, accuracy: 1E-9)
+    }
+
+    func testReDerivationHoldsAConfirmedCapItWouldCarryPast7_5To7_5() {
+        // AAPS coerces every knob to its key range; until 16 December 2026 Trio held only the committed cap.
+        let store = Store()
+        store.value[.confirmedCapU] = 7.0
+        store.run(suggestion(confirmedCapU: 2.5)) // baseline
+        for _ in 0 ..< 3 { store.run(suggestion(confirmedCapU: 5.0)) } // 7.0 x 1.25 = 8.75 inside the step
+        XCTAssertEqual(store.value[.confirmedCapU] ?? .nan, 7.5, accuracy: 1E-9)
+    }
+
+    func testReDerivationHoldsAggressionAndHypoCautionToTheirRanges() {
+        let store = Store()
+        store.value[.aggression] = 0.72
+        store.value[.hypoCaution] = 1.9
+        store.run(suggestion(aggression: 1.0, hypoCaution: 1.0)) // baselines
+        for _ in 0 ..< 3 { store.run(suggestion(aggression: 0.8, hypoCaution: 1.4)) }
+        XCTAssertEqual(store.value[.aggression] ?? .nan, 0.7, accuracy: 1E-9)
+        XCTAssertEqual(store.value[.hypoCaution] ?? .nan, 2.0, accuracy: 1E-9)
+    }
+
+    func testTheCumulativeCapFollowsTheConfirmedCapAfterItsRangeClamp() {
+        // 7.0 re-derived to 8.75 is held to 7.5 before the 60-minute cap is computed from it: 7.5 + 2 x 0.5 = 8.5,
+        // where the unclamped cap gave 8.75 + 1 = 9.75.
+        let store = Store()
+        store.value[.confirmedCapU] = 7.0
+        store.value[.committedCapU] = 0.5
+        store.value[.cumulativeSmbCap60Min] = 8.0 // the computed value at the start, so auto-config owns it
+        store.run(suggestion(confirmedCapU: 2.5)) // baseline
+        for _ in 0 ..< 3 { store.run(suggestion(confirmedCapU: 5.0)) }
+        XCTAssertEqual(store.value[.confirmedCapU] ?? .nan, 7.5, accuracy: 1E-9)
+        XCTAssertEqual(store.value[.cumulativeSmbCap60Min] ?? .nan, 8.5, accuracy: 1E-9)
     }
 
     func testReDerivationHoldsThePrimerToItsOwnMaximum() {

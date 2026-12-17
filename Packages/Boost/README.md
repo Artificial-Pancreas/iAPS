@@ -3,8 +3,10 @@
 Boost is the work of Tim Street. The Swift code here comes from the Trio port.
 
 - Origin: Diabettech/Trio, branch `boost-in-trio`, commit `f426ec211` (Boost 6.4.4), package `BoostPort/BoostV5Core` (module renamed to `BoostCore`). The model files come from `Trio/Resources/boost/` and are unchanged since `26d967b7`.
+- Taken since from the same branch:
+  - the weekly re-derivation holds every tracked setting to its range before the 60-minute cap is computed from it (`redriveRange`, commit `9883c7f49`; that commit's primer-route rule is not taken, see below).
 - AAPS reference: tim2000s/Boost, tag `4.0.0-boost-6.4.4` (`f2a16774c9`).
-- `BoostCore` follows that origin, with one deliberate difference: a non-finite number never becomes a dose (the V1 engine refuses carbs on board without carbs entered, and the max-IOB limit gives 0 for a non-finite SMB).
+- `BoostCore` follows that origin, with two deliberate differences: a non-finite number never becomes a dose (the V1 engine refuses carbs on board without carbs entered, and the max-IOB limit gives 0 for a non-finite SMB), and the weekly primer-route re-evaluation keeps a temp-basal route with no record of auto-config writing it, because the Boost screen has a route picker.
 - Boost's own post-exercise recovery temp target (AAPS 6.4.0) is `BoostRecoveryTarget` in `BoostIAPS`, over `RecoveryTarget` in `BoostCore`. The app sets and cancels it through the temp target store. As well as AAPS's rules, an override set while it runs cancels it.
 - `BoostIAPS` runs one Boost cycle from iAPS's determine-basal inputs and turns the decision into iAPS's suggestion.
 

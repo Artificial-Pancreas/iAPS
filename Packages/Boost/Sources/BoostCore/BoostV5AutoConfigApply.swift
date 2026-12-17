@@ -418,9 +418,10 @@ public enum BoostV5AutoConfigApply {
             let stepCap = abs(current) * redriveMaxStepRatio
             let bounded = min(max(rawProposed, current - stepCap), current + stepCap)
             var proposed = (bounded * 100).rounded() / 100
-            // The committed cap stays inside its setting's range, as the Kotlin's coerceIn(key.min, key.max)
-            // keeps every knob. Trio's other knobs rely on the decode clamp (REVIEW.md, pre-existing).
-            if knob == .committedCapU { proposed = min(max(proposed, 0), BoostV5AutoConfig.committedCapMaxU) }
+            // Every knob stays inside its setting's range, as the Kotlin's coerceIn(key.min, key.max) keeps
+            // it. Until 16 December 2026 only the committed cap was held here, so a confirmed cap could be
+            // written above 7.5 U and used until the preferences were next decoded.
+            if let range = redriveRange(knob) { proposed = min(max(proposed, range.lowerBound), range.upperBound) }
             // Aggression is never auto-raised above neutral. A raise stops at 1.0, and from a value
             // already at or above 1.0, which only the user can have set, it does not move. The
             // baseline is not advanced, so the withheld movement stays available.
@@ -845,6 +846,18 @@ public enum BoostV5AutoConfigApply {
             ? current > defaultValue + defaultEps
             : current < defaultValue - defaultEps
         return raised ? defaultValue : current
+    }
+
+    /// The AAPS key range of each setting `redriveKnobs` tracks (BoostSettingsAapsTests holds the same figures
+    /// against the AAPS keys). The computed settings are bounded where they are computed.
+    static func redriveRange(_ knob: BoostAutoConfigKnob) -> ClosedRange<Double>? {
+        switch knob {
+        case .aggression: return 0.7 ... 1.6
+        case .hypoCaution: return 1.0 ... 2.0
+        case .confirmedCapU: return 0 ... 7.5
+        case .committedCapU: return 0 ... BoostV5AutoConfig.committedCapMaxU
+        default: return nil
+        }
     }
 
     /// Reset for a switch: one set to its more-insulin side, against its default, goes back to the default.
