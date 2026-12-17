@@ -45,10 +45,15 @@ struct BoostAssembly {
     /// The ratio the profile ISF is divided by for `effectiveSens`; nil without autosens.
     var sensitivityRatio: Double?
     var sensitivitySource: BoostSensitivitySource?
-    /// The profile ISF after the override, before the ratio and the activity profile %.
+    /// The profile ISF after the override, before the ratio and `profileSwitch`.
     var profileISF: Double
-    /// The current basal after the override, before the activity profile % (`settings.currentBasal` is after).
+    /// The current basal after the override, before `profileSwitch` (`settings.currentBasal` is after).
     var profileBasal: Double
+    /// AAPS's profileSwitch: the percentage Boost applies on top of the profile it is given, `appliedOverridePercent`
+    /// or else the activity profile %; 100: none.
+    var profileSwitch: Double
+    /// The override's percentage when Boost applies it ("Apply override percentage"); nil when it does not.
+    var appliedOverridePercent: Double?
     /// Autosens alone: scales basal and targets inside V1.
     var autosensRatio: Double
 
@@ -292,9 +297,11 @@ enum BoostInputAssembly {
             ),
             state: environment
         )
-        // The activity profile % divides the dosing ISF and multiplies the current basal (AAPS; the CR stays)
-        if env.profilePercent != 100 {
-            let scale = env.profilePercent / 100
+        // AAPS's profileSwitch divides the dosing ISF and multiplies the current basal (the CR stays)
+        let appliedOverridePercent = Self.appliedOverridePercent(overridePercent, apply: boost.applyOverridePercent)
+        let profileSwitch = appliedOverridePercent ?? env.profilePercent
+        if profileSwitch != 100 {
+            let scale = profileSwitch / 100
             effectiveSens = roundHalfUp(effectiveSens / scale, 1)
             settings.currentBasal *= scale
         }
@@ -346,6 +353,8 @@ enum BoostInputAssembly {
             sensitivitySource: sensitivitySource,
             profileISF: profileISF,
             profileBasal: profileBasal,
+            profileSwitch: profileSwitch,
+            appliedOverridePercent: appliedOverridePercent,
             autosensRatio: autosensRatio,
             minBG: minBG,
             maxBG: maxBG,
@@ -374,6 +383,14 @@ enum BoostInputAssembly {
             smbPreferencesOff: smbPreferencesOff,
             environment: env
         )
+    }
+
+    /// An override's percentage other than 100 as AAPS's profileSwitch, with `apply`; it takes the place of the
+    /// activity profile % (held at 100 under an override percentage). The profile is already scaled by iAPS's
+    /// override, so the percentage bites twice on ISF and basal, whichever parts the override scales, and it scales
+    /// Boost Scale and the percent scale, as an AAPS profile switch does. `overridePercent` is 100 without an override.
+    static func appliedOverridePercent(_ overridePercent: Double, apply: Bool) -> Double? {
+        apply && overridePercent != 100 && overridePercent > 0 ? overridePercent : nil
     }
 
     /// oref0's dosing ISF: a temp target's ratio when the temp target settings apply, else the given ratio;

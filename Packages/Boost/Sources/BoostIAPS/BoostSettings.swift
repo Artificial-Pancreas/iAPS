@@ -1,6 +1,6 @@
 import Foundation
 
-/// Boost's own settings, kept in their own file. Defaults are the AAPS Boost 6.4.2 defaults; glucose in mg/dL.
+/// Boost's own settings, kept in their own file. Defaults are the AAPS Boost 6.4.4 defaults; glucose in mg/dL.
 public struct BoostSettings: Codable, Equatable, Sendable {
     /// Boost doses: its decision replaces iAPS's determine-basal on every cycle Auto ISF is not in effect.
     public var enabled: Bool = false
@@ -26,6 +26,10 @@ public struct BoostSettings: Codable, Equatable, Sendable {
     public var normalTargetMgdl: Double = 99
     /// Sum of SMBs in the last 60 minutes at which further SMBs stop, U; 0 turns the cap off.
     public var cumulativeSmbCap60Min: Double = 10
+    /// An override's percentage other than 100 is applied again inside Boost, as AAPS Boost applies a profile switch
+    /// percentage: on ISF and basal (already scaled by iAPS's override, whichever parts it scales), Boost Scale and
+    /// the percent scale. Off, Boost's own percentage is 100 under an override.
+    public var applyOverridePercent: Bool = true
 
     // Night window and night mode
     /// Minutes of the local day. The window closes the Boost gate whatever `nightModeEnabled` says; equal ends
@@ -130,6 +134,7 @@ public struct BoostSettings: Codable, Equatable, Sendable {
         allowBoostWithHighTempTarget = try value(.allowBoostWithHighTempTarget, d.allowBoostWithHighTempTarget)
         normalTargetMgdl = try value(.normalTargetMgdl, d.normalTargetMgdl)
         cumulativeSmbCap60Min = try value(.cumulativeSmbCap60Min, d.cumulativeSmbCap60Min)
+        applyOverridePercent = try value(.applyOverridePercent, d.applyOverridePercent)
         nightStartMinute = try value(.nightStartMinute, d.nightStartMinute)
         nightEndMinute = try value(.nightEndMinute, d.nightEndMinute)
         nightModeEnabled = try value(.nightModeEnabled, d.nightModeEnabled)
@@ -181,7 +186,7 @@ public struct BoostSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// The ranges Boost's settings are held to: AAPS Boost 6.4.2's preference limits. Glucose in mg/dL, times in
+/// The ranges Boost's settings are held to: AAPS Boost 6.4.4's preference limits. Glucose in mg/dL, times in
 /// minutes of the local day.
 public enum BoostSettingsLimits {
     public static let boostBolus = 0.1 ... 10.0

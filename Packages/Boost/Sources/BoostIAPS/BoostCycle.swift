@@ -59,11 +59,12 @@ public struct BoostDecision: Equatable, Sendable {
     public var sensitivitySource: BoostSensitivitySource?
     /// The profile ISF after the override, before the ratio and the activity profile %, mg/dL.
     public var profileISF: Double
-    /// The activity profile %: divides the ISF and multiplies the basal; 100 without one.
+    /// The activity profile %: divides the ISF and multiplies the basal; 100 without one, and under an override
+    /// percentage, whose percentage then does so when Boost applies it (`BoostSettings.applyOverridePercent`).
     public var profilePercent: Double
     /// The activity state behind it ("inactive", "active"); nil at 100.
     public var profileCause: String?
-    /// The current basal after the override, then after the activity profile %, U/h.
+    /// The current basal after the override, then after Boost's profile percentage, U/h.
     public var profileBasal: Double
     public var dosingBasal: Double
     public var maxSafeBasal: Double
@@ -241,6 +242,7 @@ public enum BoostCycle {
         var duration = rT.duration
         var reason = BoostReasonText(BoostReasonText.readableEngineReason(rT.reason))
         if !a.environment.tags.isEmpty { reason += "Activity: \(a.environment.tags.joined(separator: ", ")); " }
+        if let percent = a.appliedOverridePercent { reason += "Override \(fmt(percent))% applied in Boost; " }
         if a.smbPreferencesOff { reason += "\(BoostDecision.smbPreferencesOffTag); " }
         var v6Drove = false
         let capReached = settings.cumulativeSmbCap60Min > 0 && a.recentSmbVolume60Min >= settings.cumulativeSmbCap60Min
@@ -606,7 +608,7 @@ public enum BoostCycle {
             dynISFvelocity: 0,
             insulinPeak: a.insulinPeak,
             boostActive: a.boostActive,
-            profileSwitch: Int(a.environment.profilePercent.rounded()),
+            profileSwitch: Int(a.profileSwitch.rounded()),
             boostBolus: settings.boostBolus * a.environment.recoveryScale,
             boostMaxIOB: a.boostMaxIOB,
             boostInsulinReq: settings.boostInsulinReqPct,

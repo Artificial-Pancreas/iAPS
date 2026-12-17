@@ -254,6 +254,12 @@ extension BoostConfig {
                 if state.values.enableBoostPercentScale {
                     row("Percent scale", number(\.boostPercentScale), unit: "%", .percentScale)
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    toggle("Apply override percentage", \.applyOverridePercent, .applyOverridePercent)
+                    Text("Boost applies an override's percentage again, as AAPS does with a profile switch")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 row("Normal target", glucose(\.normalTargetMgdl), unit: state.units.rawValue, .normalTarget)
                 VStack(alignment: .leading, spacing: 2) {
                     row("60-minute SMB cap", number(\.cumulativeSmbCap60Min), unit: "U", .cumulativeCap)

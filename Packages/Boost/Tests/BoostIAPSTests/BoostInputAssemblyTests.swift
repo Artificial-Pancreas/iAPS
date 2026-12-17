@@ -61,6 +61,8 @@ final class BoostInputAssemblyTests: XCTestCase {
         var f = BoostFixture()
         f.autosensRatio = 1.25
         f.dynamicVariables = BoostFixture.overrideVariables(percentage: 50)
+        var settings = settings
+        settings.applyOverridePercent = false
         let a = try BoostInputAssembly.assemble(f.inputs, settings: settings)
         // 50 / 0.5 = 100, then / 1.25
         XCTAssertEqual(a.settings.sens, 100)

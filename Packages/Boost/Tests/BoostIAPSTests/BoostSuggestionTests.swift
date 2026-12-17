@@ -301,13 +301,14 @@ final class BoostSuggestionTests: XCTestCase {
         var f = BoostFixture()
         f.dynamicVariables = BoostFixture.overrideVariables(percentage: 50)
         let a = try BoostInputAssembly.assemble(f.inputs, settings: BoostSettings())
-        XCTAssertEqual(a.settings.currentBasal, 0.5, accuracy: 1E-12)
+        // before Boost's own profile percentage
+        XCTAssertEqual(a.profileBasal, 0.5, accuracy: 1E-12)
 
         var variables = BoostFixture.overrideVariables(percentage: 50)
         variables.basal = false
         f.dynamicVariables = variables
         let unscaled = try BoostInputAssembly.assemble(f.inputs, settings: BoostSettings())
-        XCTAssertEqual(unscaled.settings.currentBasal, 1, accuracy: 1E-12)
+        XCTAssertEqual(unscaled.profileBasal, 1, accuracy: 1E-12)
     }
 
     func testAnExerciseTempTargetTurnsDynamicISFOff() {

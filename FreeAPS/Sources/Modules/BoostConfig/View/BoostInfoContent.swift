@@ -12,6 +12,7 @@ enum BoostInfoTopic {
     case boostScale
     case percentScaleToggle
     case percentScale
+    case applyOverridePercent
     case normalTarget
     case cumulativeCap
     case allowHighTempTarget
@@ -81,6 +82,7 @@ enum BoostInfoTopic {
         case .boostScale: return "Boost scale"
         case .percentScale,
              .percentScaleToggle: return "Percent scale"
+        case .applyOverridePercent: return "Apply override percentage"
         case .normalTarget: return "Normal target"
         case .cumulativeCap: return "60-minute SMB cap"
         case .allowHighTempTarget: return "Allow with high temp target"
@@ -157,11 +159,13 @@ enum BoostInfoTopic {
         case .insulinReqPct:
             return "The share of insulin required an SMB delivers in the carb tiers, UAM high boost, enhanced oref1 and regular oref1, and the \(g(180)) end of the percent scale. While Boost doses it takes the place of iAPS's SMB delivery ratio. Higher is more aggressive. Default 50%, 30 to 100%."
         case .boostScale:
-            return "Multiplies the current basal rate to give the starting dose of UAM boost, UAM high boost and acceleration, capped at the Boost bolus cap. The active or inactive profile % multiplies it too. Higher is more aggressive, but from an effective scale of 3 (scale × profile %) UAM boost and UAM high boost stop altogether. Default 1, 0.1 to 3; post-exercise recovery multiplies it by its scale."
+            return "Multiplies the current basal rate to give the starting dose of UAM boost, UAM high boost and acceleration, capped at the Boost bolus cap. The active or inactive profile %, or an override's percentage with Apply override percentage on, multiplies it too. Higher is more aggressive, but from an effective scale of 3 (scale × profile %) UAM boost and UAM high boost stop altogether. Default 1, 0.1 to 3; post-exercise recovery multiplies it by its scale."
         case .percentScaleToggle:
             return "On, the share of insulin required in the percent scale tier grows as glucose falls from \(g(180)) to \(g(108)), from the insulin required % to the percent scale value (table, for your current values). Off, that tier uses the insulin required % throughout, and acceleration doses get smaller away from \(g(180)) instead of larger. On by default; on is more aggressive below \(g(180))."
         case .percentScale:
-            return "The share of insulin required at \(g(108)) and below; it falls to the insulin required % at \(g(180)) (table, for your current values). Only the percent scale tier (above \(g(110)), below \(g(181)), rising and accelerating) and UAM boost on an accelerating rise use it. Higher is more aggressive. Default 200%, 50 to 500%; the active and inactive profile % multiply it."
+            return "The share of insulin required at \(g(108)) and below; it falls to the insulin required % at \(g(180)) (table, for your current values). Only the percent scale tier (above \(g(110)), below \(g(181)), rising and accelerating) and UAM boost on an accelerating rise use it. Higher is more aggressive. Default 200%, 50 to 500%; the active and inactive profile %, or an override's percentage with Apply override percentage on, multiply it."
+        case .applyOverridePercent:
+            return "iAPS already scales ISF and basal by an override's percentage, for the parts the override is set to scale. On, Boost applies the percentage again inside its own model, as AAPS Boost does with a profile switch: to ISF and basal whatever the override scales, and to Boost scale and the percent scale. So a 50% override makes Boost much more cautious and a 120% one more aggressive. For an override that scales ISF and basal, Boost works with ISF 4 times and basal 0.25 times the profile's at 50%, and ISF 0.69 times and basal 1.44 times at 120%. Off, Boost uses the override once, as iAPS applied it. The active and inactive profile % never apply while an override percentage runs. On by default."
         case .normalTarget:
             return "A temp target above this, or an override's target above it while no temp target is set, closes the Boost gate unless Allow with high temp target is on, leaving only regular oref1 SMBs. A temp target decides over an override's target. Higher is more aggressive. Default \(g(99)), \(g(70)) to \(g(120))."
         case .cumulativeCap:

@@ -235,9 +235,14 @@ final class BoostEnvironmentTests: XCTestCase {
     }
 
     func testNoActivityPercentUnderAnOverridePercentage() throws {
+        // With "Apply override percentage" off; on, the override's percentage takes its place (BoostOverridePercentTests).
+        var notApplied = BoostSettings()
+        notApplied.applyOverridePercent = false
+        var stepsOn = stepsOn
+        stepsOn.applyOverridePercent = false
         var f = BoostFixture()
         f.dynamicVariables = BoostFixture.overrideVariables(percentage: 80)
-        let off = try BoostInputAssembly.assemble(f.inputs, settings: BoostSettings())
+        let off = try BoostInputAssembly.assemble(f.inputs, settings: notApplied)
 
         f.steps = counts(0, 0, 0, 2000)
         let active = try BoostInputAssembly.assemble(f.inputs, settings: stepsOn)
