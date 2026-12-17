@@ -29,6 +29,9 @@ public struct BoostCycleInputs: Sendable {
     public var lowExposureGate: BoostLowExposureGate?
     /// The temp target running now, if any: Boost tells its own recovery target from one the person set.
     public var activeTempTarget: TempTarget?
+    /// The newest manual glucose entry at or before `clock`, from the stored readings; nil without one. `glucose`
+    /// loses a manual entry once a CGM reading follows it within the 5-minute spacing.
+    public var lastManualGlucose: Date?
     public var clock: Date
     public var timeZone: TimeZone
 
@@ -48,6 +51,7 @@ public struct BoostCycleInputs: Sendable {
         lastStepRead: Date? = nil,
         lowExposureGate: BoostLowExposureGate? = nil,
         activeTempTarget: TempTarget? = nil,
+        lastManualGlucose: Date? = nil,
         clock: Date,
         timeZone: TimeZone
     ) {
@@ -66,8 +70,14 @@ public struct BoostCycleInputs: Sendable {
         self.lastStepRead = lastStepRead
         self.lowExposureGate = lowExposureGate
         self.activeTempTarget = activeTempTarget
+        self.lastManualGlucose = lastManualGlucose
         self.clock = clock
         self.timeZone = timeZone
+    }
+
+    /// A finger-stick reading as iAPS stores it: a manual entry, or a meter entry downloaded from Nightscout.
+    public static func isManualGlucoseType(_ type: String?) -> Bool {
+        type == "Manual" || type == "mbg"
     }
 }
 

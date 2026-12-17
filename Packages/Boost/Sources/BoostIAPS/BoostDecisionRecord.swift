@@ -62,6 +62,8 @@ public struct BoostDecisionRecord: Codable, Equatable, Sendable, Identifiable {
     public var capReached: Bool?
     /// Why no SMB was allowed at all, other than night mode: "SMB preferences off" or "SMB off" (an override).
     public var smbBlocked: String?
+    /// `smbBlocked` for the 15 minutes after a manual glucose entry.
+    public static let calibrationBlocked = "manual glucose"
     /// V1 suspended for a low, so no SMB (nil: not, or a record from before this was kept).
     public var lowSuspend: Bool?
     /// The activity classifier read exercise (nil: not, or a record from before this was kept).
@@ -138,6 +140,8 @@ public struct BoostDecisionRecord: Codable, Equatable, Sendable, Identifiable {
         capReached = decision.cumulativeCapReached ? true : nil
         if decision.smbPreferencesOff {
             smbBlocked = "SMB preferences off"
+        } else if decision.calibrationBlockMinutes != nil {
+            smbBlocked = Self.calibrationBlocked
         } else if !decision.microBolusAllowed, !decision.nightModeActive {
             smbBlocked = "SMB off"
         }

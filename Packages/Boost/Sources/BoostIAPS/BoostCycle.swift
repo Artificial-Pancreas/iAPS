@@ -26,6 +26,8 @@ public struct BoostDecision: Equatable, Sendable {
     public var microBolusAllowed: Bool
     /// None of iAPS's enable-SMB preferences is on, so no SMB from either engine.
     public var smbPreferencesOff: Bool
+    /// Minutes since the manual glucose entry that withholds SMBs for 15 minutes; nil when none does.
+    public var calibrationBlockMinutes: Int?
     /// Auto ISF ran this cycle, so this decision was not what Boost would face.
     public var autoISFActive: Bool
     public var stateReset: Bool
@@ -111,7 +113,15 @@ public struct BoostDecision: Equatable, Sendable {
             "gate \(boostActive ? "open" : "closed: \(gateClosedBy ?? "-")")"
         ]
         if nightModeActive { parts.append("night mode") }
-        if !microBolusAllowed { parts.append(smbPreferencesOff ? Self.smbPreferencesOffTag : "SMB not allowed") }
+        if !microBolusAllowed {
+            if smbPreferencesOff {
+                parts.append(Self.smbPreferencesOffTag)
+            } else if let minutes = calibrationBlockMinutes {
+                parts.append(Self.calibrationBlockTag(minutes))
+            } else {
+                parts.append("SMB not allowed")
+            }
+        }
         if cumulativeCapReached { parts.append("60-min cap reached") }
         if !environmentTags.isEmpty { parts.append(environmentTags.joined(separator: ", ")) }
         if stateReset { parts.append("V6 reset") }
@@ -122,6 +132,11 @@ public struct BoostDecision: Equatable, Sendable {
         if !limits.isEmpty { parts.append("limited by \(limits.joined(separator: ", "))") }
         if autoISFActive { parts.append("AUTO ISF ACTIVE") }
         return parts.joined(separator: " | ")
+    }
+
+    /// The calibration block's line.
+    public static func calibrationBlockTag(_ minutes: Int) -> String {
+        "SMB not allowed (manual glucose \(minutes) min ago, no SMB for 15 min)"
     }
 
     static func text(_ value: Double?) -> String {
@@ -244,6 +259,7 @@ public enum BoostCycle {
         if !a.environment.tags.isEmpty { reason += "Activity: \(a.environment.tags.joined(separator: ", ")); " }
         if let percent = a.appliedOverridePercent { reason += "Override \(fmt(percent))% applied in Boost; " }
         if a.smbPreferencesOff { reason += "\(BoostDecision.smbPreferencesOffTag); " }
+        if let minutes = a.calibrationBlockMinutes { reason += "\(BoostDecision.calibrationBlockTag(minutes)); " }
         var v6Drove = false
         let capReached = settings.cumulativeSmbCap60Min > 0 && a.recentSmbVolume60Min >= settings.cumulativeSmbCap60Min
         let v1LowSuspend = rT.reason.contains(BoostV1Engine.lowSuspendTag)
@@ -447,6 +463,7 @@ public enum BoostCycle {
             nightModeActive: a.nightMode.active,
             microBolusAllowed: a.microBolusAllowed,
             smbPreferencesOff: a.smbPreferencesOff,
+            calibrationBlockMinutes: a.calibrationBlockMinutes,
             autoISFActive: inputs.autoISFActive,
             stateReset: v5.stateReset,
             effectiveISF: a.effectiveSens,

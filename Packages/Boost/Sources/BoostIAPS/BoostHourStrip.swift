@@ -245,6 +245,11 @@ public struct BoostHourStrip: Equatable, Sendable {
                     symbol: "nosign", value: "SMBs off", caption: "SMB preferences", short: "SMB prefs", category: .limited
                 )
             }
+            if blocked == BoostDecisionRecord.calibrationBlocked {
+                return Now(
+                    symbol: "nosign", value: "SMBs off", caption: "manual glucose", short: "manual BG", category: .limited
+                )
+            }
             return Now(symbol: "nosign", value: "SMBs off", caption: "by an override", short: "override", category: .limited)
         }
         if r.nightMode == true {

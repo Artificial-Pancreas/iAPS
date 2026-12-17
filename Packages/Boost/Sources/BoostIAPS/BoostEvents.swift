@@ -271,7 +271,13 @@ public enum BoostEvents {
     static func noDoseReason(_ r: BoostDecisionRecord) -> String? {
         if r.error != nil { return "no decision" }
         if r.lowSuspend == true { return "low predicted" }
-        if let blocked = r.smbBlocked { return blocked == "SMB preferences off" ? "SMB preferences off" : "SMBs off (override)" }
+        if let blocked = r.smbBlocked {
+            switch blocked {
+            case "SMB preferences off": return blocked
+            case BoostDecisionRecord.calibrationBlocked: return "SMBs off (manual glucose)"
+            default: return "SMBs off (override)"
+            }
+        }
         if r.nightMode == true { return "night mode" }
         if let gate = r.gateClosedBy {
             if let kind = BoostHourStrip.mode(r), BoostHourStrip.explains(kind, r) { return kind.caption }

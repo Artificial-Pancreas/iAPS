@@ -86,8 +86,10 @@ struct BoostAssembly {
     var nightMode: NightModeResult
     var boostActive: Bool
     var gateClosedBy: String?
-    /// After the override's SMB schedule, the SMB preferences and night mode.
+    /// After the override's SMB schedule, the SMB preferences, night mode and the calibration block.
     var microBolusAllowed: Bool
+    /// Minutes since the manual glucose entry that holds the calibration block; nil when none does.
+    var calibrationBlockMinutes: Int?
     /// None of iAPS's enable-SMB preferences is on.
     var smbPreferencesOff: Bool
     /// The step-driven rules; their profile % and target are already in `settings`, `effectiveSens` and the targets.
@@ -338,6 +340,10 @@ enum BoostInputAssembly {
             )
         ))
 
+        let calibrationBlockMinutes = Self.calibrationBlockMinutes(
+            lastManual: Self.lastManualGlucose(inputs), clock: inputs.clock
+        )
+
         return BoostAssembly(
             nowMs: nowMs,
             minuteOfDay: minuteOfDay,
@@ -379,7 +385,9 @@ enum BoostInputAssembly {
             nightMode: nightMode,
             boostActive: env.boostActive,
             gateClosedBy: env.gateClosedBy,
-            microBolusAllowed: preparation.microBolusAllowed && !smbPreferencesOff && !nightMode.suppressSmb,
+            microBolusAllowed: preparation.microBolusAllowed && !smbPreferencesOff && !nightMode.suppressSmb
+                && calibrationBlockMinutes == nil,
+            calibrationBlockMinutes: calibrationBlockMinutes,
             smbPreferencesOff: smbPreferencesOff,
             environment: env
         )
@@ -391,6 +399,28 @@ enum BoostInputAssembly {
     /// Boost Scale and the percent scale, as an AAPS profile switch does. `overridePercent` is 100 without an override.
     static func appliedOverridePercent(_ overridePercent: Double, apply: Bool) -> Double? {
         apply && overridePercent != 100 && overridePercent > 0 ? overridePercent : nil
+    }
+
+    /// AAPS's calibration block: no SMB for this long after a finger-stick reading.
+    static let calibrationBlockSeconds: TimeInterval = 15 * 60
+
+    /// The newer of the app's newest manual entry and one still in the cycle's glucose, at or before the clock.
+    static func lastManualGlucose(_ inputs: BoostCycleInputs) -> Date? {
+        let clockMs = inputs.clock.timeIntervalSince1970 * 1000
+        let inGlucose = inputs.glucose
+            .filter { BoostCycleInputs.isManualGlucoseType($0.type) && Double($0.date) <= clockMs }
+            .map { Date(timeIntervalSince1970: Double($0.date) / 1000) }
+            .max()
+        return [inputs.lastManualGlucose, inGlucose].compactMap { $0 }.filter { $0 <= inputs.clock }.max()
+    }
+
+    /// Whole minutes since a manual reading under 15 minutes old, which withholds SMBs (AAPS's microBolusAllowed);
+    /// nil when there is none.
+    static func calibrationBlockMinutes(lastManual: Date?, clock: Date) -> Int? {
+        guard let lastManual else { return nil }
+        let age = clock.timeIntervalSince(lastManual)
+        guard age >= 0, age < calibrationBlockSeconds else { return nil }
+        return Int((age / 60).rounded(.down))
     }
 
     /// oref0's dosing ISF: a temp target's ratio when the temp target settings apply, else the given ratio;

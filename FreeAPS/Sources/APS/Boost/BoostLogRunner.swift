@@ -16,6 +16,8 @@ actor BoostRunner {
     private let glucoseHistory: CoreDataStorage
     /// Reads the running temp target, and sets and cancels Boost's own recovery temp target.
     private let tempTargets: TempTargetsStorage
+    /// The stored glucose readings, for the newest manual entry.
+    private let appCoordinator: AppCoordinator
     let stepSource = BoostStepSource()
     /// The 14-day low gate, recomputed off the dosing path at most hourly; nil until the first computation.
     private var lowGate: BoostLowExposureGate?
@@ -32,9 +34,11 @@ actor BoostRunner {
         modelLog: BoostModelLogStore,
         autoConfig: BoostAutoConfigService,
         glucoseHistory: CoreDataStorage,
-        tempTargets: TempTargetsStorage
+        tempTargets: TempTargetsStorage,
+        appCoordinator: AppCoordinator
     ) {
         self.storage = storage
+        self.appCoordinator = appCoordinator
         self.tempTargets = tempTargets
         self.glucoseHistory = glucoseHistory
         self.settingsStore = settingsStore
@@ -54,7 +58,11 @@ actor BoostRunner {
     func dose(_ inputs: BoostCycleInputs, context: BoostSuggestionContext, advancesState: Bool) async throws -> Suggestion? {
         let settings = await settingsStore.settings()
         guard settings.enabled else { return nil }
-        let inputs = await withTempTarget(withLowGate(await withSteps(inputs, settings: settings), settings: settings))
+        let inputs =
+            await withTempTarget(withLowGate(
+                await withSteps(withLastManualGlucose(inputs), settings: settings),
+                settings: settings
+            ))
         defer { if advancesState { autoConfig.checkSoon() } }
         let (suggestion, decision) = try await serializer.run {
             let prior = await loadState()
@@ -146,7 +154,11 @@ actor BoostRunner {
             rate: suggestion.rate.map { NSDecimalNumber(decimal: $0).doubleValue },
             duration: suggestion.duration
         )
-        let inputs = await withTempTarget(withLowGate(await withSteps(inputs, settings: settings), settings: settings))
+        let inputs =
+            await withTempTarget(withLowGate(
+                await withSteps(withLastManualGlucose(inputs), settings: settings),
+                settings: settings
+            ))
         await serializer.run {
             let prior = await loadState()
             do {
@@ -219,6 +231,18 @@ actor BoostRunner {
         let current = await serializer.run { await loadState() }
         let offsetMs = Double(TimeZone.current.secondsFromGMT()) * 1000
         return BoostPreMeal.learned(current.mealTimes, settings: settings, localOffsetMs: offsetMs)
+    }
+
+    /// The newest manual glucose entry (a finger stick, here or from Nightscout) at or before the clock, for the
+    /// calibration SMB block. The cycle's glucose loses it once a CGM reading follows within the 5-minute spacing.
+    private func withLastManualGlucose(_ inputs: BoostCycleInputs) -> BoostCycleInputs {
+        var inputs = inputs
+        let clock = inputs.clock
+        // newest -> oldest
+        inputs.lastManualGlucose = appCoordinator.glucoseRaw.value.first {
+            BoostCycleInputs.isManualGlucoseType($0.type) && $0.dateString <= clock
+        }?.dateString
+        return inputs
     }
 
     /// The temp target running now, from which Boost tells its own recovery target.
