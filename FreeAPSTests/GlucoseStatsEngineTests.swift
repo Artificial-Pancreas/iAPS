@@ -105,6 +105,27 @@ final class GlucoseStatsEngineTests: XCTestCase {
         )
     }
 
+    // MARK: - Overview band times
+
+    /// Today isn't a whole day yet: a band's time is its share of the time since midnight, not of 24 hours.
+    @MainActor func testOverviewBandTimesOfTodayAreOfTheTimeSinceMidnight() throws {
+        // 10 hours into the day: 7.5 h in range, 2.5 h high
+        let summary = summary(
+            of: histogram([(mgdl: 110, seconds: 27000), (mgdl: 200, seconds: 9000)]),
+            duration: 36000
+        )
+        let settings = Stat.StatsSettings(FreeAPSSettings())
+        func time(_ band: GlucoseBand, _ period: StatsPeriod) throws -> String? {
+            let rows = Stat.Overview(summary, period: period, settings: settings).rows
+            return try XCTUnwrap(rows.first { $0.band == band }).perDay
+        }
+        XCTAssertEqual(try time(.inRange, .today), StatsFormatting.duration(minutes: 450))
+        XCTAssertEqual(try time(.high, .today), StatsFormatting.duration(minutes: 150))
+        // any other period: per day
+        XCTAssertEqual(try time(.inRange, .last24h), StatsFormatting.duration(minutes: 1080))
+        XCTAssertEqual(try time(.inRange, .days7), StatsFormatting.duration(minutes: 1080))
+    }
+
     // MARK: - Coverage and weighting
 
     func testSteadyFiveMinutesCoverTheDay() {
