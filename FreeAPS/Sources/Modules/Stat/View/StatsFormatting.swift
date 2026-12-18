@@ -187,6 +187,13 @@ import Foundation
         duration(minutes: fraction * 24 * 60)
     }
 
+    /// The time a band's share of a period is: per day, and for Today (not a whole day yet) of the time since midnight
+    /// (the summary's window, which ends with the newest reading).
+    static func bandTime(_ fraction: Double, of summary: GlucoseSummary, period: StatsPeriod) -> String {
+        guard period == .today else { return perDay(fraction) }
+        return duration(seconds: fraction * summary.window.duration)
+    }
+
     static func duration(minutes: Double) -> String {
         guard minutes > 0 else { return NSLocalizedString("0 m", comment: "Statistics duration") }
         guard minutes >= 1 else { return NSLocalizedString("<1 m", comment: "Statistics duration") }

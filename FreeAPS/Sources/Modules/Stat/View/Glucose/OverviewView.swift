@@ -11,7 +11,7 @@ extension Stat {
         /// "70–145 mg/dL"
         let inRangeRange: String
         let segments: [BandSegment]
-        /// with the time per day
+        /// with the time per day; Today's: the time so far today
         let rows: [StatsBandRow]
         let tirTitle: String
         let tir: String
@@ -48,7 +48,7 @@ extension Stat {
                     band: band,
                     name: Format.name(band),
                     range: Format.label(band, bands: bands, units: units) ?? "",
-                    perDay: Format.perDay(summary.fraction(band)),
+                    perDay: Format.bandTime(summary.fraction(band), of: summary, period: period),
                     percent: Format.percent(band, of: summary)
                 )
             }
