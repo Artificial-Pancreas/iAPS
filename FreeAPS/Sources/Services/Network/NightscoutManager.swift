@@ -800,7 +800,10 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
             debug(.nightscout, "NightscoutManager uploadProfile: error loading carbRatios")
         }
 
-        let basalProfile = storage.retrieveFile(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self)
+        // Not `retrieveFile`: it saves the default when there is no file, and pump setup would take that for the user's profile.
+        let basalProfile = [BasalProfileEntry](
+            from: storage.retrieveRaw(OpenAPS.Settings.basalProfile) ?? OpenAPS.defaults(for: OpenAPS.Settings.basalProfile)
+        )
         if basalProfile != nil {
             loaded.basalProfiles = true
         } else {
