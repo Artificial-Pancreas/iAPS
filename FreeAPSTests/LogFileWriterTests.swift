@@ -499,7 +499,8 @@ final class HomePumpElementTests: XCTestCase {
             isOnboarded: onboarded,
             image: nil,
             expiresAt: expiresAt,
-            podActivatedAt: nil
+            podActivatedAt: nil,
+            deliveryUnitActive: true
         )
     }
 
