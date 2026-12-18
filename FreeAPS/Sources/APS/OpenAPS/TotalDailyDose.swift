@@ -5,7 +5,8 @@ import Foundation
 final class TotalDailyDose {
     func totalDailyDose(_ data: [PumpHistoryEvent], increment: Double) -> (bolus: Decimal, basal: Decimal, hours: Double) {
         let now = Date.now
-        let hours = -1 * (data.first?.timestamp ?? .distantFuture).timeIntervalSinceNow / 36E2
+        // since the earliest event, whichever way the history is ordered (the shared pump history is newest -> oldest)
+        let hours = -1 * (data.map(\.timestamp).min() ?? .distantFuture).timeIntervalSinceNow / 36E2
         guard hours > 0 else {
             return (bolus: 0, basal: 0, hours: 0)
         }
