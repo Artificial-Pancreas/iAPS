@@ -480,6 +480,12 @@ final class TotalDailyDoseTests: XCTestCase {
         NSDecimalNumber(decimal: decimal).doubleValue
     }
 
+    func testHoursCountFromTheEarliestEventInEitherOrder() {
+        let data = history(event(.bolus, at(-600), amount: 1), event(.bolus, at(-30), amount: 2))
+        XCTAssertEqual(TotalDailyDose().totalDailyDose(data, now: now).hours, 10, accuracy: 1E-9)
+        XCTAssertEqual(TotalDailyDose().totalDailyDose(data.reversed(), now: now).hours, 10, accuracy: 1E-9)
+    }
+
     func testShortLowRateSegmentsAreCountedUnrounded() {
         // 0.3 U/h replaced every 5 min: 0.025 U per segment
         let segments = (0 ..< 12).map { tempBasal(at(-120 + Double($0) * 5), rate: 0.3) }
