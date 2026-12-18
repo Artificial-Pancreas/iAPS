@@ -18,6 +18,8 @@ protocol DeviceDataManager: Sendable {
 
     var availableCGMManagers: [CGMManagerDescriptor] { get }
     var availablePumpManagers: [PumpManagerDescriptor] { get }
+    /// What a pump of this kind can be given before one exists: its basal rates and how many a day
+    func onboardingBasalLimits(forPumpIdentifier identifier: String) -> (supportedBasalRates: [Double], maximumEntryCount: Int)?
 
     func cgmInfo() -> GlucoseSourceInfo?
 
@@ -73,6 +75,8 @@ protocol DeviceDataManager: Sendable {
 
     func createBolusProgressReporter(reportingOn dispatchQueue: DispatchQueue) throws -> DoseProgressReporter?
 
+    /// Sends the profile (real units) to the pump, with the rates moved to the nearest ones it can deliver at this
+    /// concentration. Returns what the pump now runs, to be saved; nil without a pump. Throws when nothing was changed.
     func syncBasalRateSchedule(items basals: [BasalProfileEntry], concentration: Double) async throws -> [BasalProfileEntry]?
 
     func syncDeliveryLimits(pumpSettings: PumpSettings) async throws -> (maximumBolus: Double?, maximumBasalRate: Double?)?
@@ -458,6 +462,11 @@ final class BaseDeviceDataManager: DeviceDataManager, AppServiceSync {
         }
 
         return .success(result)
+    }
+
+    func onboardingBasalLimits(forPumpIdentifier identifier: String) -> (supportedBasalRates: [Double], maximumEntryCount: Int)? {
+        guard let type = pumpManagerTypeByIdentifier(identifier) else { return nil }
+        return (type.onboardingSupportedBasalRates, type.onboardingMaximumBasalScheduleEntryCount)
     }
 
     public func pumpManagerTypeByIdentifier(_ identifier: String) -> PumpManagerUI.Type? {
@@ -1890,7 +1899,16 @@ extension BaseDeviceDataManager {
     func syncBasalRateSchedule(items basals: [BasalProfileEntry], concentration: Double) async throws -> [BasalProfileEntry]? {
         guard let pump = pumpManager else { return nil }
 
-        let scheduleItems = basals.map { $0.toLoopKit(concentration: concentration) }
+        // Only rates the pump can deliver are sent: it would round the others down on its own, and the saved profile
+        // would no longer be what runs.
+        let supportedBasalRates = pump.supportedBasalRates
+        let rounded = try basals.checkedForPump(
+            supportedBasalRates: supportedBasalRates,
+            concentration: concentration,
+            minimumEntryDuration: pump.minimumBasalScheduleEntryDuration,
+            maximumEntryCount: pump.maximumBasalScheduleEntryCount
+        )
+        let scheduleItems = rounded.pumpScheduleItems(supportedBasalRates: supportedBasalRates, concentration: concentration)
 
         return try await withCheckedThrowingContinuation { continuation in
             pump.syncBasalRateSchedule(items: scheduleItems) { result in
@@ -1899,6 +1917,7 @@ extension BaseDeviceDataManager {
                     debug(.service, "Basals saved to pump!")
                     let adjustedBasals = saved.items
                         .map { BasalProfileEntry(startTime: $0.startTime, rate: $0.value * concentration) }
+                        .map { BasalProfileEntry(start: $0.start, minutes: $0.minutes, rate: $0.rate.roundedBasalRate) }
                     continuation.resume(returning: adjustedBasals)
                 case let .failure(error):
                     self.recordCommandFailure(.syncBasalSchedule, error: error)

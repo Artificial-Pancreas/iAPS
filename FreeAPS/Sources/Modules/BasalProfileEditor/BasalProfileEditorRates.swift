@@ -11,12 +11,14 @@ extension BasalProfileEditor {
         }
 
         /// Where a stored rate is shown among the offered ones. A rate a schedule may not have is shown at the
-        /// lowest offered rate and reported as replaced; any other rate that is not offered goes to the first.
+        /// lowest offered rate and reported as replaced; any other rate that is not offered goes to the nearest.
         static func position(of stored: Decimal, in offered: [Decimal]) -> (index: Int, replaced: Bool) {
             if let index = offered.firstIndex(of: stored) {
                 return (index, false)
             }
-            guard !ProfileLookup.isSupportedBasalRate(stored) else { return (0, false) }
+            guard !ProfileLookup.isSupportedBasalRate(stored) else {
+                return (BasalProfileEditor.rateIndex(for: stored, in: offered), false)
+            }
             let lowest = offered.indices.min { offered[$0] < offered[$1] } ?? 0
             return (lowest, true)
         }
