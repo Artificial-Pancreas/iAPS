@@ -241,38 +241,34 @@ extension NightscoutConfig {
                     return
                 }
 
-                var areBasalsOK = true
-                let pumpName = pumpInfo?.name
-                let basals = fetchedProfile.basal
+                // The rates the pump would be given: the nearest it can deliver at the current insulin concentration.
+                let concentration = await readConcentration()
+                let supportedBasalRates = appCoordinator.pumpStatus.value?.supportedBasalRates ?? []
+                let importedBasals = fetchedProfile.basal
                     .map { basal -> BasalProfileEntry in
-                        if pumpName != "Omnipod DASH", basal.value <= 0
-                        {
-                            areBasalsOK = false
-                        }
-                        return BasalProfileEntry(
+                        BasalProfileEntry(
                             start: basal.time,
                             minutes: self.offset(basal.time) / 60,
                             rate: basal.value
                         )
                     }
-
-                guard areBasalsOK else {
+                // 0 U/h is refused for every pump: the algorithm does not work with it.
+                guard importedBasals.allSatisfy({ $0.rate > 0 }) else {
                     saveError(
                         "\nInvalid Nightcsout Basal Settings. Some or all of your basal settings are 0 U/h.\n\nImport aborted. Please check your Nightscout Profile Basal Settings before trying to import again. Import has been aborted.)"
                     )
                     return
                 }
-
-                // DASH pumps can have 0U/h basal rates but don't import if total basals (24 hours) amount to 0 U.
-                if pumpName == "Omnipod DASH", basals.map({ each in each.rate }).reduce(0, +) <= 0 {
-                    areBasalsOK = false
-                }
-                guard areBasalsOK else {
+                guard importedBasals.isValidSchedule else {
                     saveError(
-                        "\nYour total Basal insulin amount to 0 U or lower in Nightscout Profile settings.\n\n Please check your Nightscout Profile Basal Settings before trying to import again. Import has been aborted.)"
+                        "\nInvalid Nightscout Basal Settings: the basal profile has to start at 00:00, with times in order.\n\nImport aborted."
                     )
                     return
                 }
+                let basals = pumpInfo == nil ? importedBasals : importedBasals.roundedForPump(
+                    supportedBasalRates: supportedBasalRates,
+                    concentration: concentration
+                )
 
                 let sensitivities = fetchedProfile.sens.map { sensitivity -> InsulinSensitivityEntry in
                     InsulinSensitivityEntry(
@@ -323,8 +319,7 @@ extension NightscoutConfig {
                     return
                 }
 
-                // SAVE TO STORAGE. SAVE TO PUMP (LoopKit)
-                let concentration = await readConcentration()
+                // SAVE TO PUMP (LoopKit), THEN TO STORAGE.
                 do {
                     if let adjustedBasals = try await deviceManager.syncBasalRateSchedule(
                         items: basals,
@@ -351,10 +346,10 @@ extension NightscoutConfig {
                     }
 
                 } catch {
-                    let error =
-                        "\nSettings were imported but the Basals couldn't be saved to pump (communication error). Check your basal settings and tap ´Save on Pump´ to sync the new basal settings"
-                    saveError(error)
                     debug(.service, "Basals couldn't be save to pump: \(error)")
+                    saveError(
+                        "\nImport aborted: the Basals couldn't be saved to pump (\(error.localizedDescription)). No settings were changed."
+                    )
                 }
             }
         }

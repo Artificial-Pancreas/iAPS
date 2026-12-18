@@ -245,9 +245,31 @@ extension AutotuneConfig {
         }
 
         private var saveSection: some View {
-            Section(header: Text("Save on Pump")) {
-                Button("Save as your Normal Basal Rates") {
-                    replaceAlert = true
+            Section {
+                HStack {
+                    if state.replacing {
+                        ProgressView().padding(.trailing, 10)
+                    }
+                    Button(state.replacing ? "Saving..." : "Save as your Normal Basal Rates") {
+                        replaceAlert = true
+                    }
+                    .disabled(state.replacing)
+                }
+            } header: {
+                Text("Save on Pump")
+            } footer: {
+                if state.replacing {
+                    EmptyView()
+                } else if let replaceError = state.replaceError {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(state.replaceErrorTitle).bold()
+                        Text(replaceError)
+                        Text("Your basal rates were not changed.")
+                    }
+                    .textCase(nil)
+                    .foregroundStyle(.red)
+                } else if state.replaced {
+                    Text("Saved").textCase(nil)
                 }
             }
         }
