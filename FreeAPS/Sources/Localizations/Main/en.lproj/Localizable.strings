@@ -5920,3 +5920,25 @@ Enact a temp Basal or a temp target */
 "Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced." = "Carb ratios are stored in exchanges, which is not supported. Enter them again, in grams, in Settings › Carb Ratios. The values shown there must be replaced.";
 /* Profile error. %@: a technical name of the setting, e.g. basalProfile.rate */
 "A value in %@ is not a number or is out of range." = "A value in %@ is not a number or is out of range.";
+
+
+/* --- Basal schedule: pump setup, basal editor, Autotune --- */
+"No valid saved basal profile" = "No valid saved basal profile";
+"A basal rate below %@ U/hr can't be saved." = "A basal rate below %@ U/hr can't be saved.";
+"A pump is set up with your basal profile. Save a valid basal profile first (no 0 U/hr rates), then add the pump." = "A pump is set up with your basal profile. Save a valid basal profile first (no 0 U/hr rates), then add the pump.";
+"Basal profile needs saving" = "Basal profile needs saving";
+"Some saved basal rates can't be used with this pump as they are. Open the basal profile, check the rates and save it on the pump." = "Some saved basal rates can't be used with this pump as they are. Open the basal profile, check the rates and save it on the pump.";
+"This schedule is not active. iAPS keeps using the last saved one." = "This schedule is not active. iAPS keeps using the last saved one.";
+"Some saved rates can't be used as they are. The nearest rates are shown: check them and save." = "Some saved rates can't be used as they are. The nearest rates are shown: check them and save.";
+"The pump has the new schedule, but the insulin concentration couldn't be saved. Save again now." = "The pump has the new schedule, but the insulin concentration couldn't be saved. Save again now.";
+"Your basal rates were not changed." = "Your basal rates were not changed.";
+"The basal profile is not valid: it has to start at 00:00, with times in order." = "The basal profile is not valid: it has to start at 00:00, with times in order.";
+"The insulin concentration is not valid." = "The insulin concentration is not valid.";
+"A basal rate of %@ U/hr is above the highest rate this pump can deliver (%@ U/hr)." = "A basal rate of %@ U/hr is above the highest rate this pump can deliver (%@ U/hr).";
+"Not saved" = "Not saved";
+"Insulin concentration not saved" = "Insulin concentration not saved";
+"The insulin concentration couldn't be saved. Nothing was changed." = "The insulin concentration couldn't be saved. Nothing was changed.";
+"Some basal rates were moved to the nearest ones the pump can deliver with this concentration. Check your basal profile." = "Some basal rates were moved to the nearest ones the pump can deliver with this concentration. Check your basal profile.";
+"This pump can't be set up with your basal profile" = "This pump can't be set up with your basal profile";
+"This pump takes %d basal rates a day at most." = "This pump takes %d basal rates a day at most.";
+"This pump only takes basal rates that start on a multiple of %d minutes." = "This pump only takes basal rates that start on a multiple of %d minutes.";

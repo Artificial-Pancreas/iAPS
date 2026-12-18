@@ -19,6 +19,11 @@ extension AutotuneConfig {
         @Published var publishedDate = Date()
         @Published var increment: Double = 0.1
         @Published var running: Bool = false
+        @Published private(set) var replacing = false
+        @Published private(set) var replaced = false
+        /// Why the basals couldn't be replaced; stays until the next try
+        @Published private(set) var replaceError: String?
+        @Published private(set) var replaceErrorTitle = ""
 
         @Persisted(key: "lastAutotuneDate") private var lastAutotuneDate = Date() {
             didSet {
@@ -77,16 +82,11 @@ extension AutotuneConfig {
 
                 if var tuned = self.autotune
                 {
-                    let basal = tuned.basalProfile.map { basal in
-                        BasalProfileEntry(
-                            start: basal.start,
-                            minutes: basal.minutes,
-                            rate: basal.rate.roundBolusIncrements(increment: self.increment)
-                        )
-                    }
-                    tuned.basalProfile = basal
+                    tuned.basalProfile = await roundedBasals(tuned.basalProfile)
                     self.autotune = tuned
                 }
+                replaced = false
+                replaceError = nil
 
                 _ = try? await self.apsManager.makeProfiles()
 
@@ -107,33 +107,59 @@ extension AutotuneConfig {
             await coreDataStorage.insulinConcentration().concentration
         }
 
+        /// With a pump: the nearest rates it can deliver at the current insulin concentration (what a save would
+        /// send). Without one: the increment setting.
+        private func roundedBasals(_ basals: [BasalProfileEntry]) async -> [BasalProfileEntry] {
+            if let supportedBasalRates = appCoordinator.pumpStatus.value?.supportedBasalRates, supportedBasalRates.isNotEmpty {
+                return basals.roundedForPump(
+                    supportedBasalRates: supportedBasalRates,
+                    concentration: await readConcentration()
+                )
+            }
+            return basals.map {
+                BasalProfileEntry(
+                    start: $0.start,
+                    minutes: $0.minutes,
+                    rate: $0.rate.roundBolusIncrements(increment: increment)
+                )
+            }
+        }
+
         func replace() {
+            guard let autotunedBasals = autotune, !replacing else { return }
+            replacing = true
+            replaced = false
+            replaceError = nil
             Task {
-                if let autotunedBasals = autotune {
-                    let basals = autotunedBasals.basalProfile
-                        .map { basal -> BasalProfileEntry in
-                            BasalProfileEntry(
-                                start: String(basal.start.prefix(5)),
-                                minutes: basal.minutes,
-                                rate: basal.rate.roundBolusIncrements(increment: increment)
-                            )
-                        }
-                    let concentration = await readConcentration()
-                    do {
-                        if let adjustedBasals = try await deviceManager.syncBasalRateSchedule(
-                            items: basals,
-                            concentration: concentration
-                        ) {
-                            await self.basalProfileStorage.updateBasalProfile(adjustedBasals)
-                        } else {
-                            // no pump configured
-                            await self.basalProfileStorage.updateBasalProfile(basals)
-                        }
-                        debug(.service, "Basals have been replaced with Autotuned Basals by user.")
-                    } catch {
-                        debug(.service, "Basals couldn't be saved to pump")
+                let basals = await roundedBasals(autotunedBasals.basalProfile)
+                    .map { BasalProfileEntry(start: String($0.start.prefix(5)), minutes: $0.minutes, rate: $0.rate) }
+                let concentration = await readConcentration()
+                do {
+                    try basals.checkSchedule()
+                    if let adjustedBasals = try await deviceManager.syncBasalRateSchedule(
+                        items: basals,
+                        concentration: concentration
+                    ) {
+                        await self.basalProfileStorage.updateBasalProfile(adjustedBasals)
+                    } else {
+                        // no pump configured
+                        await self.basalProfileStorage.updateBasalProfile(basals)
                     }
+                    currentProfile = appCoordinator.basalProfile.value
+                    calcTotal()
+                    replaced = true
+                    debug(.service, "Basals have been replaced with Autotuned Basals by user.")
+                } catch {
+                    replaceErrorTitle = error is BasalScheduleError
+                        ? NSLocalizedString("Not saved", comment: "Basal profile save error title")
+                        : NSLocalizedString(
+                            "Couldn't save to pump. Try again when pump isn't busy bolusing.",
+                            comment: "Basal profile save error title"
+                        )
+                    replaceError = error.localizedDescription
+                    debug(.service, "Basals couldn't be saved to pump: \(error)")
                 }
+                replacing = false
             }
         }
 
