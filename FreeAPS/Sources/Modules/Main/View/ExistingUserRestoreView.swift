@@ -377,7 +377,7 @@ extension ExistingUserRestoreView {
                     await settingsManager.updatePumpSettings(pumpSettings)
                 }
                 if let concentration = pumpConfig.concentration, concentration > 0 {
-                    await coreDataStorage.saveConcentration(concentration, increment: preferences.bolusIncrement)
+                    try? await coreDataStorage.saveConcentration(concentration, increment: preferences.bolusIncrement)
                 }
 
                 await restoreContactTrick(using: database)
@@ -438,7 +438,10 @@ extension ExistingUserRestoreView {
             let d = ProfileScheduleDecomposition.decompose(profile, units: units)
             guard d.problems.isEmpty else { return }
 
-            await basalProfileStorage.updateBasalProfile(d.basal)
+            // not a profile that could not be saved any other way (a 0 U/hr rate, times out of order)
+            if d.basal.isValidSchedule {
+                await basalProfileStorage.updateBasalProfile(d.basal)
+            }
             await carbRatioScheduleStorage.updateCrSchedule(d.carbRatios)
             await isfScheduleStorage.updateIsfSchedule(d.sensitivities)
             await bgTargetsScheduleStorage.updateBgTargetsSchedule(d.targets)

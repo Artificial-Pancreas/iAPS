@@ -173,6 +173,24 @@ extension BasalProfileEditor {
                         }
                         .disabled(state.syncInProgress || state.items.isEmpty)
                     }
+                } footer: {
+                    if state.syncInProgress {
+                        EmptyView()
+                    } else if let saveError = state.saveError {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(state.saveErrorTitle).bold()
+                            Text(saveError)
+                            Text("This schedule is not active. iAPS keeps using the last saved one.")
+                        }
+                        .textCase(nil)
+                        .foregroundStyle(.red)
+                    } else if state.saved {
+                        Text("Saved").textCase(nil)
+                    } else if state.ratesAdjusted {
+                        Text("Some saved rates can't be used as they are. The nearest rates are shown: check them and save.")
+                            .textCase(nil)
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
         }
@@ -225,14 +243,30 @@ extension BasalProfileEditor {
                         )
                     }
                 } footer: {
-                    Text(
-                        state.syncInProgress ? "" :
-                            (saving && !state.saved) ? "Couldn't save to pump. Try again when pump isn't busy bolusing." :
-                            (saving && state.saved && !clean) ? "Saved" : ""
-                    )
-                    .textCase(nil)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .foregroundStyle((saving && !state.saved) ? .red : .secondary) }
+                    if state.syncInProgress {
+                        EmptyView()
+                    } else if let saveError = state.saveError {
+                        VStack(spacing: 4) {
+                            Text(state.saveErrorTitle).bold()
+                            Text(saveError)
+                        }
+                        .textCase(nil)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .foregroundStyle(.red)
+                    } else if saving, state.saved, !clean {
+                        VStack(spacing: 4) {
+                            Text("Saved")
+                            if state.ratesMoved {
+                                Text(
+                                    "Some basal rates were moved to the nearest ones the pump can deliver with this concentration. Check your basal profile."
+                                )
+                                .foregroundStyle(.orange)
+                            }
+                        }
+                        .textCase(nil)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                }
             }
             .alert(
                 Text("Are you sure?"),

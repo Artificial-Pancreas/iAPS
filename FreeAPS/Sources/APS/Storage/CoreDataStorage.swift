@@ -635,8 +635,8 @@ final class CoreDataStorage: Sendable {
         }
     }
 
-    func saveConcentration(_ concentration: Double, increment: Decimal) async {
-        await CoreDataStack.shared.persistentContainer.performBackgroundTask { context in
+    func saveConcentration(_ concentration: Double, increment: Decimal) async throws {
+        try await CoreDataStack.shared.persistentContainer.performBackgroundTask { context in
             let row = InsulinConcentration(context: context)
             row.concentration = concentration
             row.incrementSetting = Double(increment)
@@ -645,6 +645,7 @@ final class CoreDataStorage: Sendable {
                 try context.save()
             } catch {
                 debug(.service, "insulin concentration couldn't be saved to CoreData: \(error.localizedDescription)")
+                throw error
             }
         }
     }

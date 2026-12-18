@@ -4,6 +4,8 @@ import Swinject
 
 protocol BasalProfileStorage: AnyObject, Sendable {
     var basalProfile: [BasalProfileEntry] { get async }
+    /// What the user saved; nil when nothing was (then `basalProfile` is a placeholder, not theirs)
+    var savedBasalProfile: [BasalProfileEntry]? { get async }
     func updateBasalProfile(_ profile: [BasalProfileEntry]) async
 
     func saveRawJSON(_ raw: RawJSON) async throws
@@ -32,8 +34,13 @@ actor BaseBasalProfileStorage: BasalProfileStorage, AppService {
 
     var basalProfile: [BasalProfileEntry] {
         get async {
+            await savedBasalProfile ?? [BasalProfileEntry].initial
+        }
+    }
+
+    var savedBasalProfile: [BasalProfileEntry]? {
+        get async {
             await storage.retrieve(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self)
-                ?? [BasalProfileEntry].initial
         }
     }
 
@@ -43,6 +50,10 @@ actor BaseBasalProfileStorage: BasalProfileStorage, AppService {
     }
 
     func saveRawJSON(_ raw: RawJSON) async throws {
+        // the same rules as every other way to save it (when it doesn't decode, the save below says so)
+        if let profile = try? JSONCoding.decoder.decode([BasalProfileEntry].self, from: Data(raw.utf8)) {
+            try profile.checkSchedule()
+        }
         try await storage.save(raw: raw, as: OpenAPS.Settings.basalProfile, decodingInto: [BasalProfileEntry].self)
         await resetCache()
     }
