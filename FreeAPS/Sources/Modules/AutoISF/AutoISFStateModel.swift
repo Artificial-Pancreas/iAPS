@@ -4,6 +4,7 @@ extension AutoISF {
     final class StateModel: BaseStateModel<Provider> {
         @Injected() var settings: SettingsManager!
         @Injected() var storage: FileStorage!
+        @Injected() var boostSettingsStore: BoostSettingsStore!
 
         @Published var autoisf: Bool = false
         @Published var autocr: Bool = false
@@ -12,6 +13,8 @@ extension AutoISF {
         @Published var use_B30 = false
 
         @Published var oneMinuteReadingsAvailable: Bool = false
+        /// Auto ISF cannot be turned on while Boost is enabled.
+        @Published var boostEnabled: Bool = false
 
         @Published var autoisf_min: Decimal = 0.8
         @Published var autoisf_max: Decimal = 1.2
@@ -48,6 +51,7 @@ extension AutoISF {
         @Published var units: GlucoseUnits = .mgdL
 
         override func subscribe() async {
+            boostEnabled = await boostSettingsStore.settings().enabled
             subscribeSetting(\.autoisf, on: $autoisf) { self.autoisf = $0 }
             subscribeSetting(\.autocr, on: $autocr) { self.autocr = $0 }
             subscribeSetting(\.enableBGacceleration, on: $enableBGacceleration) { self.enableBGacceleration = $0 }

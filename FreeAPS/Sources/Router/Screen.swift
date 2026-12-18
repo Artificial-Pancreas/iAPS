@@ -45,6 +45,7 @@ enum Screen: Identifiable, Hashable {
     case sharing(fromDemographics: Bool = false)
     case demographics(fromSharing: Bool = false)
     case autoISF
+    case boostConfig
     var id: Int { String(reflecting: self).hashValue }
 }
 
@@ -127,6 +128,8 @@ extension Screen {
             Demographics.RootView(resolver: resolver, fromSharing: fromSharing)
         case .autoISF:
             AutoISF.RootView(resolver: resolver)
+        case .boostConfig:
+            BoostConfig.RootView(resolver: resolver)
         }
     }
 

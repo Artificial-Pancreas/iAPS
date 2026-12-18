@@ -1,13 +1,23 @@
+import BoostIAPS
 import Foundation
 import LoopKit
 import SwiftUI
 
-/// A recorded loop-cycle failure or device problem.
+/// A recorded loop-cycle failure or device problem, or a Boost event read from the decision history (never stored).
 struct LoopEvent: JSON, Identifiable, Equatable, Hashable {
     let id: String
     let timestamp: Date
     let type: LoopEventType
     let message: String?
+    /// Set exactly for `.boost`; not encoded, so a Boost event has nothing to store.
+    private(set) var boost: BoostEvent?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case timestamp
+        case type
+        case message
+    }
 
     init(
         id: String = UUID().uuidString,
@@ -52,6 +62,9 @@ enum LoopEventType: String, Codable, Sendable, CaseIterable {
     case skippedLoops
     case other
 
+    /// a major Boost moment, derived from the Boost decision history for display only; never stored
+    case boost
+
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = LoopEventType(rawValue: raw) ?? .other
@@ -81,6 +94,7 @@ extension LoopEventType {
              .deliveryResolved,
              .other: return 10
         case .skippedLoops: return 5
+        case .boost: return 1
         }
     }
 
@@ -105,6 +119,7 @@ extension LoopEventType {
         case .appCrashed: return NSLocalizedString("App crashed", comment: "Loop event")
         case .skippedLoops: return NSLocalizedString("Skipped loops", comment: "Loop event")
         case .other: return NSLocalizedString("Event", comment: "Loop event")
+        case .boost: return "Boost"
         }
     }
 
@@ -129,6 +144,7 @@ extension LoopEventType {
         case .appCrashed: return "bolt.trianglebadge.exclamationmark.fill"
         case .skippedLoops: return "circle.dotted"
         case .other: return "circle.fill"
+        case .boost: return "bolt.fill"
         }
     }
 
@@ -157,6 +173,7 @@ extension LoopEventType {
             return .warning
         case .appStart,
              .bolusView,
+             .boost,
              .manualTempBasal,
              .other,
              .pumpBusy,
@@ -194,6 +211,30 @@ extension LoopEventType.Status {
             return UIColor(red: red, green: green, blue: blue, alpha: 1)
         })
     }
+}
+
+extension LoopEvent {
+    /// A Boost event, for the list and the chart's lane only: never passed to `LoopEventsStorage`.
+    init(boost event: BoostEvent) {
+        self.init(id: event.id, timestamp: event.date, type: .boost, message: event.detail)
+        boost = event
+    }
+
+    /// A Boost event's own title ("Meal confirmed · 1.2 U"), else the type's.
+    var title: String { boost?.title ?? type.title }
+
+    var symbol: String { boost?.kind.symbol ?? type.symbol }
+
+    /// A Boost event in the strip's colour for its kind, as the band and the strip draw it.
+    var color: Color {
+        guard let category = boost?.kind.category else { return type.color }
+        return Color(UIColor { traits in
+            UIColor(BoostStripPalette(traits.userInterfaceStyle == .dark ? .dark : .light).color(category))
+        })
+    }
+
+    /// Of events drawn as one symbol, the highest shows: the type's severity, then a Boost event's priority.
+    var clusterRank: (Int, Int) { (type.severity, boost?.kind.priority ?? 0) }
 }
 
 extension LoopEvent {

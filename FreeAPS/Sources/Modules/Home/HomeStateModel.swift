@@ -1,3 +1,4 @@
+import BoostIAPS
 import Combine
 import CoreData
 import LibreTransmitter
@@ -19,11 +20,15 @@ extension Home {
 
         private let coreDataStorage = CoreDataStorage()
         @Injected() private var overrideStorage: OverrideStorage!
+        /// For the Boost history sheet.
+        @Injected() var boostHistory: BoostDecisionHistoryStore!
 
         let uiBindings = UIBindings()
         private(set) var filteredHours = 24
 
         @Published private(set) var settings: FreeAPSSettings?
+        /// Boost's latest decision for the status bar by the chart's hours menu.
+        @Published private(set) var boostHome = BoostHomeState()
 
         private var preferences: Preferences!
         private var pumpSettings: PumpSettings!
@@ -345,6 +350,12 @@ extension Home {
 
             observeUI(appCoordinator.insulinActivity) { me, activity in
                 me.data.activity = activity
+            }
+
+            observeUI(appCoordinator.boostHome) { me, value in
+                me.boostHome = value
+                me.data.boostTimeline = value.chartTimeline
+                me.data.boostEvents = value.chartEvents.map(LoopEvent.init(boost:))
             }
 
             observeUI(appCoordinator.autotune) { me, autotune in
