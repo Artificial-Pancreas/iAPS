@@ -80,7 +80,7 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
         // the app is not lost); only the back-reference to this manager is wired here. Responses that
         // arrived before this point were buffered by the delegate and are flushed by `attach`.
         userNotificationCenterDelegate.attach(manager: self)
-        registerDeviceAlertCategory()
+        registerNotificationCategories()
 
         observe(appCoordinator.settings) { me, settings in
             await me.settingsUpdated(settings)
@@ -103,7 +103,7 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
         await sendGlucoseNotification()
     }
 
-    private func registerDeviceAlertCategory() {
+    private func registerNotificationCategories() {
         let acknowledgeAction = UNNotificationAction(
             identifier: DeviceAlertNotification.acknowledgeActionIdentifier,
             title: NSLocalizedString("OK", comment: "Acknowledge a device alert"),
@@ -115,8 +115,30 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
             intentIdentifiers: [],
             options: .customDismissAction
         )
-        // The only category the app registers, so replace the set outright rather than read and merge.
-        center.setNotificationCategories([category])
+        // Long press on a glucose alarm or "carbs required" (or on the Watch): snooze right there. Not
+        // `.foreground`: the app isn't opened, and it works from the lock screen.
+        let snoozeCategory = UNNotificationCategory(
+            identifier: Snooze.categoryIdentifier,
+            actions: Snooze.notificationMinutes.map { minutes in
+                UNNotificationAction(
+                    identifier: Snooze.actionIdentifier(minutes: minutes),
+                    title: Snooze.actionTitle(minutes: minutes),
+                    options: []
+                )
+            },
+            intentIdentifiers: [],
+            options: []
+        )
+        // The only categories the app registers, so replace the set outright rather than read and merge.
+        center.setNotificationCategories([category, snoozeCategory])
+    }
+
+    /// A snooze button of a notification: as the Snooze screen's.
+    fileprivate func snooze(minutes: Int) {
+        let until = Date().addingTimeInterval(.minutes(minutes))
+        snoozeUntilDate = until
+        debug(.service, "Snoozed from a notification for \(minutes) min, until \(until)")
+        stopSound()
     }
 
     /// Both only hand the record to `DeviceAlertManager`, which queues it, so neither touches actor
@@ -195,6 +217,10 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
             titles.append(String(format: NSLocalizedString("Carbs required: %d g", comment: "Carbs required"), carbs))
 
             content.interruptionLevel = .timeSensitive
+            // nothing to snooze when it already is
+            if self.snoozeUntilDate <= Date() {
+                content.categoryIdentifier = Snooze.categoryIdentifier
+            }
             content.title = titles.joined(separator: " ")
             content.body = String(
                 format: NSLocalizedString(
@@ -331,6 +357,10 @@ actor BaseUserNotificationsManager: UserNotificationsManager, Injectable, Lifeti
                 content.interruptionLevel = alarm == nil ? .active : .timeSensitive
                 content.title = titles.joined(separator: " ")
                 content.body = body
+                // an alarm, not the routine reading
+                if alarm != nil {
+                    content.categoryIdentifier = Snooze.categoryIdentifier
+                }
 
                 if sound != "Silent", self.settings.useAlarmSound {
                     content.userInfo[NotificationAction.key] = NotificationAction.snooze.rawValue
@@ -547,10 +577,11 @@ private final class NotificationCompletion: @unchecked Sendable {
 
 /// Shared between `AppDelegate`, which installs it at launch, and `BaseUserNotificationsManager`, which
 /// wires itself in once started (service startup is long and async, so responses - including the one
-/// that launched the app - can arrive first). Only device-alert responses are buffered and replayed by
-/// `attach(manager:)`: those carry an acknowledgement that must reach the device. Every other response
-/// (glucose/loop notifications, snooze actions, ...) arriving before the manager is completed at once
-/// and dropped, as it was before the buffer existed.
+/// that launched the app - can arrive first). Only device-alert responses and snooze buttons are buffered
+/// and replayed by `attach(manager:)`: a device alert carries an acknowledgement that must reach the device,
+/// and a snooze button pressed while the app wasn't running would otherwise do nothing. Every other response
+/// (a tap on a glucose/loop notification, ...) arriving before the manager is completed at once and dropped,
+/// as it was before the buffer existed.
 ///
 /// `@unchecked Sendable` invariant: every piece of mutable state (`_manager`, `pendingResponses`) is
 /// touched only inside `lock`, and nothing is handed out of the lock except values the caller then owns.
@@ -611,18 +642,20 @@ final class UserNotificationCenterDelegate: NSObject, UNUserNotificationCenterDe
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let completion = NotificationCompletion(completionHandler)
-        let isDeviceAlert = DeviceAlertNotification.recordIdentifier(from: response.notification.request.content) != nil
+        let isBuffered = DeviceAlertNotification.recordIdentifier(from: response.notification.request.content) != nil
+            || Snooze.minutes(ofActionIdentifier: response.actionIdentifier) != nil
         // Checked and buffered under one lock so a response cannot slip between the check and `attach`.
-        // Only device-alert responses are worth waiting for; anything else is answered right away.
+        // Only device-alert responses and snooze buttons are worth waiting for; anything else is answered
+        // right away.
         let manager: BaseUserNotificationsManager? = lock.perform {
             if let _manager { return _manager }
-            if isDeviceAlert {
+            if isBuffered {
                 pendingResponses.append((response: response, completion: completion))
             }
             return nil
         }
         guard let manager else {
-            if !isDeviceAlert { Task { await completion() } }
+            if !isBuffered { Task { await completion() } }
             return
         }
         handle(response: response, completion: completion, manager: manager)
@@ -654,6 +687,17 @@ final class UserNotificationCenterDelegate: NSObject, UNUserNotificationCenterDe
                 // Opening the notification is an explicit request to see the alert
                 manager.deviceAlertWasOpened(recordIdentifier: recordIdentifier)
                 Task { await completion() }
+            }
+            return
+        }
+
+        // a snooze button: no screen is opened
+        if let minutes = Snooze.minutes(ofActionIdentifier: response.actionIdentifier) {
+            Task {
+                await withBackgroundTask("snooze from notification") {
+                    await manager.snooze(minutes: minutes)
+                }
+                await completion()
             }
             return
         }
