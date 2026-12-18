@@ -3,7 +3,7 @@ import Foundation
 struct AutotuneInput: Codable {
     let pump_history: [PumpHistoryEvent]
     let profile: Profile
-    let glucose: [GlucoseEntry0]
+    let glucose: [OrefGlucoseRecord]
     let pump_profile: Profile
     let carbs: [CarbsEntry]
     let categorize_uam_as_basal: Bool

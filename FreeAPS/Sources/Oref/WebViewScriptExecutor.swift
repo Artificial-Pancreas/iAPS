@@ -16,24 +16,39 @@ final class WebViewScriptExecutor: Sendable {
     @MainActor private var isReady = false
     @MainActor private var readyWaiters = [CheckedContinuation<Void, Error>]()
     @MainActor private var webViewGeneration = 0
+    /// Set by `shutdown()`: nothing is built or run again.
+    @MainActor private var isShutDown = false
 
+    /// Starts building the web view; made by `WebKitRuntime` on the first JavaScript call.
     nonisolated init(frame _: CGRect = .zero) {
         Task {
             await self.createWebView()
         }
     }
 
-    /** This is not currently used in the app - we keep the WebViewScriptExecutor instance forever.
-      * If at some point we need to create/destroy instances of WebViewScriptExecutor dynamically (tests, previews, etc),
-      * the owner will be responsible for calling this function.
-     */
+    /// Releases the web view, its scripts and message handlers, so its WebContent process can end. In-flight
+    /// waiters fail; nothing is rebuilt or run after it. `WebKitRuntime` calls it once no call is using the
+    /// executor.
     @MainActor func shutdown() {
-        webView?.removeFromSuperview()
+        guard !isShutDown else { return }
+        isShutDown = true
+        webViewGeneration &+= 1
+        isReady = false
         failReadyWaiters("WebViewScriptExecutor was shut down")
+        if let webView {
+            webView.stopLoading()
+            webView.configuration.userContentController.removeAllScriptMessageHandlers()
+            webView.configuration.userContentController.removeAllUserScripts()
+            webView.navigationDelegate = nil
+            webView.removeFromSuperview()
+        }
+        webView = nil
+        debug(.openAPS, "WebView shut down")
     }
 
     private func createWebView() async {
         await MainActor.run {
+            guard !self.isShutDown else { return }
             self.webView?.removeFromSuperview()
             self.failReadyWaiters("WebView replaced before it became ready")
             self.isReady = false
@@ -106,7 +121,7 @@ final class WebViewScriptExecutor: Sendable {
     }
 
     @MainActor fileprivate func webContentProcessDidTerminate(_ terminatedWebView: WKWebView) {
-        guard terminatedWebView === webView else { return }
+        guard !isShutDown, terminatedWebView === webView else { return }
 
         MemoryMetricsService.increment(.webContentTerminations)
 
@@ -119,7 +134,7 @@ final class WebViewScriptExecutor: Sendable {
     }
 
     @MainActor private func ensureAttachedToWindow(attempt: Int = 0) {
-        guard let webView, webView.superview == nil else { return }
+        guard !isShutDown, let webView, webView.superview == nil else { return }
 
         guard let window = Self.hostWindow() else {
             guard attempt < Self.maxAttachAttempts else {
@@ -190,6 +205,12 @@ final class WebViewScriptExecutor: Sendable {
         do {
             return try await withTimeout("js.\(function)", Self.defaultTimeout) { [self] in
                 try await Task { @MainActor in
+                    guard !self.isShutDown else {
+                        throw NSError(
+                            domain: "WebViewScriptExecutor", code: 4,
+                            userInfo: [NSLocalizedDescriptionKey: "WebViewScriptExecutor was shut down"]
+                        )
+                    }
                     self.ensureAttachedToWindow()
                     try await self.awaitReady()
                     guard let webView = self.webView else {
@@ -208,6 +229,7 @@ final class WebViewScriptExecutor: Sendable {
                 }.value
             }
         } catch {
+            if await MainActor.run(body: { self.isShutDown }) { throw error }
             warning(.openAPS, "Javascript function (\(function)) attempt \(attempts + 1) failed with error: \(error)")
             if error is TimeoutError {
                 MemoryMetricsService.increment(.jsTimeouts)

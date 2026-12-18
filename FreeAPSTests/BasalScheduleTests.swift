@@ -185,6 +185,24 @@ final class BasalScheduleTests: XCTestCase {
         }
     }
 
+    // MARK: - The algorithm's minimum rate
+
+    func testARateUnderTheMinimumIsRefusedLikeZero() {
+        XCTAssertThrowsError(try [entry(0, rate("0.005"))].checkSchedule()) {
+            XCTAssertEqual($0 as? BasalScheduleError, .zeroRate)
+        }
+        XCTAssertNoThrow(try [entry(0, rate("0.01"))].checkSchedule())
+    }
+
+    func testRoundingAndTheEditorStayAtOrAboveTheMinimum() {
+        // a pod with U10 insulin delivers 0.005 U/hr steps: 0.005 is under the minimum, 0.01 is the lowest allowed
+        XCTAssertEqual(
+            [entry(0, rate("0.004"))].roundedForPump(supportedBasalRates: podRates, concentration: 0.1),
+            [entry(0, rate("0.01"))]
+        )
+        XCTAssertEqual(BasalProfileEditor.rateValues(supportedBasalRates: podRates, concentration: 0.1).first, rate("0.01"))
+    }
+
     // MARK: - Pump setup
 
     func testSetupUsesEveryEntryOfTheSavedProfileScaledToTheConcentration() throws {

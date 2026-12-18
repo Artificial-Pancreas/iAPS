@@ -49,8 +49,10 @@ extension ConfigEditor {
             }
         }
 
+        /// The middleware the user has not saved is the one the app ships.
         private func load(file: String) async -> RawJSON {
-            await storage.retrieveRaw(file) ?? ""
+            if let raw = await storage.retrieveRaw(file) { return raw }
+            return file == OpenAPS.Middleware.determineBasal ? OrefMiddleware.bundledScript ?? "" : ""
         }
 
         private func persist(_ value: RawJSON, as file: String) async throws {

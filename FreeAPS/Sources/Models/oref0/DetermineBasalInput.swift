@@ -1,7 +1,7 @@
 import Foundation
 
 struct DetermineBasalInput: Codable {
-    let glucose: [GlucoseEntry0]
+    let glucose: [OrefGlucoseRecord]
     let current_temp: TempBasal
     let iob: [IOBEntry]
     let profile: Profile
