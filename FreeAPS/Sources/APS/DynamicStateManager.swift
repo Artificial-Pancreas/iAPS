@@ -33,10 +33,7 @@ actor BaseDynamicStateManager: DynamicStateManager, LifetimeOwner, AppService {
         let smbMinutes = preferences.maxSMBBasalMinutes
         let uamMinutes = preferences.maxUAMSMBBasalMinutes
 
-        let currentTDD = TotalDailyDose().totalDailyDose(
-            appCoordinator.pumpHistory.value,
-            increment: Double(preferences.bolusIncrement)
-        )
+        let currentTDD = TotalDailyDose().totalDailyDose(appCoordinator.pumpHistory.value)
         if currentTDD.hours > 0 {
             await coreDataStorage.saveTDD(currentTDD)
         }

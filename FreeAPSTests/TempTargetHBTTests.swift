@@ -438,3 +438,174 @@ final class ScheduledBasalRateTests: XCTestCase {
         XCTAssertEqual(profile.scheduledRate(at: at(hour: 1, minute: 0), calendar: calendar), 1.1)
     }
 }
+
+final class TotalDailyDoseTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func at(_ minutes: Double, from date: Date? = nil) -> Date {
+        (date ?? now).addingTimeInterval(minutes * 60)
+    }
+
+    /// A temp basal as pump history stores it: a duration event and a rate event with the same timestamp.
+    private func tempBasal(
+        _ date: Date,
+        rate: Decimal,
+        durationMin: Decimal = 30.1,
+        delivered: Decimal? = nil
+    ) -> [PumpHistoryEvent] {
+        let id = "\(date.timeIntervalSince1970)"
+        return [
+            PumpHistoryEvent(id: id, type: .tempBasalDuration, timestamp: date, durationMin: durationMin),
+            PumpHistoryEvent(
+                id: "_" + id,
+                type: .tempBasal,
+                timestamp: date,
+                rate: rate,
+                deliveredUnits: delivered,
+                temp: .absolute
+            )
+        ]
+    }
+
+    private func event(_ type: EventType, _ date: Date, amount: Decimal? = nil) -> [PumpHistoryEvent] {
+        [PumpHistoryEvent(id: "\(type.rawValue)\(date.timeIntervalSince1970)", type: type, timestamp: date, amount: amount)]
+    }
+
+    /// newest -> oldest, as the pump history storage keeps it
+    private func history(_ events: [PumpHistoryEvent]...) -> [PumpHistoryEvent] {
+        events.flatMap { $0 }.sorted { $0.timestamp > $1.timestamp }
+    }
+
+    private func value(_ decimal: Decimal) -> Double {
+        NSDecimalNumber(decimal: decimal).doubleValue
+    }
+
+    func testHoursCountFromTheEarliestEventInEitherOrder() {
+        let data = history(event(.bolus, at(-600), amount: 1), event(.bolus, at(-30), amount: 2))
+        XCTAssertEqual(TotalDailyDose().totalDailyDose(data, now: now).hours, 10, accuracy: 1E-9)
+        XCTAssertEqual(TotalDailyDose().totalDailyDose(data.reversed(), now: now).hours, 10, accuracy: 1E-9)
+    }
+
+    func testShortLowRateSegmentsAreCountedUnrounded() {
+        // 0.3 U/h replaced every 5 min: 0.025 U per segment
+        let segments = (0 ..< 12).map { tempBasal(at(-120 + Double($0) * 5), rate: 0.3) }
+        let data = history(segments.flatMap { $0 }, tempBasal(at(-60), rate: 0))
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.3, accuracy: 1E-9)
+        XCTAssertEqual(tdd.bolus, 0)
+    }
+
+    func testFinalizedSegmentsCountTheDeliveredAmount() {
+        let data = history(
+            tempBasal(at(-90), rate: 1, durationMin: 10.1, delivered: 0.15),
+            // nothing delivered although rate × duration is 0.2 U
+            tempBasal(at(-80), rate: 0.6, durationMin: 20.1, delivered: 0),
+            // insulin the pump attributed late to a zero temp basal
+            tempBasal(at(-60), rate: 0, durationMin: 30.1, delivered: 0.05),
+            tempBasal(at(-30), rate: 0, durationMin: 30.1, delivered: 0)
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.2, accuracy: 1E-9)
+    }
+
+    func testFinalizedAndRunningSegments() {
+        let data = history(
+            tempBasal(at(-60), rate: 1.2, durationMin: 15.1, delivered: 0.3),
+            tempBasal(at(-45), rate: 0.5, durationMin: 25.1, delivered: 0.2),
+            // running: rate × the 20 min up to now
+            tempBasal(at(-20), rate: 0.9)
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.8, accuracy: 1E-9)
+    }
+
+    func testRunningSegmentEndsAtItsProgrammedEnd() {
+        let data = history(tempBasal(at(-60), rate: 1.2, durationMin: 30))
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.6, accuracy: 1E-9)
+    }
+
+    func testFinalizedSegmentCrossingTheWindowStartCountsProRata() {
+        let windowStart = at(-24 * 60)
+        let data = history(
+            // 30 min, 20 of them inside the last 24 h
+            tempBasal(at(-10, from: windowStart), rate: 1.2, durationMin: 30.1, delivered: 0.6),
+            tempBasal(at(20, from: windowStart), rate: 0, durationMin: 30.1, delivered: 0)
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.4, accuracy: 1E-9)
+    }
+
+    func testSegmentCutShortByTheNextTempBasal() {
+        let data = history(
+            tempBasal(at(-60), rate: 1.2),
+            tempBasal(at(-50), rate: 0)
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.2, accuracy: 1E-9)
+    }
+
+    func testSegmentCutShortByASuspend() {
+        let data = history(
+            tempBasal(at(-60), rate: 1.2),
+            event(.pumpSuspend, at(-45)),
+            event(.pumpResume, at(-35))
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.3, accuracy: 1E-9)
+    }
+
+    func testRunningSegmentCutShortByARewindOrPrime() {
+        let rewind = history(tempBasal(at(-60), rate: 1.2), event(.rewind, at(-50)))
+        XCTAssertEqual(value(TotalDailyDose().totalDailyDose(rewind, now: now).basal), 0.2, accuracy: 1E-9)
+
+        let prime = history(tempBasal(at(-60), rate: 1.2), event(.prime, at(-40)))
+        XCTAssertEqual(value(TotalDailyDose().totalDailyDose(prime, now: now).basal), 0.4, accuracy: 1E-9)
+    }
+
+    func testFinalizedSegmentFollowedByARewindCountsItsDeliveredAmount() {
+        let data = history(
+            tempBasal(at(-60), rate: 1.2, durationMin: 30.1, delivered: 0.55),
+            event(.rewind, at(-45))
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.55, accuracy: 1E-9)
+    }
+
+    func testPumpAlarmDoesNotEndASegment() {
+        let data = history(
+            tempBasal(at(-60), rate: 1.2),
+            event(.pumpAlarm, at(-50)),
+            tempBasal(at(-40), rate: 0)
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.basal), 0.4, accuracy: 1E-9)
+    }
+
+    func testBolusOnlyHistory() {
+        let data = history(
+            event(.bolus, at(-120), amount: 1),
+            event(.bolus, at(-60), amount: 0.35),
+            event(.bolus, at(-10), amount: 2.15)
+        )
+        let tdd = TotalDailyDose().totalDailyDose(data, now: now)
+        XCTAssertEqual(value(tdd.bolus), 3.5, accuracy: 1E-9)
+        XCTAssertEqual(tdd.basal, 0)
+    }
+
+    func testInsulinTodayCountsFromTheDayStart() {
+        let dayStart = Calendar.current.startOfDay(for: now)
+        let data = history(
+            event(.bolus, at(-30, from: dayStart), amount: 1),
+            event(.bolus, at(30, from: dayStart), amount: 0.5),
+            // 30 min, half of them today
+            tempBasal(at(-15, from: dayStart), rate: 0.6, durationMin: 30.1, delivered: 0.3),
+            tempBasal(at(15, from: dayStart), rate: 0.3),
+            tempBasal(at(20, from: dayStart), rate: 0.3),
+            tempBasal(at(25, from: dayStart), rate: 0)
+        )
+        let today = TotalDailyDose().insulinToday(data, now: at(120, from: dayStart))
+        XCTAssertEqual(value(today.bolus), 0.5, accuracy: 1E-9)
+        XCTAssertEqual(value(today.basal), 0.2, accuracy: 1E-9)
+    }
+}
