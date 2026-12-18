@@ -41,6 +41,9 @@ final class BaseUnlockManager: UnlockManager {
                 handler(true, nil)
             }
         }
+        // LocalAuthentication replies on a private queue. Every subscriber is a state model that
+        // publishes to SwiftUI, so hand the result over on the main queue.
+        .receive(on: DispatchQueue.main)
         .eraseToAnyPublisher()
     }
 }
