@@ -32,6 +32,22 @@ extension PumpConfig {
                                     }
                                 }
                             }
+                            if state.profileNeedsSaving {
+                                Section {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("Basal profile needs saving")
+                                            .font(.headline)
+                                            .foregroundColor(.orange)
+                                        Text(
+                                            "Some saved basal rates can't be used with this pump as they are. Open the basal profile, check the rates and save it on the pump."
+                                        )
+                                        .font(.footnote)
+                                        .foregroundColor(.secondary)
+                                    }
+                                    Text("Basal Profile")
+                                        .navigationLink(to: .basalProfileEditor(saveNewConcentration: false), from: self)
+                                }
+                            }
                             Section {
                                 if let status = appUIState.pumpStatus?.statusHighlight {
                                     HStack {
@@ -76,6 +92,35 @@ extension PumpConfig {
                             }
                         }
                     } else {
+                        if let setupError = state.setupError {
+                            Section {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("This pump can't be set up with your basal profile")
+                                        .font(.headline)
+                                        .foregroundColor(.orange)
+                                    Text(setupError)
+                                        .font(.footnote)
+                                        .foregroundColor(.secondary)
+                                }
+                                Text("Basal Profile")
+                                    .navigationLink(to: .basalProfileEditor(saveNewConcentration: false), from: self)
+                            }
+                        } else if state.loaded, state.initialSettings == nil {
+                            Section {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("No valid saved basal profile")
+                                        .font(.headline)
+                                        .foregroundColor(.orange)
+                                    Text(
+                                        "A pump is set up with your basal profile. Save a valid basal profile first (no 0 U/hr rates), then add the pump."
+                                    )
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                                }
+                                Text("Basal Profile")
+                                    .navigationLink(to: .basalProfileEditor(saveNewConcentration: false), from: self)
+                            }
+                        }
                         Section {
                             ForEach(state.deviceManager.availablePumpManagers, id: \.identifier) { pump in
                                 VStack(alignment: .leading) {
@@ -85,16 +130,18 @@ extension PumpConfig {
                                 }
                             }
                         }
+                        .disabled(state.initialSettings == nil)
                     }
                 }
+                .onAppear { Task { await state.refresh() } }
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .navigationTitle("Pump config")
                 .navigationBarTitleDisplayMode(.inline)
                 .sheet(isPresented: $state.pumpSetupPresented) {
-                    if let pumpIdentifier = state.pumpIdentifierToSetUp {
+                    if let pumpIdentifier = state.pumpIdentifierToSetUp, let initialSettings = state.initialSettings {
                         PumpSetupView(
                             pumpIdentifier: pumpIdentifier,
-                            pumpInitialSettings: state.initialSettings,
+                            pumpInitialSettings: initialSettings,
                             deviceManager: state.deviceManager,
                             completionDelegate: state
                         )
