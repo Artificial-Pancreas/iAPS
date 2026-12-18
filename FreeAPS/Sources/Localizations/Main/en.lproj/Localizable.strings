@@ -1019,6 +1019,9 @@ Enact a temp Basal or a temp target */
 /* */
 "Snooze Alerts" = "Snooze Alerts";
 
+/* Notification button: snooze the alerts for a duration */
+"Snooze for %@" = "Snooze for %@";
+
 /* */
 "Last measurement" = "Last measurement";
 
