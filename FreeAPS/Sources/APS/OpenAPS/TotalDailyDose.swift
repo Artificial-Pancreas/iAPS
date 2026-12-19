@@ -5,19 +5,33 @@ import LoopKit
 import LoopKitUI
 
 final class TotalDailyDose {
-    /// Whether the pump starts its pulse schedule again with every new temp basal command, so that a
-    /// temp basal replaced before its first whole pulse delivers nothing. That is how a pod works.
-    /// Every other pump keeps delivering at the commanded rate across temp basal changes: a 0.3 U/h
-    /// temp basal that is replaced after five minutes has still delivered 0.025 U.
-    ///
-    /// The loop replaces the temp basal every few minutes, so rounding each of these short segments
-    /// down to a whole pulse on its own drops most of the basal given at low rates. Compared with the
-    /// pump's reservoir level on days without a refill (Dana, Medtrum and Medtronic pumps), the total
-    /// then came out 8 to 12% too low. For those pumps the segments are now summed first and rounded
-    /// down once.
-    private let restartsPulsesWithEachTempBasal: Bool = {
-        let identifier = FreeAPSApp.resolver.resolve(DeviceDataManager.self)?.pumpManager?.pluginIdentifier ?? ""
-        return identifier.lowercased().contains("omni")
+    /// How the delivery of the loop's short temp basal segments is rounded down to what a pump can
+    /// deliver. No pump delivers part of a pulse, but pumps differ in what becomes of the part that is
+    /// left over when a temp basal is replaced, which the loop does every few minutes.
+    private enum TempBasalRounding {
+        /// Each segment is rounded down to the bolus increment setting (0.05 U, else 0.1 U). This is the
+        /// calculation as it always was, kept for a pod, which starts its pulse schedule again with
+        /// every temp basal command and so loses the part left over.
+        case eachSegment
+        /// Each segment is rounded down to the given step, whatever the bolus increment setting.
+        case eachSegmentBy(Double)
+        /// The segments are summed as commanded and the total is rounded down once: the part left over
+        /// is not lost when the temp basal is replaced.
+        case total
+    }
+
+    /// Chosen by comparing each calculation with the fall of the pump's reservoir level on days without
+    /// a refill (341 days, 44 devices, December 2026). Basal as a share of what left the reservoir:
+    ///   Medtrum:   each segment by 0.1 U 69%, by 0.05 U 85%, total 101%
+    ///   Medtronic: each segment by 0.1 U 60-67%, by 0.05 U 76-81%, total 92-96%
+    ///   Dana:      each segment by 0.1 U 81%, by 0.05 U 96%, total 112%
+    private let tempBasalRounding: TempBasalRounding = {
+        let identifier = (FreeAPSApp.resolver.resolve(DeviceDataManager.self)?.pumpManager?.pluginIdentifier ?? "")
+            .lowercased()
+        if identifier.contains("dana") { return .eachSegmentBy(0.05) }
+        if identifier.contains("medtrum") || identifier.contains("minimed") { return .total }
+        // A pod, no pump, or a pump that has not been measured: unchanged
+        return .eachSegment
     }()
 
     func totalDailyDose(_ data: [PumpHistoryEvent], increment: Double) -> (bolus: Decimal, basal: Decimal, hours: Double) {
@@ -64,10 +78,18 @@ final class TotalDailyDose {
         } else { return 0 }
     }
 
-    /// One temp basal segment's delivery: rounded down to whole pulses on a pump that starts over with
-    /// each temp basal, otherwise as commanded (the day's sum is rounded down once in tempBasals()).
+    /// One temp basal segment's delivery, see TempBasalRounding. For `.total` it is returned as
+    /// commanded and the sum is rounded down once in tempBasals().
     private func deliveredBasal(_ insulin: Double, increment: Double) -> Double {
-        restartsPulsesWithEachTempBasal ? accountForIncrements(insulin, increment: increment) : insulin
+        switch tempBasalRounding {
+        case .eachSegment:
+            return accountForIncrements(insulin, increment: increment)
+        case let .eachSegmentBy(step):
+            // The small addition keeps a whole number of steps whole (0.15 / 0.05 is 2.9999999999999996)
+            return floor(insulin / step + 1e-9) * step
+        case .total:
+            return insulin
+        }
     }
 
     func insulinToday(_ data: [PumpHistoryEvent], increment: Double) -> (bolus: Decimal, basal: Decimal, hours: Double) {
@@ -100,7 +122,7 @@ final class TotalDailyDose {
             addedBasals -= subtractPulsesSkippedBasals(filteredData: filteredData, basals: addSkippedBasals, increment: increment)
         }
         let total = firstBasals + addedBasals
-        guard !restartsPulsesWithEachTempBasal else { return total }
+        guard case .total = tempBasalRounding else { return total }
         return Decimal(accountForIncrements(NSDecimalNumber(decimal: max(total, 0)).doubleValue, increment: increment))
     }
 
