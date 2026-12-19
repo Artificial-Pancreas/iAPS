@@ -1,3 +1,4 @@
+import BoostIAPS
 import Foundation
 import Swinject
 
@@ -19,6 +20,7 @@ actor BaseDatabaseManager: DatabaseManager, LifetimeOwner, AppService {
 
     private let coreDataStorage = CoreDataStorage()
     private let overrideStorage: OverrideStorage
+    private let boostSettingsStore: BoostSettingsStore
 
     let lifetime = Lifetime()
 
@@ -55,7 +57,8 @@ actor BaseDatabaseManager: DatabaseManager, LifetimeOwner, AppService {
         reachabilityManager: ReachabilityManager,
         contactTrickManager: ContactTrickManager,
         appCoordinator: AppCoordinator,
-        overrideStorage: OverrideStorage
+        overrideStorage: OverrideStorage,
+        boostSettingsStore: BoostSettingsStore
     ) {
         self.storage = storage
         self.database = database
@@ -63,6 +66,7 @@ actor BaseDatabaseManager: DatabaseManager, LifetimeOwner, AppService {
         self.contactTrickManager = contactTrickManager
         self.appCoordinator = appCoordinator
         self.overrideStorage = overrideStorage
+        self.boostSettingsStore = boostSettingsStore
         pendingLogDate = UserDefaults.standard.string(forKey: pendingLogDateKey)
     }
 
@@ -250,6 +254,31 @@ actor BaseDatabaseManager: DatabaseManager, LifetimeOwner, AppService {
             await uploadAISettings(aiSettings, profile: profileName)
         } else {
             debug(.nightscout, "AI settings unchanged")
+        }
+
+        // Upload Boost's settings when changed. They are in their own file (settings/boost.json), not in
+        // FreeAPSSettings. Nothing is sent from a phone that never changed them.
+        let boostSettings = await boostSettingsStore.settings()
+        let uploadedBoostSettings = await storage.retrieve(
+            OpenAPS.Nightscout.uploadedBoostSettings,
+            as: BoostSettings.self
+        )
+        if uploadedBoostSettings != nil || boostSettings != BoostSettings() {
+            if boostSettings != uploadedBoostSettings || force {
+                await uploadBoostSettings(boostSettings, profile: profileName)
+            } else {
+                debug(.nightscout, "Boost settings unchanged")
+            }
+        }
+    }
+
+    private func uploadBoostSettings(_ settings: BoostSettings, profile: String?) async {
+        do {
+            try await database.uploadBoostSettings(settings: settings, profile: profile)
+            debug(.nightscout, "Boost settings uploaded to database.")
+            await self.storage.save(settings, as: OpenAPS.Nightscout.uploadedBoostSettings)
+        } catch {
+            debug(.nightscout, "Boost settings failed to upload to database: \(error.localizedDescription)")
         }
     }
 

@@ -80,6 +80,7 @@ extension OpenAPS {
         static let uploadedOverridePresets = "upload/uploaded-override-presets.json"
         static let uploadedContactTrick = "upload/uploaded-contact-trick.json"
         static let uploadedAISettings = "upload/uploaded-ai-settings.json"
+        static let uploadedBoostSettings = "upload/uploaded-boost-settings.json"
     }
 
     enum HealthKit {

@@ -46,7 +46,8 @@ final class NetworkAssembly: Assembly {
                 reachabilityManager: r.resolve(ReachabilityManager.self)!,
                 contactTrickManager: r.resolve(ContactTrickManager.self)!,
                 appCoordinator: r.resolve(AppCoordinator.self)!,
-                overrideStorage: r.resolve(OverrideStorage.self)!
+                overrideStorage: r.resolve(OverrideStorage.self)!,
+                boostSettingsStore: r.resolve(BoostSettingsStore.self)!
             )
         }
         container.register(DatabaseStatisticsFactory.self) { r in
@@ -55,7 +56,8 @@ final class NetworkAssembly: Assembly {
                 settingsManager: r.resolve(SettingsManager.self)!,
                 deviceDataManager: r.resolve(DeviceDataManager.self)!,
                 appCoordinator: r.resolve(AppCoordinator.self)!,
-                statistics: r.resolve(GlucoseStatistics.self)!
+                statistics: r.resolve(GlucoseStatistics.self)!,
+                boostSettingsStore: r.resolve(BoostSettingsStore.self)!
             )
         }
         container.register(ProfileAndSettingsUploadManager.self) { r in
