@@ -12,7 +12,7 @@ import XCTest
 /// `lowSuspend=1; ` tag, which the V6 seam reads from the reason.
 ///
 /// The local oracle in `artificial-pancreas/boost-oracle` (run.sh) generates both files. The Kotlin output must
-/// come from the AAPS Boost the engine is synced to (6.4.4, which removed the post-rescue tight-ramp trial). `BOOST_V1_PARITY_KOTLIN` names another Kotlin output in the same directory, e.g. the one
+/// come from the AAPS Boost the engine is synced to (6.4.5). `BOOST_V1_PARITY_KOTLIN` names another Kotlin output in the same directory, e.g. the one
 /// from the oracle built without a patch, to see which cases that patch accounts for.
 final class BoostV1ParityTests: XCTestCase {
     private func fixtureDir() -> URL? {
