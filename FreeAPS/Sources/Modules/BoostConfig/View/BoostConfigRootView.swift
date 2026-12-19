@@ -265,7 +265,7 @@ extension BoostConfig {
                     row("60-minute SMB cap", number(\.cumulativeSmbCap60Min), unit: "U", .cumulativeCap)
                     keptNote(.cumulativeSmbCap60Min)
                 }
-            } header: { header("Tier engine", .tierEngine) }
+            } header: { header("Standard dose sizing (no meal confirmed)", .tierEngine) }
             footer: {
                 Text("A 60-minute SMB cap of 0 is off.")
             }

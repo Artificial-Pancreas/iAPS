@@ -75,7 +75,7 @@ enum BoostInfoTopic {
         switch self {
         case .enable: return "Enable Boost"
         case .logOnly: return "Log only"
-        case .tierEngine: return "Tier engine"
+        case .tierEngine: return "Standard dose sizing (no meal confirmed)"
         case .boostBolus: return "Standard dose cap"
         case .boostMaxIOB: return "Boost max IOB"
         case .insulinReqPct: return "Standard dose insulin required"
