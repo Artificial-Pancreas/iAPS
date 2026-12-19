@@ -565,7 +565,7 @@ public enum BoostV5AutoConfigApply {
                 out.append(Resolution(
                     knob: primer, outcome: .redriven, suggestedValue: newPrimer,
                     operativeValue: newPrimer,
-                    reason: "recomputed \(currentPrimer) → \(newPrimer) from the committed cap"
+                    reason: "recomputed \(currentPrimer) → \(newPrimer) from the committed meal dose cap"
                 ))
             } else if let primerStored, lastWritten(primer) == nil {
                 recordWritten(primer, primerStored)

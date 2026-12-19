@@ -135,18 +135,18 @@ public enum BoostV5AutoConfig {
         // (>= minManualBolusSamples in the window) — see the constant's doc for the n=4 case.
         let manualP90 = p.manualBolusesU.count >= minManualBolusSamples ? percentile(p.manualBolusesU, 90) : 0.0
         let confirmedCapU = round2(min(max(max(manualP90, percentile(p.smbAmountsU, 95)), 1.5), 7.5))
-        reasons.append("Confirmed cap \(confirmedCapU)U (≈ your biggest typical single dose)")
+        reasons.append("Meal dose cap, confirmed \(confirmedCapU)U (≈ your biggest typical single dose)")
 
         // Committed cap [0.25..committedCapMaxU]: routine per-cycle hold = max(typical SMB p75, TDD/40), floored.
         // It passes 2.5 U only above a median TDD of 100 U or an SMB 75th percentile above 2.5 U.
         let committedCapU = round2(min(max(max(percentile(p.smbAmountsU, 75), p.tddMedianU / 40.0), 0.25), committedCapMaxU))
-        reasons.append("Committed cap \(committedCapU)U (max of your routine SMB size and TDD/40)")
+        reasons.append("Meal dose cap, committed \(committedCapU)U (max of your routine SMB size and TDD/40)")
 
         let cumulativeSmbCap60MinU = cumulativeCap60Min(confirmedCapU: confirmedCapU, committedCapU: committedCapU)
         reasons.append("Cumulative SMB cap/60min \(cumulativeSmbCap60MinU)U (limits dose frequency)")
 
         let bolusCapU = round1(min(max(p.currentMaxBolusU, 0.1), 10.0))
-        reasons.append("Bolus cap \(bolusCapU)U carried from your settings")
+        reasons.append("Standard dose cap \(bolusCapU)U carried from your settings")
 
         let fastCarbConfirm = !hypoProne
         if hypoProne { reasons.append("Fast-carb confirm OFF (cautious start — notable hypo history)") }
