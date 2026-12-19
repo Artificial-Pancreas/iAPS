@@ -396,7 +396,7 @@ enum BoostInputAssembly {
     /// An override's percentage other than 100 as AAPS's profileSwitch, with `apply`; it takes the place of the
     /// activity profile % (held at 100 under an override percentage). The profile is already scaled by iAPS's
     /// override, so the percentage bites twice on ISF and basal, whichever parts the override scales, and it scales
-    /// Boost Scale and the percent scale, as an AAPS profile switch does. `overridePercent` is 100 without an override.
+    /// Standard dose scale and the percent scale, as an AAPS profile switch does. `overridePercent` is 100 without an override.
     static func appliedOverridePercent(_ overridePercent: Double, apply: Bool) -> Double? {
         apply && overridePercent != 100 && overridePercent > 0 ? overridePercent : nil
     }

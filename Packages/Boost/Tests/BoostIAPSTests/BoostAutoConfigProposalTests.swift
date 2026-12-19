@@ -342,6 +342,23 @@ final class BoostAutoConfigProposalTests: XCTestCase {
         )
     }
 
+    func testDoseSettingsCarryTheNamesOfBoost645() {
+        XCTAssertEqual(BoostDerivedSetting.boostBolus.title, "Standard dose cap")
+        XCTAssertEqual(BoostDerivedSetting.v6ConfirmedCapU.title, "Meal dose cap, confirmed")
+        XCTAssertEqual(BoostDerivedSetting.v6CommittedCapU.title, "Meal dose cap, committed")
+        // stored names are unchanged
+        XCTAssertEqual(BoostDerivedSetting.boostBolus.rawValue, "boostBolus")
+        XCTAssertEqual(BoostDerivedSetting.v6ConfirmedCapU.rawValue, "v6ConfirmedCapU")
+        XCTAssertEqual(BoostDerivedSetting.v6CommittedCapU.rawValue, "v6CommittedCapU")
+        let p = BoostAutoConfig.propose(history())
+        XCTAssertEqual(
+            item(p, .cumulativeSmbCap60Min).basis,
+            "Meal dose cap, confirmed + 2 × Meal dose cap, committed, as they are after Apply, within 1–10 U"
+        )
+        XCTAssertTrue(item(p, .v6PrimerCapU).basis.hasPrefix("Meal dose cap, committed after Apply ("))
+        XCTAssertTrue(item(p, .v6PrimerCapU).basis.hasSuffix("at most the committed meal dose cap and 2.5 U"))
+    }
+
     func testNotDerivedSettingsAreListed() {
         let p = BoostAutoConfig.propose(history())
         XCTAssertEqual(p.notDerived.map(\.title), ["Boost max IOB", "Tranche release threshold"])

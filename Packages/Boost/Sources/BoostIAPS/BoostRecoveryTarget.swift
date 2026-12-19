@@ -5,7 +5,7 @@ import OrefModels
 /// Boost's own post-exercise recovery temp target (AAPS 6.4.0). When a recovery window opens, Boost asks for a temp
 /// target at the recovery target for the window, unless a temp target or an override is running. While it runs it
 /// keeps Boost on (`BoostGate.highTargetClosesBoost`), allows SMBs while the gate is open, holds every SMB to the
-/// Boost bolus cap times the recovery scale and the part of a temp basal above the current basal to the scale, and
+/// Standard dose cap times the recovery scale and the part of a temp basal above the current basal to the scale, and
 /// keeps the inactivity raise closed. A temp target set later replaces it, and an override set later cancels it.
 public enum BoostRecoveryTarget {
     /// Its name and reason: how it shows wherever temp targets show, and half of how Boost knows it.

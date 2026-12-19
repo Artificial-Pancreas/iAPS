@@ -18,7 +18,7 @@ struct BoostEnvironmentResult {
     var sleepState: SleepState
     var v6ExerciseActive: Bool
     var inPostExerciseWindow: Bool
-    /// Multiplies the Boost bolus cap and the Boost scale; 1 outside a recovery window.
+    /// Multiplies the Standard dose cap and the Standard dose scale; 1 outside a recovery window.
     var recoveryScale: Double
     /// The profile % applied (100: none).
     var profilePercent: Double

@@ -379,7 +379,7 @@ public enum BoostCycle {
             reason += dropped.reasonText
             tranche = dropped
         }
-        // Boost's own recovery target: every SMB to the Boost bolus cap times the recovery scale, and the part of a
+        // Boost's own recovery target: every SMB to the Standard dose cap times the recovery scale, and the part of a
         // temp basal above the current basal V1 was given to the scale (AAPS recoveryTtSmbCap, recoveryTtRateCap)
         var limits: [String] = []
         if a.recoveryTt {
@@ -507,7 +507,7 @@ public enum BoostCycle {
         return (decision, newState)
     }
 
-    /// Under Boost's own recovery target: the SMB to the Boost bolus cap times the recovery scale, floored to the
+    /// Under Boost's own recovery target: the SMB to the Standard dose cap times the recovery scale, floored to the
     /// increment, and the part of a temp basal above the current basal times the scale. `limited` names the cap when it
     /// cut the SMB, or the temp on a cycle without an SMB (AAPS limit("recovery_tt")).
     static func recoveryTargetCaps(

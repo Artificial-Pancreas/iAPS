@@ -241,15 +241,15 @@ extension BoostConfig {
 
         private var tierEngine: some View {
             Section {
-                row("Boost bolus cap", number(\.boostBolus), unit: "U", .boostBolus)
+                row("Standard dose cap", number(\.boostBolus), unit: "U", .boostBolus)
                 VStack(alignment: .leading, spacing: 2) {
                     row("Boost max IOB", number(\.boostMaxIOB), unit: "U", .boostMaxIOB)
                     Text("Effective: \(effectiveMaxIOB) U (the lower of this and max IOB)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                row("Insulin required", number(\.boostInsulinReqPct), unit: "%", .insulinReqPct)
-                row("Boost scale", number(\.boostScale), .boostScale)
+                row("Standard dose insulin required", number(\.boostInsulinReqPct), unit: "%", .insulinReqPct)
+                row("Standard dose scale", number(\.boostScale), .boostScale)
                 toggle("Percent scale", \.enableBoostPercentScale, .percentScaleToggle)
                 if state.values.enableBoostPercentScale {
                     row("Percent scale", number(\.boostPercentScale), unit: "%", .percentScale)
@@ -373,7 +373,7 @@ extension BoostConfig {
                 } header: { header("After exercise", .postExercise) }
                 footer: {
                     Text(
-                        "After at least the minimum of activity, the Boost bolus cap and Boost scale are multiplied by the scale for the window, and Boost sets a temp target at the recovery target for it unless a temp target or an override is running."
+                        "After at least the minimum of activity, the Standard dose cap and Standard dose scale are multiplied by the scale for the window, and Boost sets a temp target at the recovery target for it unless a temp target or an override is running."
                     )
                 }
             }
@@ -384,8 +384,8 @@ extension BoostConfig {
                 row("Aggression", number(\.v6Aggression), .aggression)
                 row("Hypo caution", number(\.v6HypoCaution), .hypoCaution)
                 row("Sensitivity", number(\.v6Sensitivity), .sensitivity)
-                row("Confirmed cap", number(\.v6ConfirmedCapU), unit: "U", .confirmedCap)
-                row("Committed cap", number(\.v6CommittedCapU), unit: "U", .committedCap)
+                row("Meal dose cap, confirmed", number(\.v6ConfirmedCapU), unit: "U", .confirmedCap)
+                row("Meal dose cap, committed", number(\.v6CommittedCapU), unit: "U", .committedCap)
                 VStack(alignment: .leading, spacing: 2) {
                     row("Primer cap", number(\.v6PrimerCapU), unit: "U", .primerCap)
                     keptNote(.v6PrimerCapU)
@@ -502,7 +502,7 @@ extension BoostConfig {
             footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(
-                        "Proposes the meal engine's caps and switches, the 60-minute SMB cap and the Boost bolus cap from your insulin and CGM history, as AAPS Boost does at its first setup. Nothing changes until you press Apply."
+                        "Proposes the meal engine's caps and switches, the 60-minute SMB cap and the Standard dose cap from your insulin and CGM history, as AAPS Boost does at its first setup. Nothing changes until you press Apply."
                     )
                     Text(
                         "Reset auto-config values puts each derived setting that gives more insulin than its default back to the default; one at its default or on the side that gives less insulin stays."

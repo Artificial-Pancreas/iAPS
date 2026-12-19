@@ -92,10 +92,10 @@ public enum BoostDerivedSetting: String, CaseIterable, Codable, Sendable {
         switch self {
         case .v6Aggression: return "Aggression"
         case .v6HypoCaution: return "Hypo caution"
-        case .v6ConfirmedCapU: return "Confirmed cap"
-        case .v6CommittedCapU: return "Committed cap"
+        case .v6ConfirmedCapU: return "Meal dose cap, confirmed"
+        case .v6CommittedCapU: return "Meal dose cap, committed"
         case .cumulativeSmbCap60Min: return "60-minute SMB cap"
-        case .boostBolus: return "Boost bolus cap"
+        case .boostBolus: return "Standard dose cap"
         case .v6PrimerCapU: return "Primer cap"
         case .v6FastCarbConfirm: return "Fast-carb confirm"
         case .v6AggressiveEarlyConfirm: return "Aggressive early confirm"
@@ -374,7 +374,7 @@ public enum BoostAutoConfig {
         addNumber(
             .cumulativeSmbCap60Min,
             BoostV5AutoConfig.cumulativeCap60Min(confirmedCapU: after.v6ConfirmedCapU, committedCapU: after.v6CommittedCapU),
-            basis: "Confirmed cap + 2 × committed cap, as they are after Apply, within 1–10 U",
+            basis: "Meal dose cap, confirmed + 2 × Meal dose cap, committed, as they are after Apply, within 1–10 U",
             loosening: { current, proposed in current > 0 && proposed > current } // 0 is no cap
         )
         addNumber(
@@ -391,8 +391,8 @@ public enum BoostAutoConfig {
         let fraction = hypoProne ? "hypo-prone" : wellControlled ? "well controlled" : "neither hypo-prone nor well controlled"
         addNumber(
             .v6PrimerCapU, primer,
-            basis: "Committed cap after Apply (\(units(committedAfter))) × \(Self.number(s.primerFrac)) (\(fraction)), " +
-                "at most the committed cap and 2.5 U",
+            basis: "Meal dose cap, committed after Apply (\(units(committedAfter))) × \(Self.number(s.primerFrac)) (\(fraction)), " +
+                "at most the committed meal dose cap and 2.5 U",
             // provisioning from off is not held: the primer then goes as a temp basal (below)
             loosening: { current, proposed in current > 0 && proposed > current }
         )
