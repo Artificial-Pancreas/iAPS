@@ -1593,7 +1593,8 @@ public enum BoostV1Engine {
                 durationReq = try roundInt(Double(durationReq) / 30.0) * 30
                 durationReq = Swift.min(60, Swift.max(0, durationReq))
             } else {
-                smbLowTempReq = round(basal * Double(durationReq) / 30.0, 2)
+                // durationReq minutes of basal are held back over the 30-minute temp, so its rate delivers the rest
+                smbLowTempReq = round(basal * Double(30 - durationReq) / 30.0, 2)
                 durationReq = 30
             }
             rT.reason += " insulinReq \(fmt(insulinReq))"
