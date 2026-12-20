@@ -11,15 +11,16 @@ extension DataTable {
         @Injected() private var carbsStorage: CarbsStorage!
         @Injected() private var tempTargetsStorage: TempTargetsStorage!
         @Injected() private var glucoseStorage: GlucoseStorage!
-        @Injected() private var overrideStorage: OverrideStorage!
         @Injected() private var loopEventsStorage: LoopEventsStorage!
 
         private let coreDataStorage = CoreDataStorage()
         private let totalDailyDose = TotalDailyDose()
+        private var overrideEvents: [OverrideEvent] = []
         let uiBindings = UIBindings()
 
         @Published var mode: Mode = .treatments
         @Published var treatments: [Treatment] = []
+        @Published private(set) var overrideHistoryUnavailable = false
         @Published var glucose: [Glucose] = []
         /// the readings interleaved with the periods of missed readings
         @Published var glucoseRows: [GlucoseRow] = []
@@ -62,6 +63,22 @@ extension DataTable {
                 await me.setupTreatments()
             }
             observeUI(appCoordinator.tempTargets, isDuplicate: { TempTarget.identical($0, $1) }, dropInitial: true) { me, _ in
+                await me.setupTreatments()
+            }
+            // Deliver the initial value too: this also picks up activations or ends
+            // that occurred while the initial treatments were being assembled.
+            observeUI(appCoordinator.overridesChanged, dropInitial: false) { me, revision in
+                do {
+                    let events = try await DataTable.Provider.overrideEvents(since: DateFilter.day.startDate as Date)
+                    guard revision == me.appCoordinator.overridesChanged.value else { return }
+                    me.overrideEvents = events
+                    me.overrideHistoryUnavailable = false
+                } catch {
+                    guard revision == me.appCoordinator.overridesChanged.value else { return }
+                    me.overrideEvents = []
+                    me.overrideHistoryUnavailable = true
+                    debug(.service, "Unable to read override history: \(error.localizedDescription)")
+                }
                 await me.setupTreatments()
             }
             observeUI(appCoordinator.carbHistory, dropInitial: true) { me, _ in
@@ -185,7 +202,12 @@ extension DataTable {
                     Treatment(units: units, type: .resume, date: $0.timestamp, creationDate: $0.timestamp)
                 }
 
-            treatments = [carbs, boluses, tempBasals, tempTargets, suspend, resume]
+            let cutoff = DateFilter.day.startDate as Date
+            let overrides = overrideEvents
+                .filter { $0.date >= cutoff }
+                .map { $0.treatment(units: units) }
+
+            treatments = [carbs, boluses, tempBasals, tempTargets, overrides, suspend, resume]
                 .flatMap { $0 }
                 .sorted { $0.date > $1.date }
 

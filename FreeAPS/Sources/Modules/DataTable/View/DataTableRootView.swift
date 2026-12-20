@@ -162,9 +162,20 @@ extension DataTable {
                     }
                 }.foregroundStyle(.gray)
 
+                if state.overrideHistoryUnavailable {
+                    Text("Override history unavailable. Reopen History to retry.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 if !state.treatments.isEmpty {
                     ForEach(state.treatments) { item in
-                        treatmentView(item)
+                        if item.type.isOverride {
+                            // No edit, delete or other treatment actions on override history.
+                            overrideTreatmentView(item)
+                        } else {
+                            treatmentView(item)
+                        }
                     }
                 } else {
                     HStack {
@@ -367,6 +378,36 @@ extension DataTable {
             }
         }
 
+        private func historySymbol(_ item: Treatment) -> some View {
+            Image(systemName: item.type.symbolName)
+                .symbolRenderingMode(.hierarchical)
+                .fontWeight(.medium)
+                .foregroundStyle(item.color)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+        }
+
+        private func overrideTreatmentView(_ item: Treatment) -> some View {
+            let details = [item.amountText, item.durationText ?? ""]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            return HStack(alignment: .top) {
+                historySymbol(item)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.type.name)
+                    if !details.isEmpty {
+                        Text(details)
+                            .foregroundStyle(.secondary)
+                            .font(.subheadline)
+                    }
+                }
+                Spacer()
+                Text(dateFormatter.string(from: item.date))
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.vertical, 2)
+        }
+
         @ViewBuilder private func treatmentView(_ item: Treatment) -> some View {
             VStack {
                 if item.type == .carbs, let meal = filtered(id: item.id) {
@@ -491,10 +532,10 @@ extension DataTable {
                     }
                 } else {
                     HStack {
-                        if item.type == .bolus {
-                            Image(systemName: "circle.fill").foregroundStyle(item.color)
+                        if item.type == .tempTarget {
+                            historySymbol(item)
                         } else {
-                            Image(systemName: "circle.fill").foregroundStyle(item.color)
+                            Image(systemName: item.type.symbolName).foregroundStyle(item.color)
                         }
                         Text((item.isSMB ?? false) ? "SMB" : item.type.name)
                         Text(item.amountText).foregroundColor(.secondary)

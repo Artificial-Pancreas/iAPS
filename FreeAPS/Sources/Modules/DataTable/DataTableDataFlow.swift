@@ -28,8 +28,23 @@ enum DataTable {
         case bolus
         case tempBasal
         case tempTarget
+        case overrideStarted
+        case overrideEnded
         case suspend
         case resume
+
+        var isOverride: Bool { self == .overrideStarted || self == .overrideEnded }
+
+        var symbolName: String {
+            switch self {
+            case .overrideStarted, .overrideEnded:
+                return "person.fill"
+            case .tempTarget:
+                return "target"
+            default:
+                return "circle.fill"
+            }
+        }
 
         var name: String {
             switch self {
@@ -41,11 +56,41 @@ enum DataTable {
                 return NSLocalizedString("Temp Basal", comment: "Treatment type")
             case .tempTarget:
                 return NSLocalizedString("Temp Target", comment: "Treatment type")
+            case .overrideStarted:
+                return NSLocalizedString("Override", comment: "Treatment type; override activation")
+            case .overrideEnded:
+                return NSLocalizedString("Override Ended", comment: "Treatment type; recorded end of an override")
             case .suspend:
                 return NSLocalizedString("Suspend", comment: "Treatment type")
             case .resume:
                 return NSLocalizedString("Resume", comment: "Treatment type")
             }
+        }
+    }
+
+    /// Display-only snapshot of an existing override activation or end marker.
+    /// No managed objects cross the background Core Data context's queue.
+    struct OverrideEvent: Sendable {
+        let id: String
+        let date: Date
+        let enabled: Bool
+        let presetName: String?
+        let percentage: Decimal?
+        let duration: Decimal?
+        let indefinite: Bool
+
+        func treatment(units: GlucoseUnits) -> Treatment {
+            Treatment(
+                units: units,
+                type: enabled ? .overrideStarted : .overrideEnded,
+                date: date,
+                creationDate: date,
+                amount: percentage,
+                duration: duration,
+                id: id,
+                note: presetName,
+                overrideIndefinite: indefinite
+            )
         }
     }
 
@@ -64,6 +109,7 @@ enum DataTable {
         let note: String?
         let isSMB: Bool?
         let isExternal: Bool?
+        let overrideIndefinite: Bool
 
         private var numberFormatter: NumberFormatter {
             let formatter = NumberFormatter()
@@ -100,7 +146,8 @@ enum DataTable {
             fpuID: String? = nil,
             note: String? = nil,
             isSMB: Bool? = nil,
-            isExternal: Bool? = nil
+            isExternal: Bool? = nil,
+            overrideIndefinite: Bool = false
         ) {
             self.units = units
             self.type = type
@@ -116,6 +163,7 @@ enum DataTable {
             self.note = note
             self.isSMB = isSMB
             self.isExternal = isExternal
+            self.overrideIndefinite = overrideIndefinite
         }
 
         static func == (lhs: Treatment, rhs: Treatment) -> Bool {
@@ -128,10 +176,10 @@ enum DataTable {
 
         var amountText: String {
             guard let amount = amount else {
-                return ""
+                return type.isOverride ? (note ?? "") : ""
             }
 
-            if amount == 0, duration == 0 {
+            if !type.isOverride, amount == 0, duration == 0 {
                 return NSLocalizedString("Cancel temp", comment: "Cancel temp basal")
             }
 
@@ -169,6 +217,9 @@ enum DataTable {
 
                 return tempTargetFormater.string(from: converted as NSNumber)! + " - " + tempTargetFormater
                     .string(from: secondAmount as NSNumber)! + " " + NSLocalizedString(units.rawValue, comment: "Glucose unit")
+            case .overrideStarted, .overrideEnded:
+                let percent = numberFormatter.string(from: amount as NSNumber).map { $0 + "%" }
+                return [note, percent].compactMap { $0 }.joined(separator: " · ")
             case .resume,
                  .suspend:
                 return type.name
@@ -183,14 +234,29 @@ enum DataTable {
                 return Color.insulin
             case .tempBasal:
                 return Color.insulin.opacity(0.4)
-            case .resume,
-                 .suspend,
-                 .tempTarget:
+            case .tempTarget:
+                return .loopGreen
+            case .overrideStarted, .overrideEnded:
+                return .purple
+            case .resume, .suspend:
                 return .loopGray
             }
         }
 
         var durationText: String? {
+            if type == .overrideStarted, overrideIndefinite {
+                return NSLocalizedString("Indefinite", comment: "Override with no planned end")
+            }
+            if type.isOverride {
+                guard let duration, duration >= 0,
+                      let formatted = numberFormatter.string(from: duration as NSNumber)
+                else { return nil }
+                let minutes = formatted + NSLocalizedString(" min", comment: "Minutes abbreviation")
+                if type == .overrideStarted {
+                    return String(format: NSLocalizedString("%@ planned", comment: "Planned override duration"), minutes)
+                }
+                return String(format: NSLocalizedString("%@ elapsed", comment: "Recorded override duration"), minutes)
+            }
             guard let duration = duration, duration > 0 else {
                 return nil
             }
