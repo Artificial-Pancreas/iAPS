@@ -35,8 +35,25 @@ final class BoostHourStripTests: XCTestCase {
         (0 ... 12).map { i in record(minutesAgo: 1 + Double(i) * 5) { edit(i, &$0) } }
     }
 
-    private func strip(_ records: [BoostDecisionRecord], steps: Bool = false) -> BoostHourStrip {
-        BoostHourStrip.make(records, now: now, useSteps: steps)
+    private func strip(
+        _ records: [BoostDecisionRecord],
+        steps: Bool = false,
+        pumpHistory: [PumpHistoryEvent] = []
+    ) -> BoostHourStrip {
+        BoostHourStrip.make(records, pumpHistory: pumpHistory, now: now, useSteps: steps)
+    }
+
+    /// A pump history entry `minutesAgo`: an SMB unless `type` says otherwise.
+    private func pumped(
+        _ units: Decimal,
+        minutesAgo: Double,
+        type: EventType = .smb,
+        isSMB: Bool? = nil
+    ) -> PumpHistoryEvent {
+        PumpHistoryEvent(
+            id: "\(type)-\(minutesAgo)", type: type, timestamp: now.addingTimeInterval(-minutesAgo * 60), amount: units,
+            isSMB: isSMB
+        )
     }
 
     private func latest(_ r: BoostDecisionRecord, steps: Bool = false) -> BoostHourStrip {
@@ -48,10 +65,11 @@ final class BoostHourStripTests: XCTestCase {
     func testNothingUnlessBoostIsEnabled() throws {
         var home = BoostHomeState()
         home.update(history: [record()], now: now)
-        XCTAssertNil(BoostHourStrip.make(home, now: now))
+        XCTAssertNil(BoostHourStrip.make(home, pumpHistory: [], now: now))
         home.enabled = true
         home.useSteps = true
-        let s = try XCTUnwrap(BoostHourStrip.make(home, now: now))
+        let s = try XCTUnwrap(BoostHourStrip.make(home, pumpHistory: [pumped(0.4, minutesAgo: 3)], now: now))
+        XCTAssertEqual(s.totalValue, "0.4")
         XCTAssertNotNil(s.steps)
         XCTAssertNotNil(s.profile)
         XCTAssertEqual(home.latest, home.recent.first)
@@ -97,7 +115,7 @@ final class BoostHourStripTests: XCTestCase {
             if i == 1 { r.boost?.units = 0.5
                 r.v1Units = 0.5 }
         }
-        let s = strip(records)
+        let s = strip(records, pumpHistory: [pumped(0.7, minutesAgo: 1), pumped(0.5, minutesAgo: 6)])
         XCTAssertEqual(
             s.now, .init(symbol: "gauge.medium", value: "0.7 U", caption: "SMB · oref1+", short: "oref1+", category: .acting)
         )
@@ -128,7 +146,6 @@ final class BoostHourStripTests: XCTestCase {
         XCTAssertEqual(
             s.now, .init(symbol: "fork.knife", value: "2.3 U", caption: "meal confirmed", short: "meal", category: .acting)
         )
-        XCTAssertEqual(s.totalValue, "2.3")
         XCTAssertFalse(s.now.caption.contains("none"))
         // no meal state the strip names: the engine
         let primer = latest(record(units: 0.4) {
@@ -207,7 +224,6 @@ final class BoostHourStripTests: XCTestCase {
         })
         XCTAssertEqual(base.now.value, "0.3 U")
         XCTAssertEqual(base.now.caption, "SMB · oref1")
-        XCTAssertEqual(base.hourTotal, 0.3, accuracy: 1E-9)
         XCTAssertEqual(base.mode, .init(kind: .asleep, pausing: false))
     }
 
@@ -238,12 +254,10 @@ final class BoostHourStripTests: XCTestCase {
             down.now,
             .init(symbol: "pause.circle", value: "Paused", caption: "Auto ISF running", short: "Auto ISF", category: .paused)
         )
-        // Boost's computed SMB was not given
-        XCTAssertEqual(down.hourTotal, 0)
-        XCTAssertEqual(down.totalValue, dash)
         let log = latest(record(.logOnly, units: 0.5))
         XCTAssertEqual(log.now.value, "Log only")
-        XCTAssertEqual(log.hourTotal, 0)
+        // oref1's SMBs still count
+        XCTAssertEqual(strip([record(.stoodDown)], pumpHistory: [pumped(0.4, minutesAgo: 2)]).totalValue, "0.4")
         // the mode still shows, never as the pause: Boost is not the one dosing
         let asleep = latest(record(.stoodDown) {
             $0.gateClosedBy = "sleep"
@@ -308,7 +322,7 @@ final class BoostHourStripTests: XCTestCase {
             if i < 4 { r.capReached = true } else if i < 8 { r.boost?.units = 0.8
                 r.v1Units = 0.8 }
         }
-        let s = strip(records)
+        let s = strip(records, pumpHistory: (4 ..< 8).map { pumped(0.8, minutesAgo: 1 + Double($0) * 5) })
         XCTAssertEqual(s.now.value, "Capped")
         XCTAssertEqual(s.hourTotal, 3.2, accuracy: 1E-9)
         XCTAssertEqual(s.totalValue, "3.2")
@@ -362,7 +376,7 @@ final class BoostHourStripTests: XCTestCase {
         // the last three cycles missed
         let records = Array(hour { i, r in if i < 5 { r.boost?.units = 0.3
             r.v1Units = 0.3 } }.dropFirst(3))
-        let s = strip(records, steps: true)
+        let s = strip(records, steps: true, pumpHistory: (3 ..< 5).map { pumped(0.3, minutesAgo: 1 + Double($0) * 5) })
         XCTAssertTrue(s.stale)
         XCTAssertEqual(
             s.now, .init(symbol: "clock", value: "16 min", caption: "no new decision", short: "no update", category: .problem)
@@ -387,20 +401,52 @@ final class BoostHourStripTests: XCTestCase {
 
     // MARK: The hour's total
 
+    /// The SMBs in pump history, as the 60-minute cap counts them; one bolus with an SMB flag counts too.
     func testTheHourTotal() {
-        // every SMB of a 1-minute loop counts
-        let records = (0 ..< 5).map { i in record(units: i >= 3 ? 0.2 : 0, minutesAgo: 0.5 + Double(i)) }
-        XCTAssertEqual(strip(records).hourTotal, 0.4, accuracy: 1E-9)
-        // the hour's edge (records keep whole seconds): 59:59 ago in, 60:00 out; ahead within the tolerance in
-        XCTAssertEqual(strip([record(units: 0.3, minutesAgo: 59 + 59.0 / 60)]).hourTotal, 0.3, accuracy: 1E-9)
-        XCTAssertEqual(strip([record(units: 0.3, minutesAgo: 60)]).hourTotal, 0)
-        XCTAssertEqual(strip([record(units: 0.3, minutesAgo: -0.5)]).hourTotal, 0.3, accuracy: 1E-9)
-        // Boost's SMB only: not stood down or log only
-        XCTAssertEqual(strip([record(.stoodDown, units: 0.5), record(.logOnly, units: 0.5, minutesAgo: 6)]).hourTotal, 0)
+        let history = [
+            pumped(0.2, minutesAgo: 0.5),
+            pumped(0.3, minutesAgo: 30, type: .bolus, isSMB: true),
+            // not SMBs
+            pumped(2, minutesAgo: 10, type: .bolus),
+            pumped(1, minutesAgo: 12, type: .bolus, isSMB: false),
+            pumped(0.5, minutesAgo: 20, type: .isExternal),
+            // outside the hour
+            pumped(0.7, minutesAgo: 61),
+            pumped(0.7, minutesAgo: 600)
+        ]
+        XCTAssertEqual(strip([], pumpHistory: history).hourTotal, 0.5, accuracy: 1E-9)
+        // newest first, as on the bus, or oldest first: the same
+        XCTAssertEqual(strip([], pumpHistory: history.reversed()), strip([], pumpHistory: history))
+        // the hour's edge: 60:00 ago in, 60:01 out; ahead of now out
+        XCTAssertEqual(strip([], pumpHistory: [pumped(0.3, minutesAgo: 60)]).hourTotal, 0.3, accuracy: 1E-9)
+        XCTAssertEqual(strip([], pumpHistory: [pumped(0.3, minutesAgo: 60 + 1.0 / 60)]).hourTotal, 0)
+        XCTAssertEqual(strip([], pumpHistory: [pumped(0.3, minutesAgo: -0.5)]).hourTotal, 0)
+        // the same sum as the engine's cap
+        let cap = BoostInputAssembly.smbHistory(history, nowMs: now.timeIntervalSince1970 * 1000).volume60Min
+        XCTAssertEqual(strip([], pumpHistory: history).hourTotal, cap, accuracy: 1E-9)
+    }
+
+    /// Decisions that dosed with no SMB in pump history (the pump suspended, the enact failed): no total.
+    func testDecidedSMBsThatNeverReachedThePumpAreNotCounted() {
+        let records = hour { _, r in
+            r.boost?.units = 2
+            r.v1Units = 2
+        }
+        XCTAssertTrue(records.allSatisfy(\.boostDosed))
+        let suspended = [pumped(0, minutesAgo: 40, type: .pumpSuspend), pumped(3, minutesAgo: 90)]
+        let s = strip(records, pumpHistory: suspended)
+        XCTAssertEqual(s.now.value, "2.0 U")
+        XCTAssertEqual(s.hourTotal, 0)
+        XCTAssertEqual(s.totalValue, dash)
+        XCTAssertNil(s.totalUnit)
+        // only what was delivered
+        XCTAssertEqual(strip(records, pumpHistory: suspended + [pumped(0.6, minutesAgo: 50)]).totalValue, "0.6")
     }
 
     func testTheTotalText() {
-        func total(_ units: Double) -> BoostHourStrip { strip([record(units: units)]) }
+        func total(_ units: Decimal) -> BoostHourStrip {
+            strip([record(units: 0.1)], pumpHistory: [pumped(units, minutesAgo: 1)])
+        }
         XCTAssertEqual(total(1.1).totalValue, "1.1")
         XCTAssertEqual(total(0.35).totalValue, "0.35")
         XCTAssertEqual(total(1).totalValue, "1.0")
@@ -592,6 +638,7 @@ final class BoostHourStripTests: XCTestCase {
     private func mode(_ d: BoostDecision, at clock: Date = BoostFixture.noon) -> BoostHourStrip.Mode? {
         BoostHourStrip.make(
             [BoostDecisionRecord(date: clock, mode: .dosing, decision: d, enacted: nil)],
+            pumpHistory: [],
             now: clock,
             useSteps: true
         )
@@ -672,7 +719,7 @@ final class BoostHourStripTests: XCTestCase {
         var r = BoostDecisionRecord(date: f.clock, mode: .dosing, decision: d, enacted: nil)
         XCTAssertEqual(BoostHourStrip.mode(r), .preSleep)
         r.lowSuspend = true
-        let s = BoostHourStrip.make([r], now: f.clock, useSteps: true)
+        let s = BoostHourStrip.make([r], pumpHistory: [], now: f.clock, useSteps: true)
         XCTAssertEqual(s.now.value, "No SMB")
         XCTAssertEqual(s.now.caption, "low predicted")
         XCTAssertEqual(s.now.category, .limited)

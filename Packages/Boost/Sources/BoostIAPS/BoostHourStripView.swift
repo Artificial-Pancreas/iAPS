@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The Home strip, the info panel's second row, laid out from `BoostHourStrip`: now and the mode, the hour's SMB
-/// total, and with steps on the steps over the activity profile %. A hairline above it parts it from the first row.
+/// The Home strip, the info panel's second row, laid out from `BoostHourStrip`: now and the mode, the SMBs in pump
+/// history in the last 60 minutes, and with steps on the steps over the activity profile %. A hairline above it parts
+/// it from the first row.
 /// The columns' widths depend on the strip's width and the steps setting alone (`Columns`), so nothing moves between
 /// states. No background: the host's panel gives it one.
 public struct BoostHourStripView: View {
@@ -173,7 +174,8 @@ public struct BoostHourStripView: View {
 
     // MARK: The hour
 
-    /// The hour's SMBs: the figure, the unit smaller, "60 min" under it; a dim dash without one.
+    /// The SMBs in pump history in the last 60 minutes, whoever decided them: the figure, the unit smaller, "60 min"
+    /// under it; a dim dash without one.
     private var totalPart: some View {
         tappable(
             VStack(spacing: 0) {

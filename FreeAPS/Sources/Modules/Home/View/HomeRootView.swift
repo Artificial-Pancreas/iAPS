@@ -542,7 +542,7 @@ extension Home {
         /// Boost now and its last hour. A tap opens the latest decision.
         private var boostRow: some View {
             ForegroundTimelineView(interval: 30) { date in
-                if let strip = BoostHourStrip.make(state.boostHome, now: date) {
+                if let strip = BoostHourStrip.make(state.boostHome, pumpHistory: state.boostSMBs, now: date) {
                     BoostHourStripView(
                         strip: strip,
                         openDecision: { boostDecision = $0 },

@@ -1,4 +1,5 @@
 import Foundation
+import OrefModels
 
 /// What the Home screen knows of Boost: the last hour of its decisions, the chart's 24 hours of them, and the
 /// settings that decide whether either shows. Published after the fact; nothing on the dosing path waits for it.
@@ -40,8 +41,9 @@ public struct BoostHomeState: Equatable, Sendable {
     }
 }
 
-/// The Home strip: Boost now (the latest decision, or how long there has been none), the mode it runs in, the last
-/// hour's SMB total; with steps on, the steps and the activity profile %. The view only lays this out.
+/// The Home strip: Boost now (the latest decision, or how long there has been none), the mode it runs in, the SMBs
+/// in pump history in the last 60 minutes; with steps on, the steps and the activity profile %. The view only lays
+/// this out.
 public struct BoostHourStrip: Equatable, Sendable {
     /// One colour each: nothing happening, dosing, the meal engine watching, paused on purpose, a limit held the
     /// SMB back, needs attention.
@@ -153,7 +155,7 @@ public struct BoostHourStrip: Equatable, Sendable {
     public var now: Now
     /// nil: none applies, or no decision.
     public var mode: Mode?
-    /// The hour's SMBs, U.
+    /// The SMBs in pump history in the last 60 minutes, whoever decided them, U: what the 60-minute SMB cap counts.
     public var hourTotal: Double
     /// Both present exactly when steps are on.
     public var steps: Steps?
@@ -162,19 +164,29 @@ public struct BoostHourStrip: Equatable, Sendable {
     /// The decision `now` describes; nil before the first.
     public var latest: BoostDecisionRecord?
 
-    /// The total's figure: "0.5"; the placeholder (drawn dim) without an SMB in the hour.
+    /// The total's figure: "0.5"; the placeholder (drawn dim) without an SMB in pump history in the hour.
     public var totalValue: String { hourTotal > 0 ? Self.number(hourTotal) : Self.placeholder }
 
     /// "U", nil with the placeholder.
     public var totalUnit: String? { hourTotal > 0 ? "U" : nil }
 
-    /// nil unless Boost is enabled.
-    public static func make(_ home: BoostHomeState, now: Date) -> BoostHourStrip? {
+    /// nil unless Boost is enabled. `pumpHistory` in any order; only its SMBs count (`smbs`).
+    public static func make(_ home: BoostHomeState, pumpHistory: [PumpHistoryEvent], now: Date) -> BoostHourStrip? {
         guard home.enabled else { return nil }
-        return make(home.recent, now: now, useSteps: home.useSteps)
+        return make(home.recent, pumpHistory: pumpHistory, now: now, useSteps: home.useSteps)
     }
 
-    public static func make(_ records: [BoostDecisionRecord], now: Date, useSteps: Bool) -> BoostHourStrip {
+    /// The SMBs among pump history events, as the 60-minute SMB cap counts them.
+    public static func smbs(_ pumpHistory: [PumpHistoryEvent]) -> [PumpHistoryEvent] {
+        pumpHistory.filter(BoostInputAssembly.isSMB)
+    }
+
+    public static func make(
+        _ records: [BoostDecisionRecord],
+        pumpHistory: [PumpHistoryEvent],
+        now: Date,
+        useSteps: Bool
+    ) -> BoostHourStrip {
         let usable = records
             .filter { $0.date.timeIntervalSince(now) <= futureTolerance }
             .sorted { $0.time < $1.time }
@@ -190,11 +202,11 @@ public struct BoostHourStrip: Equatable, Sendable {
                 short: "no update", category: .problem
             )
         }
-        let dosed = usable.filter { $0.boostDosed && now.timeIntervalSince($0.date) < hour }
+        let delivered = BoostInputAssembly.smbHistory(pumpHistory, nowMs: now.timeIntervalSince1970 * 1000).volume60Min
         return BoostHourStrip(
             now: current,
             mode: latest.flatMap(modePart),
-            hourTotal: BoostDecisionRecord.round(dosed.reduce(0) { $0 + ($1.boost?.units ?? 0) }, 3),
+            hourTotal: BoostDecisionRecord.round(delivered, 3),
             steps: useSteps ? stepsPart(latest) : nil,
             profile: useSteps ? profilePart(latest) : nil,
             stale: stale,
