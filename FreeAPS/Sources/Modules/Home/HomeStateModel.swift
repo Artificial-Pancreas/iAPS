@@ -44,7 +44,8 @@ extension Home {
         @Published var newerVersion: String?
         @Published var showVersionBanner = false
         @Published var showVersionAlert = false
-        /// Set while the user's Nightscout site has refused every request for more than a day.
+        /// Set while the user's Nightscout site has refused every request for long enough to tell the user
+        /// (1 hour for a 4xx rejection, 6 hours for a site error; see NightscoutHealth).
         @Published var nightscoutNotice: NightscoutHealth.Notice?
         let versionNumber = Bundle.main.releaseVersionNumber ?? ""
         @Published var bolusAmount: Decimal?
