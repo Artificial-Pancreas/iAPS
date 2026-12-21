@@ -68,11 +68,12 @@ enum DataTable {
         }
     }
 
-    /// Display-only snapshot of an existing override activation or end marker.
+    /// One History row per override. A recorded stop updates the row's sort date.
     /// No managed objects cross the background Core Data context's queue.
     struct OverrideEvent: Sendable {
         let id: String
         let date: Date
+        let startDate: Date?
         let enabled: Bool
         let presetName: String?
         let percentage: Decimal?
@@ -84,7 +85,7 @@ enum DataTable {
                 units: units,
                 type: enabled ? .overrideStarted : .overrideEnded,
                 date: date,
-                creationDate: date,
+                creationDate: startDate ?? date,
                 amount: percentage,
                 duration: duration,
                 id: id,

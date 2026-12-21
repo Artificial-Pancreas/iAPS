@@ -170,9 +170,8 @@ extension DataTable {
 
                 if !state.treatments.isEmpty {
                     ForEach(state.treatments) { item in
-                        if item.type.isOverride {
-                            // No edit, delete or other treatment actions on override history.
-                            overrideTreatmentView(item)
+                        if item.type.isOverride || item.type == .tempTarget {
+                            readOnlyTreatmentView(item)
                         } else {
                             treatmentView(item)
                         }
@@ -387,23 +386,44 @@ extension DataTable {
                 .accessibilityHidden(true)
         }
 
-        private func overrideTreatmentView(_ item: Treatment) -> some View {
+        private func historyTime(_ item: Treatment) -> String {
+            guard item.type == .overrideEnded, item.creationDate < item.date else {
+                return dateFormatter.string(from: item.date)
+            }
+            let formatter = DateIntervalFormatter()
+            formatter.locale = dateFormatter.locale
+            formatter.timeZone = dateFormatter.timeZone
+            formatter.dateStyle = Calendar.current.isDate(item.creationDate, inSameDayAs: item.date) ? .none : .short
+            formatter.timeStyle = .short
+            return formatter.string(from: item.creationDate, to: item.date)
+        }
+
+        private func readOnlyTreatmentView(_ item: Treatment) -> some View {
             let details = [item.amountText, item.durationText ?? ""]
                 .filter { !$0.isEmpty }
                 .joined(separator: " · ")
+            let time = historyTime(item)
             return HStack(alignment: .top) {
                 historySymbol(item)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.type.name)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(item.type.name).fixedSize()
+                            Spacer(minLength: 6)
+                            Text(time).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.type.name)
+                            Text(time).font(.subheadline)
+                        }
+                    }
                     if !details.isEmpty {
                         Text(details)
                             .foregroundStyle(.secondary)
                             .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer()
-                Text(dateFormatter.string(from: item.date))
-                    .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.vertical, 2)
         }
@@ -532,11 +552,7 @@ extension DataTable {
                     }
                 } else {
                     HStack {
-                        if item.type == .tempTarget {
-                            historySymbol(item)
-                        } else {
-                            Image(systemName: item.type.symbolName).foregroundStyle(item.color)
-                        }
+                        Image(systemName: item.type.symbolName).foregroundStyle(item.color)
                         Text((item.isSMB ?? false) ? "SMB" : item.type.name)
                         Text(item.amountText).foregroundColor(.secondary)
 

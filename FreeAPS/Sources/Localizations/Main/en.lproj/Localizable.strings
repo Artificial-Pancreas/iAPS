@@ -17,6 +17,15 @@
 /* History View */
 "No data." = "No data.";
 
+/* History → Treatments: a recorded override stop and an open-ended start */
+"Override Ended" = "Override Ended";
+"Indefinite" = "Indefinite";
+/* %@ is a localized duration including the unit, e.g. 15 min */
+"%@ planned" = "%@ planned";
+"%@ elapsed" = "%@ elapsed";
+/* History → Treatments: the override records could not be loaded */
+"Override history unavailable. Reopen History to retry." = "Override history unavailable. Reopen History to retry.";
+
 /* Bolus View */
 "No Predictions. Failed loop suggestion." = "No Predictions. Failed loop suggestion.";
 
