@@ -20,12 +20,15 @@ final class ComplicationPushScheduleTests: XCTestCase {
         sentAt: Date? = nil,
         loopDate: Date? = nil,
         iob: String = "1.2",
-        low: Int16 = 70
+        low: Int16 = 70,
+        bg: String? = nil,
+        direction: String? = "→",
+        change: String = "+2"
     ) -> ComplicationSnapshot {
         ComplicationSnapshot(
-            bg: "\(glucose)",
-            direction: "→",
-            change: "+2",
+            bg: bg ?? "\(glucose)",
+            direction: direction,
+            change: change,
             iob: iob,
             cob: "10",
             eventual: "110",
@@ -589,6 +592,83 @@ final class ComplicationPushScheduleTests: XCTestCase {
 
         let fiveMinute = readings(every: 300, count: 36)
         XCTAssertEqual(BaseWatchManager.thinnedForComplication(fiveMinute).map(\.dateString), fiveMinute.map(\.dateString))
+    }
+
+    // MARK: - Small complication families
+
+    private typealias SmallText = ComplicationSnapshot.SmallFamilyText
+
+    func testSmallFamiliesShowAFreshReadingWithTrendAndDelta() {
+        let text = SmallText(snapshot(glucose: 104, glucoseDate: at(12, 0)), at: at(12, 5))
+        XCTAssertEqual(text.value, "104")
+        XCTAssertEqual(text.trend, "→")
+        XCTAssertEqual(text.delta, "+2")
+        XCTAssertNil(text.age)
+        XCTAssertFalse(text.isDimmed)
+        XCTAssertEqual(text.cornerLabel, "→ +2")
+        XCTAssertEqual(text.inlineText, "104 → +2")
+    }
+
+    /// grey with its age from 6 minutes, as the rectangular complication
+    func testSmallFamiliesShowAStaleReadingDimmedWithItsAge() {
+        let sent = snapshot(glucose: 104, glucoseDate: at(12, 0))
+        XCTAssertNil(SmallText(sent, at: at(12, 6).addingTimeInterval(-2)).age)
+        let text = SmallText(sent, at: at(12, 6))
+        XCTAssertEqual(text.age, "6m")
+        XCTAssertTrue(text.isDimmed)
+        XCTAssertEqual(text.trend, "→")
+        XCTAssertEqual(text.delta, "+2")
+        XCTAssertEqual(text.cornerLabel, "→ +2 · 6m")
+        XCTAssertEqual(text.inlineText, "104 → +2 · 6m")
+    }
+
+    /// the trend and the delta go from 15 minutes; the value and the age stay
+    func testSmallFamiliesShowAnOldReadingWithoutTrendAndDelta() {
+        let text = SmallText(snapshot(glucose: 104, glucoseDate: at(12, 0)), at: at(12, 20))
+        XCTAssertEqual(text.value, "104")
+        XCTAssertNil(text.trend)
+        XCTAssertNil(text.delta)
+        XCTAssertEqual(text.age, "20m")
+        XCTAssertTrue(text.isDimmed)
+        XCTAssertEqual(text.cornerLabel, "20m")
+        XCTAssertEqual(text.inlineText, "104 · 20m")
+    }
+
+    func testSmallFamiliesWithoutASnapshotShowThePlaceholder() {
+        let text = SmallText(nil, at: at(12, 0))
+        XCTAssertEqual(text.value, "--")
+        XCTAssertNil(text.trend)
+        XCTAssertNil(text.delta)
+        XCTAssertNil(text.age)
+        XCTAssertFalse(text.isDimmed)
+        XCTAssertEqual(text.cornerLabel, "")
+        XCTAssertEqual(text.inlineText, "--")
+    }
+
+    func testSmallFamiliesLeaveOutAMissingTrendOrDelta() {
+        let noTrend = SmallText(snapshot(glucose: 104, glucoseDate: at(12, 0), direction: nil), at: at(12, 1))
+        XCTAssertEqual(noTrend.cornerLabel, "+2")
+        XCTAssertEqual(noTrend.inlineText, "104 +2")
+
+        let noDelta = SmallText(snapshot(glucose: 104, glucoseDate: at(12, 0), change: ""), at: at(12, 1))
+        XCTAssertNil(noDelta.delta)
+        XCTAssertEqual(noDelta.cornerLabel, "→")
+        XCTAssertEqual(noDelta.inlineText, "104 →")
+
+        let neither = snapshot(glucose: 104, glucoseDate: at(12, 0), direction: "?", change: "--")
+        XCTAssertEqual(SmallText(neither, at: at(12, 1)).cornerLabel, "")
+        XCTAssertEqual(SmallText(neither, at: at(12, 1)).inlineText, "104")
+        XCTAssertEqual(SmallText(neither, at: at(12, 7)).cornerLabel, "7m")
+        XCTAssertEqual(SmallText(neither, at: at(12, 7)).inlineText, "104 · 7m")
+    }
+
+    /// "." as the decimal separator, as the rectangular complication draws it
+    func testSmallFamiliesDrawMmolWithAPoint() {
+        let text = SmallText(snapshot(glucose: 101, glucoseDate: at(12, 0), bg: "5,6", change: "+0,3"), at: at(12, 1))
+        XCTAssertEqual(text.value, "5.6")
+        XCTAssertEqual(text.delta, "+0.3")
+        XCTAssertEqual(text.cornerLabel, "→ +0.3")
+        XCTAssertEqual(text.inlineText, "5.6 → +0.3")
     }
 
     // MARK: - Watch app settings

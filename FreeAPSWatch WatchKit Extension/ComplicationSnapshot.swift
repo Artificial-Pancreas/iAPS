@@ -212,6 +212,69 @@ extension ComplicationSnapshot {
 }
 
 extension ComplicationSnapshot {
+    /// The reading as the circular, corner and inline complications draw it, by the rectangular one's rules: grey
+    /// with its age from one CGM cycle, without the trend (and here the delta) once old. "." is the decimal separator,
+    /// as the rectangular one draws it; a trend or delta the snapshot lacks is left out.
+    struct SmallFamilyText: Equatable, Sendable {
+        static let placeholder = "--"
+
+        /// the placeholder without a snapshot
+        let value: String
+        /// nil once the reading is old
+        let trend: String?
+        /// nil once the reading is old
+        let delta: String?
+        /// whole minutes since the reading as "7m", from stale on
+        let age: String?
+        /// grey from stale on
+        let isDimmed: Bool
+
+        init(_ snapshot: ComplicationSnapshot?, at date: Date) {
+            guard let snapshot else {
+                value = Self.placeholder
+                trend = nil
+                delta = nil
+                age = nil
+                isDimmed = false
+                return
+            }
+            let minutes = snapshot.readingAgeMinutes(at: date)
+            let readingAge = ComplicationSnapshot.ReadingAge(minutes: minutes)
+            value = Self.text(snapshot.bg).map(Self.pointDecimal) ?? Self.placeholder
+            trend = readingAge == .old ? nil : Self.text(snapshot.direction)
+            delta = readingAge == .old ? nil : Self.text(snapshot.change).map(Self.pointDecimal)
+            age = readingAge == .fresh ? nil : "\(minutes)m"
+            isDimmed = readingAge != .fresh
+        }
+
+        /// The corner's label: trend and delta, then the age; "↗ +0.3", "↗ +0.3 · 7m", "20m". Empty when there is
+        /// none of them.
+        var cornerLabel: String {
+            let change = [trend, delta].compactMap { $0 }.joined(separator: " ")
+            return [change, age ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+
+        /// The inline line: "104 ↗ +2", "104 ↗ +2 · 7m", "104 · 20m"; the placeholder without a snapshot.
+        var inlineText: String {
+            let reading = [value, trend, delta].compactMap { $0 }.joined(separator: " ")
+            guard let age else { return reading }
+            return reading + " · " + age
+        }
+
+        /// nil for an empty or unknown value
+        private static func text(_ string: String?) -> String? {
+            guard let string, !string.isEmpty, string != "?", string != placeholder else { return nil }
+            return string
+        }
+
+        private static func pointDecimal(_ string: String) -> String {
+            let separators = [Locale.current.decimalSeparator, ","].compactMap { $0 }.filter { $0 != "." }
+            return separators.reduce(string) { $0.replacingOccurrences(of: $1, with: ".") }
+        }
+    }
+}
+
+extension ComplicationSnapshot {
     /// The same snapshot with only the readings at or after `start`, for a chart that starts there; itself when
     /// none is older.
     func keepingReadings(from start: Date) -> ComplicationSnapshot {

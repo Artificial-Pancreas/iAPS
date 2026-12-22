@@ -19,6 +19,7 @@
 		0E12080302FB106E94F1B850 /* WorkoutControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7CCB284432D277EFD0B98F /* WorkoutControlsView.swift */; };
 		0F7A65FBD2CD8D6477ED4539 /* NotificationsConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E625985B47742D498CB1681A /* NotificationsConfigProvider.swift */; };
 		1054045FC14DDA1E19C47F01 /* GlucoseChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B7906006C2DC6AE5543EC0 /* GlucoseChartView.swift */; };
+		141AA066279B469D69A9C25E /* ComplicationSmallViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF56A9C4B6CE7A60B266C36 /* ComplicationSmallViews.swift */; };
 		156178C060BEF4CE14F47B95 /* WorkoutManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9EF81AB4B10F3992BC62E5E /* WorkoutManager.swift */; };
 		17A9D0899046B45E87834820 /* CREditorProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C8D5F457B5AFF763F8CF3DF /* CREditorProvider.swift */; };
 		19012CDC291D2CB900FB8210 /* LoopStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19012CDB291D2CB900FB8210 /* LoopStats.swift */; };
@@ -966,6 +967,7 @@
 		19F95FF929F1102A00314DDC /* StatRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatRootView.swift; sourceTree = "<group>"; };
 		19FFF08B2FCB3442009DBC48 /* NutrientProgressBars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutrientProgressBars.swift; sourceTree = "<group>"; };
 		1CAE81192B118804DCD23034 /* SnoozeProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SnoozeProvider.swift; sourceTree = "<group>"; };
+		1CF56A9C4B6CE7A60B266C36 /* ComplicationSmallViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComplicationSmallViews.swift; sourceTree = "<group>"; };
 		20566B5376AC1E11EC22C599 /* ComplicationSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComplicationSnapshot.swift; sourceTree = "<group>"; };
 		212E8BFE6D66EE65AA26A114 /* CalibrationsProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalibrationsProvider.swift; sourceTree = "<group>"; };
 		223EC0494F55A91E3EA69EF4 /* BolusStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BolusStateModel.swift; sourceTree = "<group>"; };
@@ -3472,6 +3474,7 @@
 			children = (
 				B998C3C6BB9CF0E78CE167ED /* Assets.xcassets */,
 				34BF2F72DC2C638161AF70F1 /* ComplicationRectangularView.swift */,
+				1CF56A9C4B6CE7A60B266C36 /* ComplicationSmallViews.swift */,
 				829CA406BE44A984E47C1782 /* ComplicationWidget.swift */,
 				F69F8A1B19F221AED6A3BEBD /* FreeAPSWatchWidget.entitlements */,
 				23F70DBE7B3EF8CCBB04F144 /* FreeAPSWatchWidgetBundle.swift */,
@@ -4511,6 +4514,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				79B5066FE6794C51BFD87156 /* ComplicationRectangularView.swift in Sources */,
+				141AA066279B469D69A9C25E /* ComplicationSmallViews.swift in Sources */,
 				CFB68E33C67E4E813358B7E7 /* ComplicationWidget.swift in Sources */,
 				B7858A2F76ACC20398F69DB9 /* FreeAPSWatchWidgetBundle.swift in Sources */,
 				E330FA960B09C459807E80E9 /* LauncherWidget.swift in Sources */,

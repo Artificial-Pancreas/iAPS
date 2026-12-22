@@ -8,7 +8,7 @@ struct LauncherWidget: Widget {
             LauncherView()
                 .containerBackground(for: .widget) {}
         }
-        .configurationDisplayName("iAPS")
+        .configurationDisplayName("iAPS launcher")
         .description("Opens iAPS")
         .supportedFamilies([.accessoryCircular, .accessoryCorner])
     }

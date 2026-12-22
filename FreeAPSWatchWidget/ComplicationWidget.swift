@@ -5,12 +5,32 @@ import WidgetKit
 struct ComplicationWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: ComplicationStore.kind, provider: ComplicationProvider()) { entry in
-            ComplicationRectangularView(entry: entry)
+            ComplicationEntryView(entry: entry)
                 .containerBackground(for: .widget) {}
         }
-        .configurationDisplayName("iAPS")
-        .description("Glucose, IOB and COB")
-        .supportedFamilies([.accessoryRectangular])
+        .configurationDisplayName("iAPS glucose")
+        .description("Glucose and trend; the rectangular size adds IOB, COB and the chart")
+        .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryCorner, .accessoryInline])
+    }
+}
+
+/// The view for the slot's family.
+struct ComplicationEntryView: View {
+    let entry: ComplicationEntry
+
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            ComplicationCircularView(entry: entry)
+        case .accessoryCorner:
+            ComplicationCornerView(entry: entry)
+        case .accessoryInline:
+            ComplicationInlineView(entry: entry)
+        default:
+            ComplicationRectangularView(entry: entry)
+        }
     }
 }
 
