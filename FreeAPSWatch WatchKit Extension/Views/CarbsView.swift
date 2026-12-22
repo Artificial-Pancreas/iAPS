@@ -15,7 +15,10 @@ struct CarbsView: View {
     @State var fatAmount = 0.0
     @State var proteinAmount = 0.0
     @State var colorOfselection: Color = .darkerGray
-    // @State var displayPresets: Bool = false
+
+    /// −/+ at least the watch's default control height
+    @ScaledMetric(relativeTo: .body) private var stepWidth: CGFloat = 40
+    @ScaledMetric(relativeTo: .body) private var stepHeight: CGFloat = 44
 
     var numberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
@@ -28,209 +31,93 @@ struct CarbsView: View {
     }
 
     var body: some View {
-        VStack {
-            // nutrient
-            carbs
+        VStack(spacing: 4) {
+            row(.carbs, emoji: "🥨", amount: $carbAmount, maximum: Double(state.maxCOB ?? 120), color: .white)
             if state.displayFatAndProteinOnWatch {
-                Spacer()
-                fat
-                Spacer()
-                protein
+                Spacer(minLength: 0)
+                row(.fat, emoji: "🧀", amount: $fatAmount, maximum: 240, color: .loopYellow)
+                Spacer(minLength: 0)
+                row(.protein, emoji: "🍗", amount: $proteinAmount, maximum: 240, color: .red)
             }
-            buttonStack
+            saveButton
         }
-        // .onAppear { carbAmount = Double(state.carbsRequired ?? 0) }
+        .scenePadding(.horizontal)
     }
 
-    var nutrient: some View {
-        HStack {
-            switch selection {
-            case .protein:
-                Text("Protein")
-            case .fat:
-                Text("Fat")
-            default:
-                Text("Carbs")
+    /// The selected row has −/+ and takes the crown; tapping another row selects it.
+    private func row(
+        _ entry: Selection,
+        emoji: String,
+        amount: Binding<Double>,
+        maximum: Double,
+        color: Color
+    ) -> some View {
+        let isSelected = selection == entry
+        return HStack(spacing: 2) {
+            if isSelected {
+                stepButton("minus") { amount.wrappedValue = max(amount.wrappedValue - 5, 0) }
             }
-        }.font(.footnote).frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    var carbs: some View {
-        HStack {
-            if selection == .carbs {
-                Button {
-                    WKInterfaceDevice.current().play(.click)
-                    let newValue = carbAmount - 5
-                    carbAmount = max(newValue, 0)
-                }
-                label: {
-                    HStack {
-                        Image(systemName: "minus")
-                        Text("") // Ugly fix to increase active tapping (button) area.
-                    }
-                }
-                .buttonStyle(.borderless).padding(.leading, 5)
-                .tint(selection == .carbs ? .blue : .none)
-            }
-            Spacer()
-            Text("🥨")
-            Spacer()
-            Text(numberFormatter.string(from: carbAmount as NSNumber)! + " g")
-                .font(selection == .carbs ? .title : .title3)
-                .focusable(selection == .carbs)
+            Spacer(minLength: 0)
+            Text(emoji)
+            Text(numberFormatter.string(from: amount.wrappedValue as NSNumber)! + " g")
+                .font(isSelected ? .title : .title3)
+                .foregroundStyle(color)
+                .focusable(isSelected)
                 .digitalCrownRotation(
-                    $carbAmount,
+                    amount,
                     from: 0,
-                    through: Double(state.maxCOB ?? 120),
+                    through: maximum,
                     by: 1,
                     sensitivity: .medium,
                     isContinuous: false,
                     isHapticFeedbackEnabled: true
                 )
-            Spacer()
-            if selection == .carbs {
-                Button {
-                    WKInterfaceDevice.current().play(.click)
-                    let newValue = carbAmount + 5
-                    carbAmount = min(newValue, Double(state.maxCOB ?? 120))
-                } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless).padding(.trailing, 5)
-                    .tint(selection == .carbs ? .blue : .none)
+            Spacer(minLength: 0)
+            if isSelected {
+                stepButton("plus") { amount.wrappedValue = min(amount.wrappedValue + 5, maximum) }
             }
         }
+        .lineLimit(1)
         .minimumScaleFactor(0.7)
+        .contentShape(Rectangle())
         .onTapGesture {
-            select(entry: .carbs)
+            select(entry: entry)
         }
-        .background(selection == .carbs && state.displayFatAndProteinOnWatch ? colorOfselection : .black)
-        .padding(.top)
+        .background(isSelected && state.displayFatAndProteinOnWatch ? colorOfselection : .black)
     }
 
-    var protein: some View {
-        HStack {
-            if selection == .protein {
-                Button {
-                    WKInterfaceDevice.current().play(.click)
-                    let newValue = proteinAmount - 5
-                    proteinAmount = max(newValue, 0)
-                } label: {
-                    HStack {
-                        Image(systemName: "minus")
-                        Text("") // Ugly fix to increase active tapping (button) area.
-                    }
-                }
-                .buttonStyle(.borderless).padding(.leading, 5)
-                .tint(selection == .protein ? .blue : .none)
-            }
-            Spacer()
-            Text("🍗")
-            Spacer()
-            Text(numberFormatter.string(from: proteinAmount as NSNumber)! + " g")
-                .font(selection == .protein ? .title : .title3)
-                .foregroundStyle(.red)
-                .focusable(selection == .protein)
-                .digitalCrownRotation(
-                    $proteinAmount,
-                    from: 0,
-                    through: Double(240),
-                    by: 1,
-                    sensitivity: .medium,
-                    isContinuous: false,
-                    isHapticFeedbackEnabled: true
-                )
-            Spacer()
-            if selection == .protein {
-                Button {
-                    WKInterfaceDevice.current().play(.click)
-                    let newValue = proteinAmount + 5
-                    proteinAmount = min(newValue, Double(240))
-                } label: { Image(systemName: "plus") }.buttonStyle(.borderless).padding(.trailing, 5)
-                    .tint(selection == .protein ? .blue : .none)
-            }
+    private func stepButton(_ systemImage: String, action: @escaping () -> Void) -> some View {
+        Button {
+            WKInterfaceDevice.current().play(.click)
+            action()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.blue)
+                .frame(width: stepWidth, height: stepHeight)
+                .background(Color.blue.opacity(0.2), in: Circle())
+                .contentShape(Rectangle())
         }
-        .minimumScaleFactor(0.7)
-        .onTapGesture {
-            select(entry: .protein)
-        }
-        .background(selection == .protein ? colorOfselection : .black)
+        .buttonStyle(.plain)
     }
 
-    var fat: some View {
-        HStack {
-            if selection == .fat {
-                Button {
-                    WKInterfaceDevice.current().play(.click)
-                    let newValue = fatAmount - 5
-                    fatAmount = max(newValue, 0)
-                } label: {
-                    HStack {
-                        Image(systemName: "minus")
-                        Text("") // Ugly fix to increase active tapping (button) area.
-                    }
-                }
-                .buttonStyle(.borderless).padding(.leading, 5)
-                .tint(selection == .fat ? .blue : .none)
-            }
-            Spacer()
-            Text("🧀")
-            Spacer()
-            Text(numberFormatter.string(from: fatAmount as NSNumber)! + " g")
-                .font(selection == .fat ? .title : .title3)
-                .foregroundColor(.loopYellow)
-                .focusable(selection == .fat)
-                .digitalCrownRotation(
-                    $fatAmount,
-                    from: 0,
-                    through: Double(240),
-                    by: 1,
-                    sensitivity: .medium,
-                    isContinuous: false,
-                    isHapticFeedbackEnabled: true
-                )
-            Spacer()
-            if selection == .fat {
-                Button {
-                    WKInterfaceDevice.current().play(.click)
-                    let newValue = fatAmount + 5
-                    fatAmount = min(newValue, Double(240))
-                } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless).padding(.trailing, 5)
-                    .tint(selection == .fat ? .blue : .none)
-            }
+    private var saveButton: some View {
+        Button {
+            WKInterfaceDevice.current().play(.click)
+            // Get amount from displayed string
+            let amountCarbs = Int(numberFormatter.string(from: carbAmount as NSNumber)!) ?? Int(carbAmount.rounded())
+            let amountFat = Int(numberFormatter.string(from: fatAmount as NSNumber)!) ?? Int(fatAmount.rounded())
+            let amountProtein = Int(numberFormatter.string(from: proteinAmount as NSNumber)!) ??
+                Int(proteinAmount.rounded())
+            state.addMeal(amountCarbs, fat: amountFat, protein: amountProtein)
+        } label: {
+            Text("Save")
+                .frame(maxWidth: .infinity)
         }
-        .minimumScaleFactor(0.7)
-        .onTapGesture {
-            select(entry: .fat)
-        }
-        .background(selection == .fat ? colorOfselection : .black)
-    }
-
-    var buttonStack: some View {
-        HStack(spacing: 25) {
-            /* To do: display the actual meal presets
-             Button {
-                 displayPresets.toggle()
-             }
-             label: { Image(systemName: "menucard.fill") }
-                 .buttonStyle(.borderless)
-             */
-            Button {
-                WKInterfaceDevice.current().play(.click)
-                // Get amount from displayed string
-                let amountCarbs = Int(numberFormatter.string(from: carbAmount as NSNumber)!) ?? Int(carbAmount.rounded())
-                let amountFat = Int(numberFormatter.string(from: fatAmount as NSNumber)!) ?? Int(fatAmount.rounded())
-                let amountProtein = Int(numberFormatter.string(from: proteinAmount as NSNumber)!) ??
-                    Int(proteinAmount.rounded())
-                state.addMeal(amountCarbs, fat: amountFat, protein: amountProtein)
-            }
-            label: { Text("Save") }
-                .buttonStyle(.borderless)
-                .font(.callout)
-                .foregroundColor(carbAmount > 0 || fatAmount > 0 || proteinAmount > 0 ? .blue : .secondary)
-                .disabled(carbAmount <= 0 && fatAmount <= 0 && proteinAmount <= 0)
-        }
+        .buttonStyle(.borderedProminent)
+        .tint(.blue)
+        .disabled(carbAmount <= 0 && fatAmount <= 0 && proteinAmount <= 0)
         .frame(maxHeight: .infinity, alignment: .bottom)
-        .padding(.top)
     }
 
     private func select(entry: Selection) {

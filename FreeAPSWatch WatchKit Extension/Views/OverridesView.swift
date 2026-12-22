@@ -18,7 +18,7 @@ struct OverridesView: View {
                                 Text(override.name)
                                 if let until = override.until, until > Date.now {
                                     Spacer()
-                                    if until > Date.now.addingTimeInterval(48.hours.timeInterval) {
+                                    if until > Date.now.addingTimeInterval(WatchActiveAdjustment.longRemaining) {
                                         Text("> 48h").foregroundStyle(.purple)
                                     } else {
                                         Text(until, style: .timer).foregroundStyle(.purple)

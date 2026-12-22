@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import SwiftUI
 import WatchConnectivity
+import WidgetKit
 
 enum AwConfig: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
@@ -15,9 +16,10 @@ enum AwConfig: String, CaseIterable, Identifiable, Codable {
 class WatchStateModel: NSObject, ObservableObject {
     var session: WCSession
 
-    @Published var glucose = "00"
-    @Published var trend = "→"
-    @Published var delta = "+00"
+    /// placeholders until the first state arrives; `glucoseGlance` never draws them as a reading
+    @Published var glucose = WatchGlucoseGlance.placeholder
+    @Published var trend = ""
+    @Published var delta = WatchGlucoseGlance.placeholder
     @Published var lastLoopDate: Date?
     @Published var glucoseDate: Date?
     @Published var bolusIncrement: Decimal?
@@ -33,6 +35,12 @@ class WatchStateModel: NSObject, ObservableObject {
     @Published var isCarbsViewActive = false
     @Published var isOverridesViewActive = false
     @Published var isTempTargetViewActive = false
+    /// a text for the user after a treatment the phone could not take, shown as an alert
+    @Published var treatmentNotice: String?
+    /// nil from an older phone app; then the stored snapshot's units
+    @Published var glucoseMmol: Bool?
+    /// nil without one or from an older phone app
+    @Published var runningTempTarget: WatchRunningTempTarget?
     @Published var isBolusViewActive = false
     @Published var displayOnWatch: AwConfig = .BGTarget
     @Published var displayFatAndProteinOnWatch = false
@@ -57,6 +65,7 @@ class WatchStateModel: NSObject, ObservableObject {
     @Published var isConfirmationBolusViewActive = false
     @Published var confirmationSuccess: Bool?
     @Published var lastUpdate: Date = .distantPast
+    /// the screens' "now": the root's tick advances it, and becoming active and new data set it at once
     @Published var timerDate = Date()
     @Published var pendingBolus: Double?
     @Published var isf: Decimal?
@@ -66,6 +75,31 @@ class WatchStateModel: NSObject, ObservableObject {
     @Published var eventualGlucose: Decimal?
     @Published var deltaBG: Decimal?
     @Published var minPredBG: Decimal?
+    /// the basal and the latest automatic bolus; nil before a state that has them
+    @Published var dosing: WatchDosing?
+    /// boluses and temp basals for the charts; nil from an older phone app
+    @Published var chartTreatments: GlucoseChartTreatments?
+    /// chart on the main screen; the last value received, so the layout does not jump at launch
+    @Published var showChart = UserDefaults.standard.object(forKey: WatchStateModel.showChartKey) as? Bool ?? true
+    /// the stored complication snapshot, which also feeds the app's charts
+    @Published var complication: ComplicationSnapshot? = ComplicationStore.read()
+    /// save workouts to Health; the last value received, so a workout that ends before the phone answers follows it
+    @Published var saveWorkouts = UserDefaults.standard.bool(forKey: WatchStateModel.saveWorkoutsKey)
+    /// the second item under the chart; the last value received, so the layout does not jump at launch
+    @Published var secondDisplay = UserDefaults.standard.string(forKey: WatchStateModel.secondDisplayKey)
+        .flatMap(WatchDisplayItem.init(rawValue:)) ?? .empty
+
+    /// the delta in the glucose rows; the last value received, so the layout does not jump at launch
+    @Published var showsDelta = UserDefaults.standard.bool(forKey: WatchStateModel.showDeltaKey)
+    /// the eventual glucose over the chart; the last value received
+    @Published var showsEventual = UserDefaults.standard.object(forKey: WatchStateModel.showEventualKey) as? Bool ?? true
+
+    private static let showChartKey = "showChart"
+    private static let showDeltaKey = "showDelta"
+    private static let showEventualKey = "showEventual"
+    private static let secondDisplayKey = "secondDisplay"
+    /// read by `WorkoutManager` when a workout ends
+    static let saveWorkoutsKey = "saveWorkouts"
 
     private var lifetime = Set<AnyCancellable>()
     private var confirmationTimeout: AnyCancellable?
@@ -77,6 +111,16 @@ class WatchStateModel: NSObject, ObservableObject {
 
         session.delegate = self
         session.activate()
+    }
+
+    /// the chart setting is on and there are readings to draw
+    var showsChartLayout: Bool {
+        showChart && complication?.readings != nil
+    }
+
+    /// the items under the chart, each once
+    var chartItems: [WatchDisplayItem] {
+        WatchDisplayItem.chartItems(first: displayOnWatch, second: secondDisplay)
     }
 
     func addMeal(_ carbs: Int, fat: Int, protein: Int) {
@@ -103,6 +147,32 @@ class WatchStateModel: NSObject, ObservableObject {
         isConfirmationViewActive = true
         isTempTargetViewActive = false
         session.sendMessage(["tempTarget": id], replyHandler: completionHandler) { error in
+            print(error.localizedDescription)
+            DispatchQueue.main.async {
+                self.confirmation(false)
+            }
+        }
+    }
+
+    /// the phone's units, as the stored snapshot has them before a state arrives; mg/dL without either
+    var usesMmol: Bool {
+        glucoseMmol ?? complication?.mmol ?? false
+    }
+
+    /// Sends a temp target entered on the watch; an older phone app answers without knowing it, which the user is told.
+    func enactCustomTempTarget(_ entry: WatchCustomTempTarget) {
+        confirmationSuccess = nil
+        isConfirmationViewActive = true
+        isTempTargetViewActive = false
+        session.sendMessage(entry.message, replyHandler: { reply in
+            let outcome = WatchCustomTempTarget.Outcome(reply: reply)
+            DispatchQueue.main.async {
+                self.confirmation(outcome == .confirmed)
+                if outcome == .phoneTooOld {
+                    self.treatmentNotice = "Update iAPS on the iPhone to set a temp target from the watch."
+                }
+            }
+        }) { error in
             print(error.localizedDescription)
             DispatchQueue.main.async {
                 self.confirmation(false)
@@ -147,9 +217,23 @@ class WatchStateModel: NSObject, ObservableObject {
             session.activate()
             return
         }
-        session.sendMessage(["stateRequest": true], replyHandler: nil) { error in
+        // the state comes back in the reply: the phone's own sends can be refused while this one gets through
+        session.sendMessage(["stateRequest": true], replyHandler: { [weak self] reply in
+            self?.receiveRequestedState(reply)
+        }) { error in
             print("WatchStateModel error: " + error.localizedDescription)
         }
+    }
+
+    private func receiveRequestedState(_ reply: [String: Any]) {
+        if let data = reply[WatchPullResult.stateKey] as? Data,
+           let state = try? JSONDecoder().decode(WatchState.self, from: data)
+        {
+            DispatchQueue.main.async {
+                self.processState(state)
+            }
+        }
+        receiveComplication(reply)
     }
 
     private func completionHandler(_ reply: [String: Any]) {
@@ -177,7 +261,15 @@ class WatchStateModel: NSObject, ObservableObject {
         }
     }
 
+    /// On the main thread: `timerDate` to `now`, so ages, the loop status and the chart's now line match fresh data
+    /// at once instead of at the next tick. A change under a second is not published.
+    func refreshClock(_ now: Date = Date()) {
+        guard abs(timerDate.timeIntervalSince(now)) >= 1 else { return }
+        timerDate = now
+    }
+
     private func processState(_ state: WatchState) {
+        refreshClock()
         glucose = state.glucose ?? "?"
         trend = state.trend ?? "?"
         delta = state.delta ?? "?"
@@ -205,8 +297,107 @@ class WatchStateModel: NSObject, ObservableObject {
         carbRatio = state.carbRatio
         deltaBG = state.deltaBG
         minPredBG = state.minPredBG
+        dosing = state.dosing
+        glucoseMmol = state.glucoseMmol
+        runningTempTarget = state.runningTempTarget
+        if chartTreatments != state.chartTreatments {
+            chartTreatments = state.chartTreatments
+        }
 
         override = state.override
+
+        if showChart != state.showsChart {
+            showChart = state.showsChart
+            UserDefaults.standard.set(showChart, forKey: Self.showChartKey)
+        }
+        if secondDisplay != state.secondDisplayItem {
+            secondDisplay = state.secondDisplayItem
+            UserDefaults.standard.set(secondDisplay.rawValue, forKey: Self.secondDisplayKey)
+        }
+        if showsDelta != state.showsDelta {
+            showsDelta = state.showsDelta
+            UserDefaults.standard.set(showsDelta, forKey: Self.showDeltaKey)
+        }
+        if showsEventual != state.showsEventual {
+            showsEventual = state.showsEventual
+            UserDefaults.standard.set(showsEventual, forKey: Self.showEventualKey)
+        }
+        if saveWorkouts != state.savesWorkouts {
+            saveWorkouts = state.savesWorkouts
+            UserDefaults.standard.set(saveWorkouts, forKey: Self.saveWorkoutsKey)
+        }
+    }
+}
+
+// What the glance rows draw: the last state from the phone, or the stored snapshot before one arrives
+// (or when the snapshot's reading is newer).
+extension WatchStateModel {
+    /// a state from the phone has arrived since launch
+    var hasReceivedState: Bool { lastUpdate > .distantPast }
+
+    var glucoseGlance: WatchGlucoseGlance {
+        WatchGlucoseGlance.newest(
+            hasReceivedState ? WatchGlucoseGlance(glucose: glucose, trend: trend, delta: delta, date: glucoseDate) : nil,
+            complication.flatMap(WatchGlucoseGlance.init(snapshot:))
+        )
+    }
+
+    /// the newer of the state's and the snapshot's loop
+    var loopDate: Date? {
+        [lastLoopDate, complication?.loopDate].compactMap { $0 }.max()
+    }
+
+    /// one decimal, always "." as the separator, like the glucose value
+    var iobText: String {
+        guard hasReceivedState else { return complication?.iob ?? WatchGlucoseGlance.placeholder }
+        return (iob ?? 0).formatted(.number.precision(.fractionLength(0 ... 1)).grouping(.never).locale(Self.pointLocale))
+    }
+
+    /// whole grams; nil before any value
+    var cobText: String? {
+        guard hasReceivedState else { return complication?.cob }
+        return (cob ?? 0).formatted(.number.precision(.fractionLength(0)).grouping(.never).locale(Self.pointLocale))
+    }
+
+    var eventualText: String? {
+        guard hasReceivedState else {
+            guard let eventual = complication?.eventual, !eventual.isEmpty, eventual != WatchGlucoseGlance.placeholder
+            else { return nil }
+            return "⇢ " + eventual
+        }
+        return eventualBG.nonEmpty
+    }
+
+    /// nothing before a state from the phone
+    func dosingGlance(at now: Date) -> WatchDosingGlance {
+        hasReceivedState ? WatchDosingGlance(dosing, now: now) : .none
+    }
+
+    func activeAdjustments(at now: Date) -> [WatchActiveAdjustment] {
+        WatchActiveAdjustment.active(tempTargets: tempTargets, running: runningTempTarget, overrides: overrides, now: now)
+    }
+
+    private static let pointLocale = Locale(identifier: "en_US_POSIX")
+}
+
+/// When a complication push (a transfer from the phone) last arrived; tells a push wake from other WatchConnectivity
+/// content.
+final class ComplicationTransferClock: @unchecked Sendable {
+    static let shared = ComplicationTransferClock()
+
+    private let lock = NSLock()
+    private var last: Date?
+
+    func record(at date: Date = Date()) {
+        lock.lock()
+        last = date
+        lock.unlock()
+    }
+
+    func received(since date: Date) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return (last ?? .distantPast) >= date
     }
 }
 
@@ -216,7 +407,16 @@ extension WatchStateModel: WCSessionDelegate {
         requestState()
     }
 
-    func session(_: WCSession, didReceiveMessage _: [String: Any]) {}
+    func session(_: WCSession, didReceiveMessage message: [String: Any]) {
+        receiveComplication(message)
+    }
+
+    func session(_: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if userInfo["complication"] != nil {
+            ComplicationTransferClock.shared.record()
+        }
+        receiveComplication(userInfo)
+    }
 
     func sessionReachabilityDidChange(_ session: WCSession) {
         print("WCSession Reachability: \(session.isReachable)")
@@ -228,5 +428,29 @@ extension WatchStateModel: WCSessionDelegate {
                 self.processState(state)
             }
         }
+    }
+
+    private func receiveComplication(_ payload: [String: Any]) {
+        guard let data = payload["complication"] as? Data else { return }
+        storeComplication(data)
+    }
+
+    /// Stores a snapshot from the phone (a push, a message, or the answer to a pull) and reloads the complication
+    /// when `ComplicationStore` says so.
+    /// - Returns: whether the complication's timeline was reloaded
+    @discardableResult func storeComplication(_ data: Data) -> Bool {
+        guard let snapshot = try? JSONDecoder().decode(ComplicationSnapshot.self, from: data),
+              case let .store(reloadsTimeline) = ComplicationStore.store(snapshot)
+        else { return false }
+        if reloadsTimeline {
+            WidgetCenter.shared.reloadTimelines(ofKind: ComplicationStore.kind)
+        }
+        DispatchQueue.main.async {
+            // stores can finish out of order across delegate threads
+            guard snapshot.isNewer(than: self.complication) else { return }
+            self.refreshClock()
+            self.complication = snapshot
+        }
+        return reloadsTimeline
     }
 }

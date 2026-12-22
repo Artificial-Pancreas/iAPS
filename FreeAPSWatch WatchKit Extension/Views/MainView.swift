@@ -1,20 +1,11 @@
-import HealthKit
-import SwiftDate
 import SwiftUI
 
+/// The first page without a session: the chart layout when the chart setting is on and there are readings to draw,
+/// otherwise the classic screen. The loop status is in the top bar, beside the clock.
 struct MainView: View {
-    private enum Config {
-        static let lag: TimeInterval = 30
-    }
-
     @EnvironmentObject var state: WatchStateModel
-
-    @State var isCarbsActive = false
-    @State var isTargetsActive = false
-    @State var isOverrideActive = false
-    @State var isBolusActive = false
-    @State private var pulse = 0
-    @State private var steps = 0
+    @EnvironmentObject var activity: WatchActivityMonitor
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
     @GestureState var isDetectingLongPress = false
     @State var completedLongPress = false
@@ -22,215 +13,230 @@ struct MainView: View {
     @State var completedLongPressOfBG = false
     @GestureState var isDetectingLongPressOfBG = false
 
-    private var healthStore = HKHealthStore()
-    let heartRateQuantity = HKUnit(from: "count/min")
+    @ScaledMetric(relativeTo: .largeTitle) private var bigGlucoseSize: CGFloat = 55
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            if !completedLongPressOfBG {
-                if state.timerDate.timeIntervalSince(state.lastUpdate) > 10 {
-                    HStack {
-                        withAnimation {
-                            BlinkingView(count: 5, size: 3)
-                                .frame(width: 14, height: 14)
-                                .padding(2)
-                        }
-                        Text("Updating...").font(.caption2).foregroundColor(.secondary)
-                    }
+        Group {
+            if completedLongPressOfBG {
+                bigHeader
+            } else {
+                switch MainPageContent(showsChart: state.showsChartLayout) {
+                case .chart: chartLayout
+                case .classic: classicLayout
                 }
-            }
-            VStack {
-                if !completedLongPressOfBG {
-                    header
-                    Spacer()
-                    buttons
-                } else {
-                    bigHeader
-                }
-            }
-
-            if state.isConfirmationViewActive {
-                ConfirmationView(success: $state.confirmationSuccess)
-                    .background(Rectangle().fill(.black))
-            }
-
-            if state.isConfirmationBolusViewActive {
-                BolusConfirmationView()
-                    .environmentObject(state)
-                    .background(Rectangle().fill(.black))
             }
         }
         .frame(maxHeight: .infinity)
-        .padding()
-        .onReceive(state.timer) { date in
-            state.timerDate = date
-            state.requestState()
+        .scenePadding(.horizontal)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        // beside the clock; the same item on every redraw, only its text changes
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                WatchLoopStatusLabel(lastLoop: state.loopDate, now: state.timerDate)
+            }
         }
+        // the periodic state requests and `timerDate` run in the app's root view, for every page
         .onAppear {
             state.requestState()
         }
     }
 
-    var header: some View {
-        VStack {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading) {
-                    HStack {
-                        Text(state.glucose).font(.title)
-                        Text(state.trend)
-                            .scaledToFill()
-                            .minimumScaleFactor(0.5)
-                    }
-                    /* IF YOU WANT TO DISPLAY MINUTES AGO, UNCOMMENT the gray code below
-                     let minutesAgo: TimeInterval = -1 * (state.glucoseDate ?? .distantPast).timeIntervalSinceNow / 60
-                     let minuteString = minutesAgo.formatted(.number.grouping(.never).rounded().precision(.fractionLength(0)))
-                     */
-                    HStack {
-                        /* if minutesAgo > 0 {
-                             Text(minuteString)
-                             Text("min")
-                         } */
-                        Text(state.delta)
-                    }
-                    .font(.caption2).foregroundColor(.gray)
-                }
-                Spacer()
-
-                VStack(spacing: 0) {
-                    HStack {
-                        Circle().stroke(color, lineWidth: 5).frame(width: 26, height: 26).padding(10)
-                    }
-
-                    if state.lastLoopDate != nil {
-                        Text(timeString).font(.caption2).foregroundColor(.gray)
-                    } else {
-                        Text("--").font(.caption2).foregroundColor(.gray)
-                    }
+    /// glucose, IOB/COB and the eventual glucose, the basal and the latest automatic bolus, the chart in the free
+    /// height, then the active temp target or override and the display items
+    private var chartLayout: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            WatchGlucoseRow(glance: state.glucoseGlance, now: state.timerDate, showsDelta: state.showsDelta, size: 34)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                WatchIOBCOB(iob: state.iobText, cob: state.cobText)
+                Spacer(minLength: 4)
+                if state.showsEventual, let eventual = state.eventualText {
+                    eventualText(eventual)
                 }
             }
-            Spacer()
-            HStack(alignment: .firstTextBaseline) {
-                Text(iobFormatter.string(from: (state.cob ?? 0) as NSNumber)!)
-                    .font(.caption2)
-                    .scaledToFill()
-                    .foregroundColor(Color.white)
-                    .minimumScaleFactor(0.5)
-                Text("g").foregroundColor(.loopYellow)
-                    .font(.caption2)
-                    .scaledToFill()
-                    .minimumScaleFactor(0.5)
-                Spacer()
-                Text(iobFormatter.string(from: (state.iob ?? 0) as NSNumber)!)
-                    .font(.caption2)
-                    .scaledToFill()
-                    .foregroundColor(Color.white)
-                    .minimumScaleFactor(0.5)
-
-                Text("U").foregroundColor(.insulin)
-                    .font(.caption2)
-                    .scaledToFill()
-                    .minimumScaleFactor(0.5)
-
-                switch state.displayOnWatch {
-                case .HR:
-                    Spacer()
-                    HStack {
-                        if completedLongPress {
-                            HStack {
-                                Text("❤️" + " \(pulse)")
-                                    .fontWeight(.regular)
-                                    .font(.custom("activated", size: 20))
-                                    .scaledToFill()
-                                    .foregroundColor(.white)
-                                    .minimumScaleFactor(0.5)
-                            }
-                            .scaleEffect(isDetectingLongPress ? 3 : 1)
-                            .gesture(longPress)
-
-                        } else {
-                            HStack {
-                                Text("❤️" + " \(pulse)")
-                                    .fontWeight(.regular)
-                                    .font(.caption2)
-                                    .scaledToFill()
-                                    .foregroundColor(.white)
-                                    .minimumScaleFactor(0.5)
-                            }
-                            .scaleEffect(isDetectingLongPress ? 3 : 1)
-                            .gesture(longPress)
-                        }
-                    }
-                case .BGTarget:
-                    if let eventualBG = state.eventualBG.nonEmpty {
-                        Spacer()
-                        HStack {
-                            Text(eventualBG)
-                                .font(.caption2)
-                                .scaledToFill()
-                                .foregroundColor(.secondary)
-                                .minimumScaleFactor(0.5)
-                        }
-                    }
-                case .steps:
-                    Spacer()
-                    HStack {
-                        Text("🦶" + " \(steps)")
-                            .fontWeight(.regular)
-                            .font(.caption2)
-                            .scaledToFill()
-                            .foregroundColor(.white)
-                            .minimumScaleFactor(0.5)
-                    }
-                case .isf:
-                    Spacer()
-                    let isf: String = state.isf != nil ? "\(state.isf ?? 0)" : "-"
-                    HStack {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .renderingMode(.template)
-                            .resizable()
-                            .frame(width: 12, height: 12)
-                            .foregroundColor(.loopGreen)
-                        Text("\(isf)")
-                            .fontWeight(.regular)
-                            .font(.caption2)
-                            .scaledToFill()
-                            .foregroundColor(.white)
-                            .minimumScaleFactor(0.5)
-                    }
-                case .override:
-                    Spacer()
-                    let override: String = state.override != nil ? state.override! : "-"
-                    HStack {
-                        Text("👤 \(override)")
-                            .fontWeight(.regular)
-                            .font(.caption2)
-                            .scaledToFill()
-                            .foregroundColor(.white)
-                            .minimumScaleFactor(0.5)
-                    }
-                }
-            }
-            Spacer()
-                .onAppear(perform: start)
+            dosingLine
+            WatchChartArea(snapshot: state.complication, treatments: state.chartTreatments, now: state.timerDate)
+                .frame(maxHeight: .infinity)
+                .opacity(isLuminanceReduced ? 0.6 : 1)
+            chartFooter
         }
-        .padding()
-        // .scaleEffect(isDetectingLongPressOfBG ? 3 : 1)
         .gesture(longPresBGs)
     }
 
-    var bigHeader: some View {
-        VStack(alignment: .center) {
-            HStack {
-                Text(state.glucose).font(.custom("Big BG", size: 55))
-                Text(state.trend != "→" ? state.trend : "")
-                    .scaledToFill()
-                    .minimumScaleFactor(0.5)
-            }.padding(.bottom, 35)
-
-            HStack {
-                Circle().stroke(color, lineWidth: 5).frame(width: 20, height: 20).padding(10)
+    /// The chips, with the first display item beside them where it fits; without chips the display items,
+    /// the second one only where it fits.
+    @ViewBuilder private var chartFooter: some View {
+        let adjustments = state.activeAdjustments(at: state.timerDate)
+        let items = state.chartItems.filter(\.isFooterItem)
+        if let first = items.first, !adjustments.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
+                    Spacer(minLength: 2)
+                    displayItem(first)
+                }
+                WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if !adjustments.isEmpty {
+            WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if !items.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(items) { displayItem($0) }
+                }
+                HStack(spacing: 10) {
+                    ForEach(items.prefix(1)) { displayItem($0) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// glucose, IOB/COB with the display item, the basal and the latest automatic bolus, the active temp target or
+    /// override, then the action buttons
+    private var classicLayout: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
+                WatchGlucoseRow(glance: state.glucoseGlance, now: state.timerDate, showsDelta: state.showsDelta, size: 42)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    WatchIOBCOB(iob: state.iobText, cob: state.cobText)
+                    Spacer(minLength: 4)
+                    classicItem
+                }
+                dosingLine
+                WatchAdjustmentChips(adjustments: state.activeAdjustments(at: state.timerDate), now: state.timerDate)
+            }
+            .contentShape(Rectangle())
+            .gesture(longPresBGs)
+            Spacer(minLength: 0)
+            WatchActionButtons()
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// no line while neither is known
+    @ViewBuilder private var dosingLine: some View {
+        let dosing = state.dosingGlance(at: state.timerDate)
+        if !dosing.isEmpty {
+            WatchDosingLine(glance: dosing)
+        }
+    }
+
+    /// the classic row's item chosen on the phone
+    @ViewBuilder private var classicItem: some View {
+        switch state.displayOnWatch {
+        case .HR:
+            heartRateText(font: completedLongPress ? .title3 : .subheadline)
+                .scaleEffect(isDetectingLongPress ? 3 : 1)
+                .gesture(longPress)
+        case .BGTarget:
+            if let eventual = state.eventualText {
+                eventualText(eventual)
+            }
+        case .steps:
+            stepsText
+        case .isf:
+            isfLabel
+        case .override:
+            overrideText
+        }
+    }
+
+    /// one item of the row under the chart
+    @ViewBuilder private func displayItem(_ item: WatchDisplayItem) -> some View {
+        switch item {
+        case .heartRate:
+            heartRateText(font: .subheadline)
+        case .steps:
+            stepsText
+        case .isf:
+            isfLabel
+        case .override:
+            overrideText
+        case .empty,
+             .eventualBG:
+            EmptyView()
+        }
+    }
+
+    private func eventualText(_ eventual: String) -> some View {
+        Text(eventual)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
+    private func heartRateText(font: Font) -> some View {
+        itemLabel(
+            activity.heartRate.map { "\($0)" } ?? WatchGlucoseGlance.placeholder,
+            systemImage: "heart.fill",
+            tint: .red,
+            font: font
+        )
+    }
+
+    private var stepsText: some View {
+        itemLabel(activity.steps.map { "\($0)" } ?? WatchGlucoseGlance.placeholder, systemImage: "figure.walk", tint: .loopGreen)
+    }
+
+    private var isfLabel: some View {
+        itemLabel(
+            state.isf.map { "\($0)" } ?? WatchGlucoseGlance.placeholder,
+            systemImage: "arrow.up.arrow.down",
+            tint: .loopGreen
+        )
+    }
+
+    private var overrideText: some View {
+        itemLabel(state.override ?? WatchGlucoseGlance.placeholder, systemImage: "person.fill", tint: .purple)
+    }
+
+    /// a symbol and a value
+    private func itemLabel(_ value: String, systemImage: String, tint: Color, font: Font = .subheadline) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: systemImage)
+                .foregroundStyle(tint)
+                .imageScale(.small)
+            Text(value)
+                .monospacedDigit()
+        }
+        .font(font)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
+    /// the long-press layout: glucose alone, large, with its delta and age
+    private var bigHeader: some View {
+        let glance = state.glucoseGlance
+        let freshness = glance.freshness(at: state.timerDate)
+        return VStack(spacing: 4) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(glance.value)
+                    .font(.system(size: bigGlucoseSize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(freshness.valueColor)
+                if let trend = glance.visibleTrend(at: state.timerDate) {
+                    Text(trend)
+                        .font(.system(size: bigGlucoseSize * 0.55, weight: .semibold))
+                        .foregroundStyle(freshness.valueColor)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            // at the trailing edge, as in the glucose row
+            WatchGlucoseDetail(
+                glance: glance,
+                now: state.timerDate,
+                showsDelta: state.showsDelta,
+                deltaFont: .title3.weight(.medium),
+                ageFont: .body.weight(.medium)
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .monospacedDigit()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
         .gesture(longPresBGs)
     }
 
@@ -241,9 +247,7 @@ struct MainView: View {
                 gestureState = currentState
             }
             .onEnded { _ in
-                if completedLongPress {
-                    completedLongPress = false
-                } else { completedLongPress = true }
+                completedLongPress.toggle()
             }
     }
 
@@ -254,203 +258,21 @@ struct MainView: View {
                 gestureState = currentState
             }
             .onEnded { _ in
-                if completedLongPressOfBG {
-                    completedLongPressOfBG = false
-                } else { completedLongPressOfBG = true }
+                completedLongPressOfBG.toggle()
             }
     }
+}
 
-    var buttons: some View {
-        HStack(alignment: .center) {
-            NavigationLink(isActive: $state.isCarbsViewActive) {
-                CarbsView()
-                    .environmentObject(state)
-            } label: {
-                Image("carbs", bundle: nil)
-                    .renderingMode(.template)
-                    .resizable()
-                    .frame(width: 24, height: 24)
-                    .foregroundColor(.loopYellow)
-            }
-
-            if state.profilesOrTempTargets {
-                NavigationLink(isActive: $state.isTempTargetViewActive) {
-                    TempTargetsView()
-                        .environmentObject(state)
-                } label: {
-                    VStack {
-                        Image("target", bundle: nil)
-                            .renderingMode(.template)
-                            .resizable()
-                            .frame(width: 24, height: 24)
-                            .foregroundColor(.loopGreen)
-                        if let until = state.tempTargets.compactMap(\.until).first, until > Date() {
-                            Text(until, style: .timer)
-                                .scaledToFill()
-                                .font(.system(size: 8))
-                        }
-                    }
-                }
-            } else {
-                NavigationLink(isActive: $state.isOverridesViewActive) {
-                    OverridesView()
-                        .environmentObject(state)
-                } label: {
-                    VStack {
-                        if let until = state.overrides.compactMap(\.until).first, until > Date.now {
-                            Image(systemName: "person.fill")
-                                .renderingMode(.template)
-                                .resizable()
-                                .frame(width: 24, height: 24)
-                                .foregroundColor(.purple)
-
-                            if until > Date.now.addingTimeInterval(48.hours.timeInterval) {
-                                Text("> 48h")
-                                    .scaledToFill()
-                                    .font(.system(size: 7))
-                            } else {
-                                Text(until, style: .timer)
-                                    .font(.system(size: 8))
-                            }
-                        } else {
-                            Image(systemName: "person")
-                                .renderingMode(.template)
-                                .resizable()
-                                .frame(width: 24, height: 24)
-                                .foregroundColor(.purple)
-                        }
-                    }
-                }
-            }
-
-            NavigationLink(isActive: $state.isBolusViewActive) {
-                BolusView()
-                    .environmentObject(state)
-            } label: {
-                Image("bolus", bundle: nil)
-                    .renderingMode(.template)
-                    .resizable()
-                    .frame(width: 24, height: 24)
-                    .foregroundColor(.insulin)
-            }
-        }
-    }
-
-    func start() {
-        autorizeHealthKit()
-        startHeartRateQuery(quantityTypeIdentifier: .heartRate)
-        startStepsQuery(quantityTypeIdentifier: .stepCount)
-    }
-
-    func autorizeHealthKit() {
-        let healthKitTypes: Set = [
-            HKObjectType.quantityType(forIdentifier: HKQuantityTypeIdentifier.stepCount)!,
-            HKObjectType.quantityType(forIdentifier: HKQuantityTypeIdentifier.heartRate)!
-        ]
-        healthStore.requestAuthorization(toShare: healthKitTypes, read: healthKitTypes) { _, _ in }
-    }
-
-    private func startStepsQuery(quantityTypeIdentifier _: HKQuantityTypeIdentifier) {
-        let type = HKQuantityType.quantityType(forIdentifier: .stepCount)!
-        let now = Date()
-        let startOfDay = Calendar.current.startOfDay(for: now)
-        var interval = DateComponents()
-        interval.day = 1
-        let query = HKStatisticsCollectionQuery(
-            quantityType: type,
-            quantitySamplePredicate: nil,
-            options: [.cumulativeSum],
-            anchorDate: startOfDay,
-            intervalComponents: interval
-        )
-
-        query.initialResultsHandler = { _, result, _ in
-            var resultCount = 0.0
-            guard let result = result else {
-                self.steps = 0
-                return
-            }
-            result.enumerateStatistics(from: startOfDay, to: now) { statistics, _ in
-
-                if let sum = statistics.sumQuantity() {
-                    // Get steps (they are of double type)
-                    resultCount = sum.doubleValue(for: HKUnit.count())
-                } // end if
-                // Return
-                self.steps = Int(resultCount)
-            }
-        }
-
-        query.statisticsUpdateHandler = {
-            _, statistics, _, _ in
-
-            // If new statistics are available
-            if let sum = statistics?.sumQuantity() {
-                let resultCount = sum.doubleValue(for: HKUnit.count())
-                // Return
-                self.steps = Int(resultCount)
-            } // end if
-        }
-        healthStore.execute(query)
-    }
-
-    private func startHeartRateQuery(quantityTypeIdentifier: HKQuantityTypeIdentifier) {
-        let devicePredicate = HKQuery.predicateForObjects(from: [HKDevice.local()])
-        let updateHandler: (HKAnchoredObjectQuery, [HKSample]?, [HKDeletedObject]?, HKQueryAnchor?, Error?) -> Void = {
-            _, samples, _, _, _ in
-            guard let samples = samples as? [HKQuantitySample] else {
-                return
-            }
-            self.process(samples, type: quantityTypeIdentifier)
-        }
-        let query = HKAnchoredObjectQuery(
-            type: HKObjectType.quantityType(forIdentifier: quantityTypeIdentifier)!,
-            predicate: devicePredicate,
-            anchor: nil,
-            limit: HKObjectQueryNoLimit,
-            resultsHandler: updateHandler
-        )
-        query.updateHandler = updateHandler
-        healthStore.execute(query)
-    }
-
-    private func process(_ samples: [HKQuantitySample], type: HKQuantityTypeIdentifier) {
-        var lastHeartRate = 0.0
-        for sample in samples {
-            if type == .heartRate {
-                lastHeartRate = sample.quantity.doubleValue(for: heartRateQuantity)
-            }
-            pulse = Int(lastHeartRate)
-        }
-    }
-
-    private var iobFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.maximumFractionDigits = 2
-        formatter.numberStyle = .decimal
-        return formatter
-    }
-
-    private var timeString: String {
-        let minAgo = Int((Date().timeIntervalSince(state.lastLoopDate ?? .distantPast) - Config.lag) / 60) + 1
-        if minAgo > 1440 {
-            return "--"
-        }
-        return "\(minAgo) " + NSLocalizedString("min", comment: "Minutes ago since last loop")
-    }
-
-    private var color: Color {
-        guard let lastLoopDate = state.lastLoopDate else {
-            return .loopGray
-        }
-        let delta = Date().timeIntervalSince(lastLoopDate) - Config.lag
-
-        if delta <= 5.minutes.timeInterval {
-            return .loopGreen
-        } else if delta <= 10.minutes.timeInterval {
-            return .loopYellow
-        } else {
-            return .loopRed
+private extension WatchDisplayItem {
+    /// the eventual glucose has its own place in the row over the chart
+    var isFooterItem: Bool {
+        switch self {
+        case .heartRate,
+             .isf,
+             .override,
+             .steps: return true
+        case .empty,
+             .eventualBG: return false
         }
     }
 }
@@ -460,9 +282,12 @@ struct ContentView_Previews: PreviewProvider {
         let state = WatchStateModel()
 
         state.glucose = "15,8"
-        state.delta = "+888"
-        state.iob = 100.38
-        state.cob = 112.123
+        state.trend = "↗︎"
+        state.delta = "+0,3"
+        state.glucoseDate = Date().addingTimeInterval(-90)
+        state.lastUpdate = Date()
+        state.iob = 1.38
+        state.cob = 12
         state.lastLoopDate = Date().addingTimeInterval(-200)
         state
             .tempTargets =
@@ -472,6 +297,8 @@ struct ContentView_Previews: PreviewProvider {
             MainView()
             MainView().previewDevice("Apple Watch Series 5 - 40mm")
             MainView().previewDevice("Apple Watch Series 3 - 38mm")
-        }.environmentObject(state)
+        }
+        .environmentObject(state)
+        .environmentObject(WatchActivityMonitor.shared)
     }
 }

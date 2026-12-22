@@ -2,7 +2,224 @@ import Foundation
 import Swinject
 import WatchConnectivity
 
-protocol WatchManager {}
+protocol WatchManager: Sendable {
+    /// `remainingComplicationUserInfoTransfers`; nil while the session is not active
+    func complicationTransfersRemaining() async -> Int?
+    /// rebuilds and sends the watch state after a `WatchAppSettingsStore` change
+    func watchAppSettingsChanged() async
+}
+
+private extension Error {
+    /// the watch app left the foreground between the reachability check and the send; the next update resends
+    var isWatchNotReachable: Bool {
+        (self as? WCError)?.code == .notReachable
+    }
+}
+
+/// Watch app display options, kept in UserDefaults and delivered in `WatchState`.
+enum WatchAppSettingsStore {
+    private static let showChartKey = "watchApp.showChart"
+
+    /// on unless the user turned it off
+    static func showsChart(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: showChartKey) as? Bool ?? true
+    }
+
+    static func setShowsChart(_ shows: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(shows, forKey: showChartKey)
+    }
+
+    private static let secondDisplayKey = "watchApp.secondDisplay"
+
+    /// the second item under the watch app's chart; none unless the user chose one
+    static func secondDisplayItem(in defaults: UserDefaults = .standard) -> WatchDisplayItem {
+        carryOverDeltaItem(in: defaults)
+        return defaults.string(forKey: secondDisplayKey).flatMap(WatchDisplayItem.init(rawValue:)) ?? .empty
+    }
+
+    static func setSecondDisplayItem(_ item: WatchDisplayItem, in defaults: UserDefaults = .standard) {
+        defaults.set(item.rawValue, forKey: secondDisplayKey)
+    }
+
+    private static let showDeltaKey = "watchApp.showDelta"
+    /// the second item's raw value when the picker offered the delta
+    private static let legacyDeltaItem = "delta"
+
+    /// the delta in the watch app's glucose rows; off unless the user turned it on
+    static func showsDelta(in defaults: UserDefaults = .standard) -> Bool {
+        carryOverDeltaItem(in: defaults)
+        return defaults.object(forKey: showDeltaKey) as? Bool ?? false
+    }
+
+    static func setShowsDelta(_ shows: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(shows, forKey: showDeltaKey)
+    }
+
+    /// Once: a second item of "delta" becomes the delta setting on and no second item.
+    private static func carryOverDeltaItem(in defaults: UserDefaults) {
+        guard defaults.string(forKey: secondDisplayKey) == legacyDeltaItem else { return }
+        defaults.set(true, forKey: showDeltaKey)
+        defaults.set(WatchDisplayItem.empty.rawValue, forKey: secondDisplayKey)
+    }
+
+    private static let showEventualKey = "watchApp.showEventual"
+
+    /// the eventual glucose over the watch app's chart; on unless the user turned it off
+    static func showsEventual(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: showEventualKey) as? Bool ?? true
+    }
+
+    static func setShowsEventual(_ shows: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(shows, forKey: showEventualKey)
+    }
+
+    /// The eventual glucose as the watch shows it: one decimal in mmol/L, none in mg/dL.
+    static func eventualText(_ value: Decimal, mmol: Bool) -> String? {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = mmol ? 1 : 0
+        formatter.maximumFractionDigits = mmol ? 1 : 0
+        return formatter.string(from: value as NSNumber)
+    }
+
+    private static let saveWorkoutsKey = "watchApp.saveWorkouts"
+
+    /// off unless the user turned it on
+    static func savesWorkouts(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: saveWorkoutsKey) as? Bool ?? false
+    }
+
+    static func setSavesWorkouts(_ saves: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(saves, forKey: saveWorkoutsKey)
+    }
+
+    static func apply(to state: inout WatchState, from defaults: UserDefaults = .standard) {
+        state.showChart = showsChart(in: defaults)
+        state.secondDisplayOnWatch = secondDisplayItem(in: defaults).rawValue
+        state.showDelta = showsDelta(in: defaults)
+        state.showEventual = showsEventual(in: defaults)
+        state.saveWorkouts = savesWorkouts(in: defaults)
+    }
+}
+
+extension WatchDosing {
+    /// The basal as Home shows it: the pump manager's own state once it has reported one, the pump history's before
+    /// that; the newest automatic bolus of the history within `bolusLookBack`. Insulin units throughout.
+    /// - Parameters:
+    ///   - statusTempBasal: the pump manager's running temp basal, already converted to insulin units; nil without one
+    ///   - statusSuspended: the pump manager's suspension; nil before its first status, when the history decides
+    ///   - pumpHistory: in any order
+    static func current(
+        statusTempBasal: TempBasalDisplay?,
+        statusSuspended: Bool?,
+        pumpHistory: [PumpHistoryEvent],
+        basalProfile: [BasalProfileEntry],
+        now: Date,
+        calendar: Calendar = .current
+    ) -> WatchDosing {
+        let tempBasal: TempBasalDisplay?
+        let isSuspended: Bool
+        if let statusSuspended {
+            tempBasal = statusTempBasal
+            isSuspended = statusSuspended
+        } else {
+            tempBasal = historyTempBasal(pumpHistory)
+            isSuspended = historySuspended(pumpHistory)
+        }
+        let running = tempBasal.flatMap { $0.endDate > now ? $0 : nil }
+        let bolus = pumpHistory
+            .filter {
+                $0.type == .bolus && $0.isSMB == true && ($0.amount ?? 0) > 0 &&
+                    $0.timestamp >= now.addingTimeInterval(-bolusLookBack)
+            }
+            .max { $0.timestamp < $1.timestamp }
+        return WatchDosing(
+            tempBasalRate: running?.rate,
+            tempBasalEnd: running?.endDate,
+            scheduledBasalRate: basalProfile.scheduledRate(at: now, calendar: calendar),
+            isSuspended: isSuspended,
+            bolusAmount: bolus?.amount,
+            bolusDate: bolus?.timestamp
+        )
+    }
+
+    /// the newest temp basal of the history with its duration, whether or not it still runs
+    private static func historyTempBasal(_ history: [PumpHistoryEvent]) -> TempBasalDisplay? {
+        guard let start = history.filter({ $0.type == .tempBasal && $0.rate != nil }).max(by: { $0.timestamp < $1.timestamp }),
+              let rate = start.rate,
+              let minutes = history.first(where: { $0.type == .tempBasalDuration && $0.timestamp == start.timestamp })?
+              .durationMin
+        else { return nil }
+        return TempBasalDisplay(
+            rate: rate,
+            startDate: start.timestamp,
+            endDate: start.timestamp.addingTimeInterval(.minutes(minutes))
+        )
+    }
+
+    /// the newest suspension or resumption is a suspension, and no temp basal started after it
+    private static func historySuspended(_ history: [PumpHistoryEvent]) -> Bool {
+        guard let last = history.filter({ $0.type == .pumpSuspend || $0.type == .pumpResume })
+            .max(by: { $0.timestamp < $1.timestamp }),
+            last.type == .pumpSuspend
+        else { return false }
+        return !history.contains { $0.type == .tempBasal && $0.timestamp > last.timestamp }
+    }
+}
+
+extension GlucoseChartTreatments {
+    /// The boluses and temp basals of the last `lookBack` before `now`. A temp basal ends at its duration, at the next
+    /// temp basal or at `now`, whichever comes first; one of zero length (a cancel) is dropped.
+    /// - Parameter pumpHistory: in any order, insulin units
+    static func recent(pumpHistory: [PumpHistoryEvent], now: Date) -> GlucoseChartTreatments {
+        let start = now.addingTimeInterval(-lookBack)
+        let boluses = pumpHistory
+            .filter { $0.type == .bolus && $0.timestamp >= start && $0.timestamp <= now && ($0.amount ?? 0) > 0 }
+            .map { Bolus(date: $0.timestamp, amount: Double($0.amount ?? 0), isAutomatic: $0.isSMB == true) }
+
+        let durations = Dictionary(
+            pumpHistory.filter { $0.type == .tempBasalDuration }.map { ($0.timestamp, $0.durationMin ?? 0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let starts = pumpHistory
+            .filter { $0.type == .tempBasal && $0.rate != nil && $0.timestamp <= now }
+            .sorted { $0.timestamp < $1.timestamp }
+        var tempBasals: [TempBasal] = []
+        for (index, event) in starts.enumerated() {
+            guard let minutes = durations[event.timestamp], minutes > 0 else { continue }
+            var end = min(event.timestamp.addingTimeInterval(.minutes(minutes)), now)
+            if index + 1 < starts.count {
+                end = min(end, starts[index + 1].timestamp)
+            }
+            guard end > start, end > event.timestamp else { continue }
+            tempBasals.append(TempBasal(start: event.timestamp, end: end, rate: Double(event.rate ?? 0)))
+        }
+        return GlucoseChartTreatments(start: start, boluses: boluses, tempBasals: tempBasals)
+    }
+}
+
+extension WatchRunningTempTarget {
+    /// The temp target active at `now`, with its target in the phone's units; nil for none or a cancel record.
+    init?(_ target: TempTarget?, mmol: Bool, now: Date) {
+        guard let target, target.isActive(at: now) else { return nil }
+        func text(_ mgdl: Decimal) -> String {
+            mmol ? String(format: "%.1f", Double(mgdl.asMmolL)) : "\(Int(Double(mgdl).rounded()))"
+        }
+        let unit = mmol ? "mmol/L" : "mg/dL"
+        let targetText: String?
+        switch (target.targetBottom, target.targetTop) {
+        case let (low?, high?) where text(low) != text(high):
+            targetText = text(low) + "–" + text(high) + " " + unit
+        case let (low?, _):
+            targetText = text(low) + " " + unit
+        case let (nil, high?):
+            targetText = text(high) + " " + unit
+        case (nil, nil):
+            targetText = nil
+        }
+        self.init(name: target.displayName, until: target.endDate, targetText: targetText)
+    }
+}
 
 // TODO: integrating WatchConnectivity with async is tricky
 // maybe worth converting to something like this eventually?
@@ -13,7 +230,10 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
     private let delegate: WatchSessionDelegate
     private var state = WatchState()
 
+    /// the state for Garmin, without the chart's treatments
     private var cachedStateData = Data()
+    /// the state for the watch app
+    private var cachedWatchStateData = Data()
 
     private let settingsManager: SettingsManager
     private let apsManager: APSManager
@@ -31,6 +251,16 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
     private var preferences: Preferences!
     private var pumpSettings: PumpSettings!
 
+    private var complicationPushState = ComplicationPushStore.load()
+    /// what UserDefaults holds; may trail `complicationPushState` by a free send that only moved the clock
+    private var persistedComplicationPushState = ComplicationPushStore.load()
+    /// the last snapshot sent with `sendMessage`
+    private var lastMessagedComplication: ComplicationSnapshot?
+    /// the last suggestion a loop produced; a failed loop leaves it in place, as for the Live Activity
+    private var complicationSuggestion: Suggestion?
+    /// the budgeted pushes, for the statistics
+    private var pushLog = ComplicationPushLogStore.load()
+
     let lifetime = Lifetime()
 
     init(
@@ -43,6 +273,8 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         appCoordinator: AppCoordinator,
         overrideStorage: OverrideStorage,
         overrideManager: OverrideManager,
+        workoutFeed: WorkoutFeed,
+        activityFeed: WatchActivityFeed,
         session: WCSession = .default
     ) {
         self.settingsManager = settingsManager
@@ -56,7 +288,7 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         self.overrideManager = overrideManager
 
         self.session = session
-        self.delegate = WatchSessionDelegate()
+        self.delegate = WatchSessionDelegate(workoutFeed: workoutFeed, activityFeed: activityFeed)
     }
 
     // this is called at the start of the app
@@ -64,6 +296,8 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         self.settings = await settingsManager.settings
         self.preferences = await settingsManager.preferences
         self.pumpSettings = await settingsManager.pumpSettings
+
+        appCoordinator.watchContact.send(WatchContact(lastContact: complicationPushState.lastContactDate))
 
         if WCSession.isSupported() {
             delegate.manager = self
@@ -218,11 +452,20 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
                 .append(OverridePresets_(name: "custom", id: last.id, until: date, description: self.description(last)))
         }
 
+        self.state.dosing = await self.currentDosing(now: Date.now)
+        self.state.glucoseMmol = settings.units == .mmolL
+        self.state.runningTempTarget = WatchRunningTempTarget(
+            await tempTargetsStorage.current(),
+            mmol: settings.units == .mmolL,
+            now: Date.now
+        )
+
         self.state.bolusAfterCarbs = !settings.skipBolusScreenAfterCarbs
         self.state.displayOnWatch = settings.displayOnWatch
         self.state.displayFatAndProteinOnWatch = settings.displayFatAndProteinOnWatch
         self.state.confirmBolusFaster = settings.confirmBolusFaster
         self.state.profilesOrTempTargets = settings.profilesOrTempTargets
+        WatchAppSettingsStore.apply(to: &self.state)
 
         let eBG = self.eventualBGString(suggestion: suggestion)
         self.state.eventualBG = eBG.map { "⇢ " + $0 }
@@ -251,10 +494,35 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
             self.state.bolusRecommended = 0
         }
 
-        // cache the serialized state to be used by `garmin.stateRequet`
-        self.cachedStateData = (try? JSONEncoder().encode(state)) ?? Data()
+        self.state.chartTreatments = GlucoseChartTreatments.recent(
+            pumpHistory: appCoordinator.pumpHistory.value,
+            now: Date.now
+        )
+        self.cachedWatchStateData = (try? JSONEncoder().encode(state)) ?? Data()
+        // cache the serialized state to be used by `garmin.stateRequet`, without the chart's treatments
+        var garminState = self.state
+        garminState.chartTreatments = nil
+        self.cachedStateData = (try? JSONEncoder().encode(garminState)) ?? Data()
 
         await self.sendState()
+        self.updateComplication()
+    }
+
+    private func currentDosing(now: Date) async -> WatchDosing {
+        let status = appCoordinator.pumpStatus.value
+        var tempBasal = status?.tempBasal
+        if let deviceUnits = tempBasal {
+            // device units -> insulin units; the history's rates are already converted
+            let concentration = await coreDataStorage.insulinConcentration().concentration
+            tempBasal = deviceUnits.adjustedForConcentration(concentration)
+        }
+        return WatchDosing.current(
+            statusTempBasal: tempBasal,
+            statusSuspended: status?.isSuspended,
+            pumpHistory: appCoordinator.pumpHistory.value,
+            basalProfile: appCoordinator.basalProfile.value,
+            now: now
+        )
     }
 
     private func getDeltaBG(_ glucose: [ReadingsSnapshot]) -> Decimal? {
@@ -269,14 +537,28 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         return Decimal(round(Double(amount / bolusIncrement))) * bolusIncrement
     }
 
+    /// The answer to the watch's state request. Sent as the reply to the watch's own message, which gets through
+    /// when sends started by the phone do not.
+    func requestedState() -> Data? {
+        Self.requestedState(watch: cachedWatchStateData, garmin: cachedStateData)
+    }
+
+    /// The watch's copy, with the chart's treatments; the Garmin copy has none and would clear them on the watch.
+    static func requestedState(watch: Data, garmin: Data) -> Data? {
+        if !watch.isEmpty { return watch }
+        return garmin.isEmpty ? nil : garmin
+    }
+
     fileprivate func sendState() async {
         let data = cachedStateData
         guard !data.isEmpty else { return }
 
         await garmin.sendState(data)
 
-        guard session.isReachable else { return }
-        session.sendMessageData(data, replyHandler: nil) { error in
+        let watchData = cachedWatchStateData
+        guard session.isReachable, !watchData.isEmpty else { return }
+        session.sendMessageData(watchData, replyHandler: nil) { error in
+            guard !error.isWatchNotReachable else { return }
             warning(.service, "Cannot send message to watch", error: error)
         }
     }
@@ -328,9 +610,10 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
             return nil
         }
         let units = settings.units
-        return Self.eventualFormatter.string(
-            from: (units == .mmolL ? eventualBG.asMmolL : Decimal(eventualBG)) as NSNumber
-        )!
+        return WatchAppSettingsStore.eventualText(
+            units == .mmolL ? eventualBG.asMmolL : Decimal(eventualBG),
+            mmol: units == .mmolL
+        )
     }
 
     private func convertTrendToDirectionText(trend: String) -> String {
@@ -493,13 +776,6 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         return formatter
     }()
 
-    private static let eventualFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 2
-        return formatter
-    }()
-
     private static let deltaFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -514,6 +790,173 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         formatter.maximumFractionDigits = 1
         return formatter
     }()
+}
+
+extension BaseWatchManager {
+    func complicationTransfersRemaining() -> Int? {
+        guard session.activationState == .activated else { return nil }
+        return session.remainingComplicationUserInfoTransfers
+    }
+
+    func watchAppSettingsChanged() async {
+        // nil until `start()` has loaded them
+        guard settings != nil, preferences != nil, pumpSettings != nil else { return }
+        await configureState()
+    }
+
+    /// read at each decision, so the on/off flag applies without a restart
+    private var complicationGate: ComplicationPushGate {
+        .stored()
+    }
+
+    /// Free while the watch app is reachable (`sendMessage`), otherwise one of the daily complication transfers
+    /// when the gate allows it. No `await` between the gate's decision and recording it.
+    private func updateComplication() {
+        let now = Date.now
+        guard session.activationState == .activated, session.isWatchAppInstalled,
+              var snapshot = makeComplicationSnapshot(now: now)
+        else { return }
+
+        let remaining = session.remainingComplicationUserInfoTransfers
+
+        if session.isReachable {
+            if let lastMessagedComplication, snapshot.hasSameContent(as: lastMessagedComplication) { return }
+            sendComplicationMessage(snapshot, now: now)
+            return
+        }
+
+        let gate = complicationGate
+        let decision = gate.decide(snapshot, state: complicationPushState, remaining: remaining, now: now)
+        guard case let .push(reason) = decision else { return }
+
+        let pushState = complicationPushState.recordingPush(of: snapshot, at: now)
+        snapshot.nextPlannedPush = gate.nextPlannedPush(state: pushState, now: now)
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+
+        setComplicationPushState(pushState)
+        session.transferCurrentComplicationUserInfo(["complication": data])
+        pushLog.record(ComplicationPushRecord(
+            at: now,
+            reason: reason.rawValue,
+            remainingAfter: remaining - 1,
+            sinceContact: complicationPushState.lastContactDate.map { now.timeIntervalSince($0) }
+        ))
+        ComplicationPushLogStore.save(pushLog)
+        debug(
+            .service,
+            "Complication push (\(reason.rawValue)), \(data.count) bytes, transfers remaining: \(remaining) -> \(session.remainingComplicationUserInfoTransfers)"
+        )
+    }
+
+    /// an activity sample, state request or workout sample from the watch, taken at `date`
+    func recordContact(at date: Date) {
+        let now = Date.now
+        let state = complicationPushState.recordingContact(at: min(date, now))
+        if state != complicationPushState {
+            setComplicationPushState(state)
+        }
+        appCoordinator.watchContact.send(WatchContact(lastContact: state.lastContactDate, arrivedAt: now))
+    }
+
+    /// The answer to a pull from the watch's background refresh: the current snapshot, delivered like a message.
+    /// Nil before `start()` has loaded the settings, or without a snapshot to send.
+    func pulledComplication(contactAt date: Date) -> Data? {
+        recordContact(at: date)
+        guard settings != nil else { return nil }
+        let now = Date.now
+        guard let snapshot = makeComplicationSnapshot(now: now) else { return nil }
+        let pushState = complicationPushState.recordingFreeSend(ComplicationPushGate.FreeSend(snapshot, at: now))
+        var planned = snapshot
+        planned.nextPlannedPush = complicationGate.nextPlannedPush(state: pushState, now: now)
+        guard let data = try? JSONEncoder().encode(planned) else { return nil }
+        setComplicationPushState(pushState)
+        return data
+    }
+
+    /// the watch asked for state: it may have lost its copy, so send regardless of the last one sent
+    func complicationRequested() {
+        let now = Date.now
+        guard let snapshot = makeComplicationSnapshot(now: now) else { return }
+        sendComplicationMessage(snapshot, now: now)
+    }
+
+    /// Free. The watch then has current data, which counts as delivered at once; a failed send is forgotten again.
+    private func sendComplicationMessage(_ snapshot: ComplicationSnapshot, now: Date) {
+        let send = ComplicationPushGate.FreeSend(snapshot, at: now)
+        let pushState = complicationPushState.recordingFreeSend(send)
+        var planned = snapshot
+        planned.nextPlannedPush = complicationGate.nextPlannedPush(state: pushState, now: now)
+        let sent = planned
+        guard let data = try? JSONEncoder().encode(sent) else { return }
+
+        lastMessagedComplication = sent
+        setComplicationPushState(pushState)
+        session.sendMessage(["complication": data], replyHandler: nil) { [weak self] error in
+            if !error.isWatchNotReachable {
+                warning(.service, "Cannot send complication to watch", error: error)
+            }
+            Task { await self?.complicationMessageFailed(sent, send: send) }
+        }
+    }
+
+    private func complicationMessageFailed(_ snapshot: ComplicationSnapshot, send: ComplicationPushGate.FreeSend) {
+        if lastMessagedComplication == snapshot {
+            lastMessagedComplication = nil
+        }
+        let reverted = complicationPushState.revertingFreeSend(send)
+        if reverted != complicationPushState {
+            setComplicationPushState(reverted)
+        }
+    }
+
+    private func setComplicationPushState(_ state: ComplicationPushGate.State) {
+        complicationPushState = state
+        guard ComplicationPushStore.needsSave(state, persisted: persistedComplicationPushState) else { return }
+        ComplicationPushStore.save(state)
+        persistedComplicationPushState = state
+    }
+
+    private func makeComplicationSnapshot(now: Date) -> ComplicationSnapshot? {
+        if let suggestion = appCoordinator.latestLoopOutcome.value?.suggestion {
+            complicationSuggestion = suggestion
+        }
+        guard let suggestion = complicationSuggestion else { return nil }
+
+        let since = now.subtractingTimeInterval(.hours(3))
+        let glucose = appCoordinator.glucoseRaw.value.filter { $0.dateString >= since }
+        guard let newest = glucose.first,
+              let content = LiveActivityAttributes.ContentState(
+                  new: newest,
+                  prev: glucose.count > 1 ? glucose[1] : newest,
+                  mmol: settings.units == .mmolL,
+                  suggestion: suggestion,
+                  iob: appCoordinator.iobTicks.value?.first?.iob ?? suggestion.iob,
+                  loopDate: appCoordinator.lastLoopDate.value ?? .distantPast,
+                  readings: Self.thinnedForComplication(glucose),
+                  predictions: suggestion.predictions,
+                  showChart: true,
+                  watchChart: true,
+                  watchPredictions: true,
+                  watchDelta: true,
+                  watchEventual: true,
+                  chartLowThreshold: Int(settings.low),
+                  chartHighThreshold: Int(settings.high)
+              )
+        else { return nil }
+
+        return ComplicationSnapshot(content: content, glucose: newest.glucose, sentAt: now)
+    }
+
+    /// Readings (newest first) at least about two minutes apart: the complication chart cannot show
+    /// more, and one-minute sensors would otherwise send five times the payload.
+    static func thinnedForComplication(_ glucose: [BloodGlucose], minimumGap: TimeInterval = 110) -> [BloodGlucose] {
+        var kept: [BloodGlucose] = []
+        for reading in glucose {
+            if let last = kept.last, last.dateString.timeIntervalSince(reading.dateString) < minimumGap { continue }
+            kept.append(reading)
+        }
+        return kept
+    }
 }
 
 private extension BaseWatchManager {
@@ -551,6 +994,25 @@ private extension BaseWatchManager {
                 _ = try? await apsManager.determineBasal(temporaryCarbs: nil)
                 return .confirmed
             }
+        }
+
+        if let custom = message.customTempTarget {
+            // checked again here: an older or a modified watch app must not store anything else
+            guard custom.isValid else { return WatchReply(confirmation: false, customTempTarget: true) }
+            let target = Decimal(custom.mgdl)
+            await tempTargetsStorage.enactTempTarget(
+                TempTarget(
+                    name: TempTarget.custom,
+                    createdAt: Date(),
+                    targetTop: target,
+                    targetBottom: target,
+                    duration: Decimal(custom.minutes),
+                    enteredBy: TempTarget.manual,
+                    reason: TempTarget.custom
+                ),
+                hbt: nil
+            )
+            return WatchReply(confirmation: true, customTempTarget: true)
         }
 
         if let tempTargetID = message.tempTarget {
@@ -591,6 +1053,15 @@ private extension BaseWatchManager {
 
 final class WatchSessionDelegate: NSObject {
     weak var manager: BaseWatchManager?
+    /// thread-safe: samples go in straight from the delegate queue
+    private let workoutFeed: WorkoutFeed
+    private let activityFeed: WatchActivityFeed
+
+    init(workoutFeed: WorkoutFeed, activityFeed: WatchActivityFeed) {
+        self.workoutFeed = workoutFeed
+        self.activityFeed = activityFeed
+        super.init()
+    }
 }
 
 extension WatchSessionDelegate: WCSessionDelegate {
@@ -598,17 +1069,52 @@ extension WatchSessionDelegate: WCSessionDelegate {
 
     func sessionDidDeactivate(_: WCSession) {}
 
-    func session(_: WCSession, activationDidCompleteWith state: WCSessionActivationState, error _: Error?) {
+    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error _: Error?) {
         debug(.service, "WCSession is activated: \(state == .activated)")
+        guard state == .activated else { return }
+        // the watch's last context, possibly received while this app was not running; stale ones read as inactive
+        receiveSamples(session.receivedApplicationContext, transport: .context)
+    }
+
+    /// the watch app's workout samples, with an activity sample; the latest of them while the phone was not reachable
+    func session(_: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        receiveSamples(applicationContext, transport: .context)
+    }
+
+    /// activity samples queued while the phone was not reachable
+    func session(_: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        receiveSamples(userInfo, transport: .userInfo)
     }
 
     func session(_: WCSession, didReceiveMessage message: [String: Any]) {
+        // before the generic log line, which would print the payload
+        if message[WorkoutSample.transferKey] != nil || message[WatchActivitySample.transferKey] != nil {
+            receiveSamples(message, transport: .message)
+            return
+        }
         debug(.service, "WCSession got message: \(message)")
         guard (message["stateRequest"] as? Bool) ?? false else { return }
         guard let manager else { return }
+        let now = Date()
         Task {
+            await manager.recordContact(at: now)
             await manager.sendState()
+            await manager.complicationRequested()
         }
+    }
+
+    /// Workout and activity samples into their feeds; each is a contact from the watch at its own time.
+    @discardableResult private func receiveSamples(
+        _ payload: [String: Any],
+        transport: WatchActivityTransport
+    ) -> Date? {
+        let workout = workoutFeed.receive(payload)
+        let activity = activityFeed.receive(payload, transport: transport)
+        guard let date = [workout?.timestamp, activity?.timestamp].compactMap({ $0 }).max() else { return nil }
+        if let manager {
+            Task { await manager.recordContact(at: date) }
+        }
+        return date
     }
 
     private struct WatchReplyHandler: @unchecked Sendable {
@@ -621,9 +1127,46 @@ extension WatchSessionDelegate: WCSessionDelegate {
         func callAsFunction(_ reply: WatchReply) {
             handler(reply.dict)
         }
+
+        func callAsFunction(state: Data?, complication: Data?) {
+            var reply: [String: Any] = [:]
+            reply[WatchPullResult.stateKey] = state
+            reply[WatchPullResult.complicationKey] = complication
+            handler(reply)
+        }
+
+        func callAsFunction(complication data: Data?) {
+            handler(data.map { [WatchPullResult.complicationKey: $0] } ?? [:])
+        }
     }
 
     func session(_: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        // a pull from the watch's background refresh, with its activity sample; before the generic handling,
+        // which would log the payload
+        if message[WatchPullResult.requestKey] != nil {
+            let contact = receiveSamples(message, transport: .message) ?? Date()
+            let reply = WatchReplyHandler(replyHandler)
+            guard let manager else {
+                reply(complication: nil)
+                return
+            }
+            Task {
+                await reply(complication: manager.pulledComplication(contactAt: contact))
+            }
+            return
+        }
+        if (message["stateRequest"] as? Bool) ?? false {
+            let reply = WatchReplyHandler(replyHandler)
+            guard let manager else {
+                reply(state: nil, complication: nil)
+                return
+            }
+            let now = Date()
+            Task {
+                await reply(state: manager.requestedState(), complication: manager.pulledComplication(contactAt: now))
+            }
+            return
+        }
         guard let manager else { return }
         let msg = WatchMessage(message)
         let safeReplyHandler = WatchReplyHandler(replyHandler)

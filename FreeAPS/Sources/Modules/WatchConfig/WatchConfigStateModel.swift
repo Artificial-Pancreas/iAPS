@@ -25,15 +25,80 @@ enum AwConfig: String, JSON, CaseIterable, Identifiable, Codable {
     }
 }
 
+extension WatchDisplayItem {
+    var displayName: String {
+        switch self {
+        case .empty: return NSLocalizedString("None", comment: "")
+        case .heartRate: return AwConfig.HR.displayName
+        case .eventualBG: return AwConfig.BGTarget.displayName
+        case .steps: return AwConfig.steps.displayName
+        case .isf: return AwConfig.isf.displayName
+        case .override: return AwConfig.override.displayName
+        }
+    }
+}
+
 extension WatchConfig {
     final class StateModel: BaseStateModel<Provider> {
         @Injected() private var garmin: GarminManager!
+        @Injected() private var watchManager: WatchManager!
 
         @Published var devices: [CodableDevice] = []
         @Published var selectedAwConfig: AwConfig = .HR
         @Published var displayFatAndProteinOnWatch = false
         @Published var confirmBolusFaster = false
         @Published var profilesOrTempTargets = false
+
+        @Published var showChartOnWatch = WatchAppSettingsStore.showsChart() {
+            didSet {
+                guard showChartOnWatch != oldValue else { return }
+                WatchAppSettingsStore.setShowsChart(showChartOnWatch)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var secondDisplayOnWatch = WatchAppSettingsStore.secondDisplayItem() {
+            didSet {
+                guard secondDisplayOnWatch != oldValue else { return }
+                WatchAppSettingsStore.setSecondDisplayItem(secondDisplayOnWatch)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var showDeltaOnWatch = WatchAppSettingsStore.showsDelta() {
+            didSet {
+                guard showDeltaOnWatch != oldValue else { return }
+                WatchAppSettingsStore.setShowsDelta(showDeltaOnWatch)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var showEventualOnWatch = WatchAppSettingsStore.showsEventual() {
+            didSet {
+                guard showEventualOnWatch != oldValue else { return }
+                WatchAppSettingsStore.setShowsEventual(showEventualOnWatch)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var saveWorkoutsToHealth = WatchAppSettingsStore.savesWorkouts() {
+            didSet {
+                guard saveWorkoutsToHealth != oldValue else { return }
+                WatchAppSettingsStore.setSavesWorkouts(saveWorkoutsToHealth)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var complicationPushesEnabled = true {
+            didSet { ComplicationPushStore.setEnabled(complicationPushesEnabled) }
+        }
+
+        @Published private(set) var units: GlucoseUnits = .mmolL
 
         override func subscribe() async {
             subscribeSetting(\.displayFatAndProteinOnWatch, on: $displayFatAndProteinOnWatch) {
@@ -62,6 +127,9 @@ extension WatchConfig {
             )
 
             devices = garmin.devices
+
+            complicationPushesEnabled = ComplicationPushStore.isEnabled()
+            units = await settingsManager.settings.units
         }
 
         func selectGarminDevices() {

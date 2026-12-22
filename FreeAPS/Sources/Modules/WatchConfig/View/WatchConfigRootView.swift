@@ -14,6 +14,14 @@ extension WatchConfig {
         var body: some View {
             Form {
                 Section(header: Text("Apple Watch")) {
+                    Picker("Layout", selection: $state.showChartOnWatch) {
+                        Text("Classic").tag(false)
+                        Text("Chart").tag(true)
+                    }
+                    Toggle("Show delta", isOn: $state.showDeltaOnWatch)
+                    if state.showChartOnWatch {
+                        Toggle("Show eventual glucose", isOn: $state.showEventualOnWatch)
+                    }
                     Picker(
                         selection: $state.selectedAwConfig,
                         label: Text("Display on Watch")
@@ -22,15 +30,39 @@ extension WatchConfig {
                             Text(v.displayName).tag(v)
                         }
                     }
+                    if state.showChartOnWatch {
+                        Picker(selection: $state.secondDisplayOnWatch, label: Text("Second item under the chart")) {
+                            ForEach(WatchDisplayItem.allCases) { item in
+                                Text(item.displayName).tag(item)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Toggle("Save workouts to Health", isOn: $state.saveWorkoutsToHealth)
+                } footer: {
+                    Text("Workouts started in the watch app are saved to Health when they end. When off, no workout is saved.")
                 }
 
                 Toggle("Display Protein & Fat", isOn: $state.displayFatAndProteinOnWatch)
 
                 Toggle("Confirm Bolus Faster", isOn: $state.confirmBolusFaster)
 
+                Picker("Adjustment button", selection: $state.profilesOrTempTargets) {
+                    Text("Overrides").tag(false)
+                    Text("Temp Targets").tag(true)
+                }
+
                 Section {
-                    Toggle("Profile Overrides Button / Temp Targets Button", isOn: $state.profilesOrTempTargets)
-                } header: { Text("Display either Overrides or Temp Targets") }
+                    Toggle("Background updates", isOn: $state.complicationPushesEnabled)
+                } header: {
+                    Text("Complication")
+                } footer: {
+                    Text(
+                        "When off, the complication is updated only while the watch app is open. When on, an update is sent when the watch has gone 10 minutes without one, at most every 29 minutes, so the day's 50 last around the clock."
+                    )
+                }
 
                 Section(header: Text("Garmin Watch")) {
                     List {
