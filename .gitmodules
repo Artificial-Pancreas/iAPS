@@ -1,60 +1,60 @@
 [submodule "LoopKit"]
 	path = LoopKit
-	url = https://github.com/LoopKit/LoopKit.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/LoopKit.git
+	branch = loopkit-dev
 [submodule "LibreTransmitter"]
 	path = LibreTransmitter
-	url = https://github.com/LoopKit/LibreTransmitter.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/LibreTransmitter.git
+	branch = loopkit-dev
 [submodule "G7SensorKit"]
 	path = G7SensorKit
-	url = https://github.com/LoopKit/G7SensorKit.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/G7SensorKit.git
+	branch = loopkit-dev
 [submodule "CGMBLEKit"]
 	path = CGMBLEKit
-	url = https://github.com/LoopKit/CGMBLEKit.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/CGMBLEKit.git
+	branch = loopkit-dev
 [submodule "MinimedKit"]
 	path = MinimedKit
-	url = https://github.com/LoopKit/MinimedKit.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/MinimedKit.git
+	branch = loopkit-dev
 [submodule "dexcom-share-client-swift"]
 	path = dexcom-share-client-swift
-	url = https://github.com/LoopKit/dexcom-share-client-swift.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/dexcom-share-client-swift.git
+	branch = loopkit-dev
 [submodule "RileyLinkKit"]
 	path = RileyLinkKit
-	url = https://github.com/LoopKit/RileyLinkKit
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/RileyLinkKit
+	branch = loopkit-dev
 [submodule "TidepoolService"]
 	path = TidepoolService
-	url = https://github.com/LoopKit/TidepoolService.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/TidepoolService.git
+	branch = loopkit-dev
 [submodule "NightscoutRemoteCGM"]
 	path = NightscoutRemoteCGM
-	url = https://github.com/LoopKit/NightscoutRemoteCGM.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/NightscoutRemoteCGM.git
+	branch = loopkit-dev
 [submodule "DanaKit"]
 	path = DanaKit
-	url = https://github.com/bastiaanv/DanaKit
-	branch = loop-dev
+	url = https://github.com/Artificial-Pancreas/DanaKit
+	branch = loopkit-dev
 [submodule "MedtrumKit"]
 	path = MedtrumKit
-	url = https://github.com/yurique/MedtrumKit.git
-	branch = loopkit-dev-port
+	url = https://github.com/Artificial-Pancreas/MedtrumKit.git
+	branch = loopkit-dev
 [submodule "OmnipodKit"]
 	path = OmnipodKit
-	url = https://github.com/loopandlearn/OmnipodKit.git
-	branch = next-dev
+	url = https://github.com/Artificial-Pancreas/OmnipodKit
+	branch = loopkit-dev
 [submodule "EversenseKit"]
 	path = EversenseKit
-	url = https://github.com/LoopKit/EversenseKit.git
-	branch = dev
+	url = https://github.com/Artificial-Pancreas/EversenseKit
+	branch = loopkit-dev
 [submodule "RoundWhiteDiscKit"]
 	path = RoundWhiteDiscKit
-	url = https://github.com/airedev326/RoundWhiteDiscKit.git
+	url = https://github.com/Artificial-Pancreas/RoundWhiteDiscKit.git
 	branch = main
 [submodule "LibreLoop"]
 	path = LibreLoop
-	url = https://github.com/LoopKit/LibreLoop.git
-	branch = main
+	url = https://github.com/Artificial-Pancreas/LibreLoop.git
+	branch = loopkit-dev
