@@ -132,6 +132,7 @@ extension BasalProfileEditor {
                 total = Self.total(of: currentProfile())
                 syncInProgress = false
             }
+            validate()
             let previous = (
                 concentration: concentration,
                 rateValues: rateValues,
@@ -254,6 +255,15 @@ extension BasalProfileEditor {
             let sorted = uniq.sorted { $0.timeIndex < $1.timeIndex }
             sorted.first?.timeIndex = 0
             items = sorted
+        }
+
+        /// When the pickers of an entry close
+        func orderAfterEdit() {
+            let edited = currentProfile()
+            validate()
+            if currentProfile() != edited {
+                calcTotal()
+            }
         }
 
         private func updateSupportedBasalRates(_ pumpStatus: PumpDisplayStatus?) {

@@ -51,18 +51,24 @@ extension TargetsEditor {
             items.append(newItem)
         }
 
+        /// Puts the rows in order and returns them as the schedule to save
+        func orderedSchedule() -> [BGTargetEntry] {
+            validate()
+            return items.map { item in
+                let formatter = DateFormatter()
+                formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                formatter.dateFormat = "HH:mm:ss"
+                let date = Date(timeIntervalSince1970: timeValues[item.timeIndex])
+                let minutes = Int(date.timeIntervalSince1970 / 60)
+                let low = rateValues[item.lowIndex]
+                let high = low
+                return BGTargetEntry(low: low, high: high, start: formatter.string(from: date), offset: minutes)
+            }
+        }
+
         func save() {
+            let targets = orderedSchedule()
             Task {
-                let targets = items.map { item -> BGTargetEntry in
-                    let formatter = DateFormatter()
-                    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-                    formatter.dateFormat = "HH:mm:ss"
-                    let date = Date(timeIntervalSince1970: self.timeValues[item.timeIndex])
-                    let minutes = Int(date.timeIntervalSince1970 / 60)
-                    let low = self.rateValues[item.lowIndex]
-                    let high = low
-                    return BGTargetEntry(low: low, high: high, start: formatter.string(from: date), offset: minutes)
-                }
                 let settings = await settingsManager.settings
                 let profile = BGTargets(units: units, userPreferredUnits: settings.units, targets: targets)
                 await bgTargetsScheduleStorage.updateBgTargetsSchedule(profile)
@@ -72,9 +78,8 @@ extension TargetsEditor {
         func validate() {
             let uniq = Array(Set(items))
             let sorted = uniq.sorted { $0.timeIndex < $1.timeIndex }
-                .map { item -> Item in
-                    Item(lowIndex: item.lowIndex, highIndex: item.highIndex, timeIndex: item.timeIndex)
-                }
+            // the same items, so the rows keep their identity
+            sorted.forEach { $0.highIndex = $0.lowIndex }
             sorted.first?.timeIndex = 0
 
             items = sorted
