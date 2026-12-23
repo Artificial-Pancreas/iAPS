@@ -52,7 +52,18 @@ extension TargetsEditor {
             .environment(\.editMode, $editMode)
         }
 
-        private func pickers(for index: Int) -> some View {
+        /// Bound to the entry itself, not to its place in the list, which changes when the list is put in order
+        private func binding(_ item: Item, _ index: ReferenceWritableKeyPath<Item, Int>) -> Binding<Int> {
+            Binding(
+                get: { item[keyPath: index] },
+                set: {
+                    state.objectWillChange.send()
+                    item[keyPath: index] = $0
+                }
+            )
+        }
+
+        private func pickers(for item: Item) -> some View {
             GeometryReader { geometry in
                 VStack {
                     HStack {
@@ -60,7 +71,7 @@ extension TargetsEditor {
                         Text("Time").frame(width: geometry.size.width / 3)
                     }
                     HStack(spacing: 0) {
-                        Picker(selection: $state.items[index].lowIndex, label: EmptyView()) {
+                        Picker(selection: binding(item, \.lowIndex), label: EmptyView()) {
                             ForEach(Array(state.rateValues.enumerated()), id: \.offset) { i, rate in
                                 Text(
                                     self.rateFormatter.string(from: rate as NSNumber) ?? ""
@@ -69,7 +80,7 @@ extension TargetsEditor {
                         }
                         .frame(maxWidth: geometry.size.width / 3)
                         .clipped()
-                        Picker(selection: $state.items[index].timeIndex, label: EmptyView()) {
+                        Picker(selection: binding(item, \.timeIndex), label: EmptyView()) {
                             ForEach(Array(state.timeValues.enumerated()), id: \.offset) { i, time in
                                 Text(
                                     self.dateFormatter
@@ -82,12 +93,13 @@ extension TargetsEditor {
                     }
                 }
             }
+            .onDisappear { state.validate() }
         }
 
         private var list: some View {
             List {
-                ForEach(state.items.indexed(), id: \.1.id) { index, item in
-                    NavigationLink(destination: pickers(for: index)) {
+                ForEach(state.items) { item in
+                    NavigationLink(destination: pickers(for: item)) {
                         HStack {
                             Text(
                                 "\(rateFormatter.string(from: state.rateValues[item.lowIndex] as NSNumber) ?? "0")"
