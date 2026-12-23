@@ -2022,17 +2022,28 @@ final class GlucoseStatisticsCacheTests: XCTestCase {
     /// Each id keeps its row with the earliest actual date; rows without an id are left alone.
     func testDuplicateMealRows() {
         let t = Date(timeIntervalSince1970: 1_800_000_000)
-        let rows: [(id: String, actualDate: Date?)] = [
-            (id: "ns", actualDate: t.addingTimeInterval(.minutes(2))),
-            (id: "ns", actualDate: t),
-            (id: "local", actualDate: t),
-            (id: "", actualDate: t),
-            (id: "", actualDate: t),
-            (id: "ns", actualDate: nil),
-            (id: "ns", actualDate: t.addingTimeInterval(.minutes(1)))
+        let rows: [(id: String, actualDate: Date?, isSaved: Bool)] = [
+            (id: "ns", actualDate: t.addingTimeInterval(.minutes(2)), isSaved: true),
+            (id: "ns", actualDate: t, isSaved: true),
+            (id: "local", actualDate: t, isSaved: true),
+            (id: "", actualDate: t, isSaved: true),
+            (id: "", actualDate: t, isSaved: true),
+            (id: "ns", actualDate: nil, isSaved: true),
+            (id: "ns", actualDate: t.addingTimeInterval(.minutes(1)), isSaved: true)
         ]
         // no date sorts first in the store: that row stays
         XCTAssertEqual(CoreDataStorage.duplicateMealRows(rows), [0, 1, 6])
+
+        // a saved row stays, wherever an unsaved one of its id comes
+        let unsavedFirst: [(id: String, actualDate: Date?, isSaved: Bool)] = [
+            (id: "a", actualDate: t, isSaved: false),
+            (id: "a", actualDate: t.addingTimeInterval(.minutes(2)), isSaved: true),
+            (id: "a", actualDate: t.addingTimeInterval(.minutes(1)), isSaved: true),
+            (id: "a", actualDate: nil, isSaved: false),
+            (id: "b", actualDate: t.addingTimeInterval(.minutes(1)), isSaved: false),
+            (id: "b", actualDate: t, isSaved: false)
+        ]
+        XCTAssertEqual(CoreDataStorage.duplicateMealRows(unsavedFirst), [0, 1, 3, 4])
     }
 
     /// The deduplication deletes in chunks: all items, in order, none longer than the size.

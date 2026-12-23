@@ -258,3 +258,333 @@ enum MealStatsEngine {
         return MealPeriod(summary: summary, days: days, hours: hours, topHours: Array(topHours))
     }
 }
+
+// MARK: - Backfill
+
+/// A meal found in Nightscout or Apple Health, for the Meals rows only (the statistics): never a carbs entry.
+struct MealBackfillEntry: Sendable, Equatable {
+    /// the ids a row of it can have, the one a new row gets first
+    let ids: [String]
+    let date: Date
+    var createdAt: Date?
+    /// g
+    let carbs: Double
+    var fat: Double = 0
+    var protein: Double = 0
+    var fiber: Double = 0
+    var note: String?
+}
+
+/// A Meals row, as the backfill compares it.
+struct MealBackfillRow: Sendable, Equatable {
+    let id: String?
+    let actualDate: Date?
+    let carbs: Double
+    var fat: Double = 0
+    var protein: Double = 0
+    /// `savedToFile`
+    var isSaved = true
+}
+
+/// What a backfill writes.
+struct MealBackfillPlan: Sendable, Equatable {
+    /// an unsaved row that is marked saved
+    struct Promotion: Sendable, Equatable {
+        /// in the rows given
+        let row: Int
+        /// the entry's, for a row without a date
+        let date: Date
+    }
+
+    var inserts: [MealBackfillEntry] = []
+    var promotions: [Promotion] = []
+}
+
+/// What a backfill did.
+struct MealBackfillOutcome: Sendable, Equatable {
+    /// the meals the source has from the window's start up to now
+    let found: Int
+    /// the meals added (or marked saved), and the calendar days they are on
+    let added: Int
+    let days: Int
+}
+
+/// The backfill's reads of one source, mapped to meals (the tests fake the reads).
+struct MealBackfillReader: Sendable {
+    /// the meals of the interval, without carb equivalents; the ids are the Meals rows' (a row of an id: a meal)
+    let entries: @Sendable(DateInterval, Set<String>) async throws -> [MealBackfillEntry]
+
+    /// - Parameter page: one page of a query's treatments in the interval (both ends included), newest first
+    static func nightscout(
+        page: @escaping @Sendable(NightscoutMealQuery, DateInterval) async throws -> [NightscoutMealTreatment]
+    ) -> MealBackfillReader {
+        MealBackfillReader { interval, knownIDs in
+            var treatments: [NightscoutMealTreatment] = []
+            for query in NightscoutMealQuery.allCases {
+                let pages = await BaseNightscoutManager.fetchTreatmentPages(
+                    since: interval.start,
+                    until: interval.end,
+                    date: { $0.createdAt },
+                    key: { $0.pagingKey },
+                    page: { try await page(query, $0) },
+                    reached: { _ in }
+                )
+                // nothing of a partial fetch: a meal cut off from its carb equivalents would leave them as meals
+                if let error = pages.error {
+                    throw error
+                }
+                treatments += pages.entries
+            }
+            return MealBackfill.entries(nightscout: treatments, knownIDs: knownIDs)
+        }
+    }
+
+    static func health(
+        samples: @escaping @Sendable(DateInterval) async throws -> [HealthMealSample]
+    ) -> MealBackfillReader {
+        MealBackfillReader { interval, knownIDs in
+            MealBackfill.entries(health: try await samples(interval), knownIDs: knownIDs)
+        }
+    }
+}
+
+/// The meals backfill's rules, as pure functions: which records of a source are meals, and which of those the Meals rows
+/// lack.
+enum MealBackfill {
+    /// The source is read this much past both ends of the window: a meal and its carb equivalents are told apart
+    /// together, and they are up to half a day apart (the ones ahead dated in the future).
+    static let margin: TimeInterval = .hours(24)
+    /// Two entries less than this apart with the same amount are one meal.
+    static let sameMoment: TimeInterval = .minutes(1)
+    /// g
+    static let sameAmount = 0.05
+
+    // MARK: Which rows
+
+    /// The entries the rows lack, dated in the window. An entry is there already when a saved row has one of its ids, or
+    /// its moment and amount; an unsaved row of it is marked saved instead of adding one. Entries are matched among
+    /// themselves the same way. Rows are never changed otherwise.
+    static func plan(_ entries: [MealBackfillEntry], rows: [MealBackfillRow], window: DateInterval) -> MealBackfillPlan {
+        var plan = MealBackfillPlan()
+        var known = rows
+        var byID: [String: [Int]] = [:]
+        var byMinute: [Int: [Int]] = [:]
+        func index(_ row: MealBackfillRow, at position: Int, ids: [String]) {
+            for id in ids where !id.isEmpty {
+                byID[id, default: []].append(position)
+            }
+            if let date = row.actualDate {
+                byMinute[minute(date), default: []].append(position)
+            }
+        }
+        for (position, row) in rows.enumerated() {
+            index(row, at: position, ids: [row.id].compactMap { $0 })
+        }
+
+        for entry in inWindow(entries, window) {
+            let sameID = entry.ids.flatMap { byID[$0] ?? [] }
+            let around = minute(entry.date)
+            let sameMeal = (around - 1 ... around + 1)
+                .flatMap { byMinute[$0] ?? [] }
+                .filter { isSameMeal(entry, known[$0]) }
+            let matches = sameID + sameMeal
+            if let row = matches.first(where: { known[$0].isSaved }) ?? matches.first {
+                // a later copy of the entry can have another moment
+                for id in entry.ids where !id.isEmpty {
+                    byID[id, default: []].append(row)
+                }
+                guard !known[row].isSaved else { continue }
+                known[row].isSaved = true
+                plan.promotions.append(MealBackfillPlan.Promotion(row: row, date: entry.date))
+                continue
+            }
+            let row = MealBackfillRow(
+                id: entry.ids.first,
+                actualDate: entry.date,
+                carbs: entry.carbs,
+                fat: entry.fat,
+                protein: entry.protein
+            )
+            index(row, at: known.count, ids: entry.ids)
+            known.append(row)
+            plan.inserts.append(entry)
+        }
+        return plan
+    }
+
+    /// The entries with carbs, fat or protein dated in the window (both ends included), oldest -> newest.
+    static func inWindow(_ entries: [MealBackfillEntry], _ window: DateInterval) -> [MealBackfillEntry] {
+        entries
+            .filter { $0.date >= window.start && $0.date <= window.end }
+            .filter { $0.carbs > 0 || $0.fat > 0 || $0.protein > 0 }
+            .sorted { ($0.date, $0.ids.first ?? "") < ($1.date, $1.ids.first ?? "") }
+    }
+
+    private static func minute(_ date: Date) -> Int {
+        Int((date.timeIntervalSince1970 / sameMoment).rounded(.down))
+    }
+
+    /// The same moment and carbs; without carbs also the same fat and protein.
+    private static func isSameMeal(_ entry: MealBackfillEntry, _ row: MealBackfillRow) -> Bool {
+        guard let date = row.actualDate, abs(date.timeIntervalSince(entry.date)) < sameMoment else { return false }
+        guard abs(row.carbs - entry.carbs) < sameAmount else { return false }
+        return entry.carbs > 0
+            || (abs(row.fat - entry.fat) < sameAmount && abs(row.protein - entry.protein) < sameAmount)
+    }
+
+    // MARK: Which records are meals
+
+    /// A record of a source, before the carb equivalents are taken out.
+    struct Candidate: Sendable {
+        let entry: MealBackfillEntry
+        /// iAPS's created-at: a meal and its carb equivalents share it. nil: a meal of its own
+        let group: Date?
+        /// has nothing only a meal has (fat, protein, a note, another source than this phone)
+        let canBeEquivalent: Bool
+    }
+
+    /// Takes out the carb equivalents of fat and protein that iAPS writes as carb entries (`BaseCarbsStorage`): one
+    /// created-at for the meal and all of them, one amount, evenly spaced, the first one the delay after the meal, never
+    /// only one. In a created-at's group:
+    /// - with a sure meal (a known row's id, or not `canBeEquivalent`, or `parents` has the created-at: another
+    ///   uploader's meal), every other record is an equivalent
+    /// - else the earliest is the meal and the others its equivalents, unless it is one of them itself (a meal without
+    ///   carbs has only those): it has their amount, isn't at the created-at, and isn't out of their step
+    static func withoutEquivalents(
+        _ candidates: [Candidate],
+        knownIDs: Set<String>,
+        parents: [Date] = []
+    ) -> [MealBackfillEntry] {
+        func key(_ date: Date) -> Int { Int((date.timeIntervalSince1970 * 1000).rounded()) }
+        let parentKeys = Set(parents.map(key))
+        var meals = candidates.filter { $0.group == nil }.map(\.entry)
+        let groups = Dictionary(grouping: candidates.filter { $0.group != nil }) { key($0.group ?? $0.entry.date) }
+        for (groupKey, group) in groups {
+            let sure = group.filter { !$0.canBeEquivalent || !knownIDs.isDisjoint(with: $0.entry.ids) }
+            // a time read back from the carbs file can be a millisecond or two off
+            let hasParent = (groupKey - 2 ... groupKey + 2).contains(where: parentKeys.contains)
+            guard sure.isEmpty, !hasParent else {
+                meals += sure.map(\.entry)
+                continue
+            }
+            let sorted = group.map(\.entry).sorted { $0.date < $1.date }
+            guard let first = sorted.first, let createdAt = group.first?.group else { continue }
+            let others = Array(sorted.dropFirst())
+            let isEquivalent = others.isNotEmpty
+                && others.allSatisfy { abs($0.carbs - first.carbs) < sameAmount }
+                && abs(first.date.timeIntervalSince(createdAt)) > sameMoment
+                && !(isOneSplit(others) && !isOneSplit(sorted))
+            if !isEquivalent {
+                meals.append(first)
+            }
+        }
+        return meals
+    }
+
+    private static func isOneSplit(_ entries: [MealBackfillEntry]) -> Bool {
+        BaseCarbsStorage.isOneSplitShape(entries.map {
+            CarbsEntry(
+                id: nil, createdAt: $0.date, actualDate: $0.date, carbs: Decimal($0.carbs), fat: nil, protein: nil,
+                fiber: nil, note: nil, enteredBy: nil, isFPU: true
+            )
+        })
+    }
+
+    /// Nightscout's treatments as meals, any uploader's. Left out: deleted ones (`isValid` false), marked carb
+    /// equivalents (`isFPU`, `fpuID`) and iAPS's unmarked ones (`withoutEquivalents`), and older copies of an edited iAPS
+    /// meal (of one uploaded id the newest document stays). A row's id is iAPS's own for its uploads, else Nightscout's,
+    /// as the regular download has it.
+    static func entries(nightscout treatments: [NightscoutMealTreatment], knownIDs: Set<String>) -> [MealBackfillEntry] {
+        var seen = Set<String>()
+        let meals = treatments.filter { treatment in
+            seen.insert(treatment.pagingKey).inserted
+                && treatment.isValid != false
+                && treatment.isFPU != true
+                && (treatment.fpuID ?? "").isEmpty
+                && (treatment.carbs ?? 0) >= 0
+        }
+        var newest: [String: String] = [:]
+        for meal in meals where meal.isFromIAPS {
+            guard let uploadedID = meal.uploadedID, uploadedID.isNotEmpty else { continue }
+            newest[uploadedID] = Swift.max(newest[uploadedID] ?? "", meal.id ?? "")
+        }
+        let current = meals.filter { meal in
+            guard meal.isFromIAPS, let uploadedID = meal.uploadedID, let id = newest[uploadedID] else { return true }
+            return (meal.id ?? "") == id
+        }
+
+        let candidates = current.compactMap { meal -> Candidate? in
+            guard let date = meal.createdAt else { return nil }
+            let isOwn = meal.isFromIAPS
+            let ids = (isOwn ? [meal.uploadedID, meal.id] : [meal.id, meal.identifier, meal.uploadedID])
+                .compactMap { $0 }
+                .filter(\.isNotEmpty)
+            let fat = Swift.max(meal.fat ?? 0, 0)
+            let protein = Swift.max(meal.protein ?? 0, 0)
+            let note = [meal.foodType, meal.notes].compactMap { $0 }.first(where: \.isNotEmpty)
+            return Candidate(
+                entry: MealBackfillEntry(
+                    ids: ids,
+                    date: date,
+                    createdAt: meal.creationDate,
+                    carbs: meal.carbs ?? 0,
+                    fat: fat,
+                    protein: protein,
+                    fiber: Swift.max(meal.fiber ?? 0, 0),
+                    note: note
+                ),
+                group: isOwn ? meal.creationDate : nil,
+                // the equivalents are entered by "iAPS", whatever the meal's source
+                canBeEquivalent: meal.enteredBy == CarbsEntry.manual && fat == 0 && protein == 0 && note == nil
+            )
+        }
+        let parents = current.filter { !$0.isFromIAPS }.compactMap(\.createdAt)
+        return withoutEquivalents(candidates, knownIDs: knownIDs, parents: parents)
+    }
+
+    /// iAPS's own Health samples as meals: the carbs, with the fat and protein samples of the same entry. The released
+    /// versions write the created-at as the external id, for the meal and its carb equivalents alike
+    /// (`withoutEquivalents`), a meal without carbs as 0 g; this one writes the sample's own id there, and no
+    /// equivalents.
+    static func entries(health samples: [HealthMealSample], knownIDs: Set<String>) -> [MealBackfillEntry] {
+        func grams(_ kind: HealthMealSample.Kind) -> [String: HealthMealSample] {
+            Dictionary(samples.filter { $0.kind == kind }.map { ($0.entryID, $0) }) { first, _ in first }
+        }
+        let fats = grams(.fat)
+        let proteins = grams(.protein)
+        let carbs = samples.filter { $0.kind == .carbs }
+        var candidates = carbs.map { sample -> Candidate in
+            let fat = fats[sample.entryID]?.grams ?? 0
+            let protein = proteins[sample.entryID]?.grams ?? 0
+            let createdAt = sample.externalID.flatMap(HealthMealSample.createdAt)
+            return Candidate(
+                entry: MealBackfillEntry(
+                    ids: [sample.entryID],
+                    date: sample.date,
+                    createdAt: createdAt,
+                    carbs: sample.grams,
+                    fat: fat,
+                    protein: protein
+                ),
+                group: createdAt,
+                canBeEquivalent: fat == 0 && protein == 0 && sample.grams > 0
+            )
+        }
+        let withCarbs = Set(carbs.map(\.entryID))
+        for id in Set(fats.keys).union(proteins.keys).subtracting(withCarbs) {
+            guard let sample = fats[id] ?? proteins[id] else { continue }
+            candidates.append(Candidate(
+                entry: MealBackfillEntry(
+                    ids: [id],
+                    date: sample.date,
+                    carbs: 0,
+                    fat: fats[id]?.grams ?? 0,
+                    protein: proteins[id]?.grams ?? 0
+                ),
+                group: nil,
+                canBeEquivalent: false
+            ))
+        }
+        return withoutEquivalents(candidates, knownIDs: knownIDs)
+    }
+}
