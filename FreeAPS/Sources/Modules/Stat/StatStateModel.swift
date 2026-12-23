@@ -47,6 +47,8 @@ extension Stat {
         @Published private(set) var glucoseContent: ViewContent<GlucoseContent> = .loading(previous: nil)
         @Published private(set) var insulinContent: ViewContent<Insulin> = .loading(previous: nil)
         @Published private(set) var mealsContent: ViewContent<Meals> = .loading(previous: nil)
+        /// the Meals tab's "Missing days" card
+        @Published private(set) var mealBackfill = MealBackfillState()
         @Published private(set) var patchesContent: ViewContent<Patches> = .loading(previous: nil)
         /// the CGM topic's three views, formatted for `cgmPick` from `cgmResult`
         @Published private(set) var cgmContent: ViewContent<CGMReport> = .loading(previous: nil)
@@ -252,6 +254,8 @@ extension Stat {
             }
             refresh(showLoading: true)
             loadPatchTopicUnlessShown()
+            loadMealBackfillSources()
+            followMealBackfillUnderWay()
             observeForeground()
         }
 
@@ -354,6 +358,10 @@ extension Stat {
                 return
             }
             self.tab = tab
+            // the last backfill's result is for the visit it was made on
+            if mealBackfill.result != nil {
+                mealBackfill.result = nil
+            }
             resetSelections { selectEntering(tab) }
             refresh(showLoading: true)
         }
@@ -955,6 +963,59 @@ extension Stat {
             guard accepts(request) else { return }
             warning(.service, message, error: error, file: file, function: function, line: line)
             self[keyPath: content] = self[keyPath: content].keepingPrevious { $0[keyPath: shown] == request.period }
+        }
+
+        // MARK: - Meals backfill
+
+        private func loadMealBackfillSources() {
+            let provider = self.provider
+            Task { [weak self] in
+                let sources = await provider.mealBackfillSources()
+                self?.mealBackfill.sources = sources
+            }
+        }
+
+        /// Fills in the Meals tab's missing days from the source, one backfill at a time (`MealBackfillRunner`); it goes on
+        /// when the screen is closed. The rows added are read at once here, and by Home's meal card (`mealsChanged`).
+        func backfillMeals(from source: MealBackfillSource) {
+            guard mealBackfill.running == nil else { return }
+            let provider = self.provider
+            let appCoordinator = self.appCoordinator
+            follow(MealBackfillRunner.shared.start(source) {
+                do {
+                    let outcome = try await provider.backfillMeals(from: source)
+                    if outcome.added > 0 {
+                        appCoordinator?.sendMealsChanged()
+                    }
+                    return .init(added: outcome.added, message: MealBackfillState.message(outcome, source: source))
+                } catch {
+                    // the description only: a URL error's details have the Nightscout address
+                    warning(.service, "Statistics: the meals couldn't be filled in: \(error.localizedDescription)")
+                    return .init(added: 0, message: MealBackfillState.message(error, source: source))
+                }
+            })
+        }
+
+        /// The backfill started on the screen before this one, still under way.
+        private func followMealBackfillUnderWay() {
+            guard mealBackfill.running == nil, let run = MealBackfillRunner.shared.current else { return }
+            follow(run)
+        }
+
+        /// Shows the backfill running, then its result.
+        private func follow(_ run: MealBackfillRunner.Run) {
+            mealBackfill.running = run.source
+            mealBackfill.result = nil
+            Task { [weak self] in
+                let finished = await run.task.value
+                guard let self else { return }
+                self.mealBackfill.running = nil
+                self.mealBackfill.result = finished.message
+                // down: coming up reads (`wentDown`)
+                if finished.added > 0, !self.wentDown, self.tab == .meals {
+                    self.refresh(showLoading: false)
+                }
+            }
         }
 
         // MARK: - Patches

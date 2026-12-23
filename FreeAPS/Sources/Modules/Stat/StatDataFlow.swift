@@ -459,6 +459,98 @@ enum Stat {
         var isEmpty: Bool { meals.summary.isEmpty }
     }
 
+    /// Where the Meals tab's missing days are filled in from.
+    enum MealBackfillSource: CaseIterable, Identifiable, Sendable {
+        case nightscout
+        case health
+
+        var id: Self { self }
+
+        /// the button
+        var title: String {
+            switch self {
+            case .nightscout: return NSLocalizedString(
+                    "Fill in from Nightscout",
+                    comment: "Statistics Meals: adds the meals Nightscout has and the statistics lack"
+                )
+            case .health: return NSLocalizedString(
+                    "Fill in from Apple Health",
+                    comment: "Statistics Meals: adds the meals Apple Health has and the statistics lack"
+                )
+            }
+        }
+
+        /// while it runs
+        var progress: String {
+            switch self {
+            case .nightscout: return NSLocalizedString("Reading Nightscout…", comment: "Statistics Meals: a backfill running")
+            case .health: return NSLocalizedString("Reading Apple Health…", comment: "Statistics Meals: a backfill running")
+            }
+        }
+    }
+
+    /// The Meals tab's backfills: what is offered, the one running, the last one's result.
+    struct MealBackfillState: Equatable {
+        var sources: [MealBackfillSource] = []
+        var running: MealBackfillSource?
+        /// "Added 12 meals on 5 days", or why it failed
+        var result: String?
+
+        /// The card is shown: the period has complete days without entries (or no entry at all), or a backfill runs or
+        /// has a result.
+        func isShown(_ content: ViewContent<Meals>) -> Bool {
+            guard sources.isNotEmpty else { return false }
+            if running != nil || result != nil || content == .empty { return true }
+            return content.value?.hasDaysWithoutEntries ?? false
+        }
+
+        static func message(_ outcome: MealBackfillOutcome, source: MealBackfillSource) -> String {
+            guard outcome.added > 0 else {
+                // Health doesn't tell a denied read from no data
+                guard source == .health, outcome.found == 0 else {
+                    return NSLocalizedString("Nothing to add", comment: "Statistics Meals: a backfill found no missing meal")
+                }
+                return NSLocalizedString(
+                    "Nothing found. Check that iAPS may read carbohydrates, fat and protein in the Health app.",
+                    comment: "Statistics Meals: Apple Health has no meals of iAPS, or reading them isn't allowed"
+                )
+            }
+            if outcome.added == 1 {
+                return NSLocalizedString("Added 1 meal", comment: "Statistics Meals: a backfill's result")
+            }
+            if outcome.days == 1 {
+                return String(
+                    format: NSLocalizedString("Added %d meals on 1 day", comment: "Statistics Meals: a backfill's result"),
+                    outcome.added
+                )
+            }
+            return String(
+                format: NSLocalizedString("Added %1$d meals on %2$d days", comment: "Statistics Meals: a backfill's result"),
+                outcome.added,
+                outcome.days
+            )
+        }
+
+        static func message(_ error: Error, source: MealBackfillSource) -> String {
+            // these say it all
+            if let error = error as? MealBackfillError {
+                return error.localizedDescription
+            }
+            let format: String
+            switch source {
+            case .nightscout: format = NSLocalizedString(
+                    "Nightscout couldn't be read, nothing was added: %@",
+                    comment: "Statistics Meals: a backfill failed, with the reason"
+                )
+            case .health: format = NSLocalizedString(
+                    "Apple Health couldn't be read, nothing was added: %@",
+                    comment: "Statistics Meals: a backfill failed, with the reason"
+                )
+            }
+            return String(format: format, error.localizedDescription)
+        }
+    }
+
     /// What the Patches topic shows, computed off the main actor (`Provider.patches`): 7–90 d the sessions overlapping
     /// the period, each whole; Today the patch in use and the ones before it at its age (`PatchStatsEngine.previous`).
     struct PatchesResult: Equatable, Sendable {
@@ -916,6 +1008,12 @@ protocol StatProvider: Provider {
     /// the Meals tab: Today (and 24 h, shown as Today) is computed as 7 d; `factor` is the current
     /// `individualAdjustmentFactor` (the carb equivalents). Throws when the meals couldn't be read
     func meals(_ period: StatsPeriod, factor: Double) async throws -> Stat.MealsResult
+    /// where the Meals tab's missing days can be filled in from: Nightscout when configured, Apple Health on a device
+    /// that has it
+    func mealBackfillSources() async -> [Stat.MealBackfillSource]
+    /// Adds the Meals rows of the last 90 days, up to 24 hours ago, the source has and the store lacks. The statistics' rows only: no carbs
+    /// entry, nothing for the loop, no upload. Throws when the source couldn't be read (nothing is added then)
+    func backfillMeals(from source: Stat.MealBackfillSource) async throws -> MealBackfillOutcome
     /// The Patches topic's naming, nil without a session in the last 120 days (the topic isn't offered). Throws when
     /// the pump sessions couldn't be read
     func patchTopic(currentPlugin: String?) async throws -> PatchTopic?

@@ -40,6 +40,21 @@ enum StatsFixtures {
         return container
     }
 
+    /// The rows of each entity that has some.
+    static func rowCounts(_ container: NSPersistentContainer) async throws -> [String: Int] {
+        let names = container.managedObjectModel.entities.compactMap(\.name)
+        return try await container.performBackgroundTask { context in
+            var counts: [String: Int] = [:]
+            for name in names {
+                let count = try context.count(for: NSFetchRequest<NSManagedObject>(entityName: name))
+                if count > 0 {
+                    counts[name] = count
+                }
+            }
+            return counts
+        }
+    }
+
     /// The rows' covered time, as `CoreDataStorage.fetchCoverage` reads it.
     static func covered(_ rows: [PumpSessionValue]) -> [CoveredInterval] {
         CoreDataStorage.coverage(rows, from: .distantPast, to: .distantFuture)

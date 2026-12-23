@@ -1,4 +1,6 @@
+import CoreData
 @testable import FreeAPS
+import HealthKit
 import SwiftUI
 import XCTest
 
@@ -3690,5 +3692,566 @@ final class InsulinMealsTabsTests: XCTestCase {
         XCTAssertNil(selection.index(in: []))
         // the glucose Days tab's: today
         XCTAssertEqual(DailySelection().defaultIndex(dayCount: 7), 6)
+    }
+}
+
+/// The Meals tab's backfills: which records of Nightscout and Health are meals, which rows they add, and what is stored.
+final class MealBackfillTests: XCTestCase {
+    private let calendar = StatsFixtures.berlin
+    /// 2026-10-20 12:00
+    private let now = StatsFixtures.day0.addingTimeInterval(.hours(12))
+
+    /// the rules' tests' own, up to `now`
+    private var window: DateInterval { DateInterval(start: at(-90 * 1440), end: now) }
+
+    /// Minutes from `now`.
+    private func at(_ minutes: Double) -> Date { now.addingTimeInterval(.minutes(minutes)) }
+
+    private func entry(_ id: String, _ minutes: Double, _ carbs: Double, fat: Double = 0) -> MealBackfillEntry {
+        MealBackfillEntry(ids: [id], date: at(minutes), carbs: carbs, fat: fat)
+    }
+
+    private func row(_ id: String?, _ minutes: Double?, _ carbs: Double, saved: Bool = true) -> MealBackfillRow {
+        MealBackfillRow(id: id, actualDate: minutes.map(at), carbs: carbs, isSaved: saved)
+    }
+
+    /// An upload of iAPS: `_id` "ns-<id>", `created` its created-at.
+    private func upload(
+        _ id: String,
+        _ minutes: Double,
+        _ carbs: Double,
+        created: Double,
+        by enteredBy: String = "iAPS"
+    ) -> NightscoutMealTreatment {
+        var treatment = NightscoutMealTreatment(id: "ns-\(id)", createdAt: at(minutes), enteredBy: enteredBy, carbs: carbs)
+        treatment.uploadedID = id
+        treatment.creationDate = at(created)
+        return treatment
+    }
+
+    /// A Health carbs sample of a released version: `created` its created-at, the external id.
+    private func sample(_ id: String, _ minutes: Double, _ grams: Double, created: Double) -> HealthMealSample {
+        HealthMealSample(
+            kind: .carbs,
+            entryID: id,
+            externalID: "\(at(created))",
+            date: at(minutes),
+            grams: grams
+        )
+    }
+
+    /// The carb equivalents as iAPS makes them (`BaseCarbsStorage.carbEquivalents`), with the default settings: the
+    /// minutes and the amounts.
+    private func equivalents(fat: Decimal, protein: Decimal, from minutes: Double) -> [(minutes: Double, carbs: Double)] {
+        BaseCarbsStorage.carbEquivalents(
+            fat: fat,
+            protein: protein,
+            start: at(minutes),
+            createdAt: at(minutes),
+            fpu: FPUSettings(interval: 30, timeCap: 8, adjustment: 0.5, delay: 60)
+        ) { "e\($0)" }.map { entry in
+            ((entry.actualDate ?? now).timeIntervalSince(now) / 60, NSDecimalNumber(decimal: entry.carbs).doubleValue)
+        }
+    }
+
+    private func ids(_ entries: [MealBackfillEntry]) -> [String] {
+        entries.sorted { $0.date < $1.date }.compactMap(\.ids.first)
+    }
+
+    // MARK: - Which rows
+
+    func testAnEntryWithItsRowIsNotAdded() {
+        let rows = [row("a", -500, 40), row("b", -400, 20), row(nil, -300, 15)]
+        let plan = MealBackfill.plan(
+            [
+                // the row's own amount and time stay
+                entry("a", -100, 60),
+                // another id: the same minute and carbs
+                entry("x", -400.5, 20),
+                entry("y", -299.2, 15.02),
+                // Nightscout's id of a row
+                MealBackfillEntry(ids: ["local", "b"], date: at(-50), carbs: 5)
+            ],
+            rows: rows,
+            window: window
+        )
+        XCTAssertEqual(plan, MealBackfillPlan())
+    }
+
+    func testAMissingEntryIsAdded() {
+        let entries = [
+            entry("other carbs", -400, 25),
+            entry("a minute later", -399, 20),
+            entry("only fat", -300, 0, fat: 10),
+            entry("nothing", -200, 0)
+        ]
+        // the row at the fat's moment is a supplement: no carbs, no fat
+        let plan = MealBackfill.plan(entries, rows: [row("b", -400, 20), row("s", -300, 0)], window: window)
+        XCTAssertEqual(plan.inserts.map(\.ids), [["other carbs"], ["a minute later"], ["only fat"]])
+        XCTAssertEqual(plan.promotions, [])
+    }
+
+    func testAnUnsavedRowIsMarkedSaved() {
+        let rows = [
+            row("a", -400, 40, saved: false),
+            row("b", -300, 20, saved: false),
+            row("c", -200, 10, saved: false),
+            row("c2", -200, 10),
+            row("undated", nil, 5, saved: false)
+        ]
+        let plan = MealBackfill.plan(
+            [entry("a", -400, 40), entry("x", -300, 20), entry("c", -200, 10), entry("undated", -100, 5), entry("a", -400, 40)],
+            rows: rows,
+            window: window
+        )
+        XCTAssertEqual(plan.inserts, [])
+        // c has a saved row of its moment
+        XCTAssertEqual(plan.promotions.map(\.row), [0, 1, 4])
+        XCTAssertEqual(plan.promotions.last?.date, at(-100))
+    }
+
+    func testCopiesInOneSourceAreOneMeal() {
+        let plan = MealBackfill.plan(
+            [entry("a", -400, 40), entry("a", -350, 40), entry("copy", -400.1, 40)],
+            rows: [],
+            window: window
+        )
+        XCTAssertEqual(plan.inserts.count, 1)
+    }
+
+    /// The 90 days of the tab's longest period, without the last 24 hours (the carbs file's).
+    func testWindowAndFutureEntries() {
+        let window = Stat.Provider.mealBackfillWindow(now: now, calendar: calendar)
+        XCTAssertEqual(window.end, at(-1440))
+        XCTAssertEqual(window.start, calendar.date(byAdding: .day, value: -89, to: StatsFixtures.day0))
+        let first = window.start.timeIntervalSince(now) / 60
+        let entries = [
+            entry("before", first - 1, 10),
+            entry("first", first, 10),
+            entry("last", -1440, 10),
+            entry("in the carbs file", -1439, 10),
+            entry("future", 1, 10)
+        ]
+        XCTAssertEqual(MealBackfill.plan(entries, rows: [], window: window).inserts.map(\.ids), [["first"], ["last"]])
+    }
+
+    // MARK: - Carb equivalents
+
+    /// A meal and its equivalents, uploaded alike: the meal stays, with or without its row; a snack soon after it (its
+    /// own created-at) too, even of the equivalents' amount and in their step.
+    func testNightscoutEquivalentsAreLeftOut() {
+        let split = equivalents(fat: 20, protein: 30, from: -600)
+        XCTAssertGreaterThan(split.count, 2)
+        let amount = split[0].carbs
+        var treatments = [upload("meal", -600, 45, created: -600)]
+        treatments += split.enumerated().map { upload("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -600) }
+        treatments.append(upload("snack", -570, amount, created: -570))
+        XCTAssertEqual(ids(MealBackfill.entries(nightscout: treatments, knownIDs: [])), ["meal", "snack"])
+        XCTAssertEqual(ids(MealBackfill.entries(nightscout: treatments.reversed(), knownIDs: ["meal"])), ["meal", "snack"])
+
+        // entered for later, and for before
+        for time in [-560.0, -700] {
+            let moved = [upload("meal", time, 45, created: -600)] + equivalents(fat: 20, protein: 30, from: time).enumerated()
+                .map { upload("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -600) }
+            XCTAssertEqual(ids(MealBackfill.entries(nightscout: moved, knownIDs: [])), ["meal"])
+        }
+        // a meal of the equivalents' amount
+        let same = [upload("meal", -600, amount, created: -600)] + treatments.dropFirst()
+        XCTAssertEqual(ids(MealBackfill.entries(nightscout: same, knownIDs: [])), ["meal", "snack"])
+    }
+
+    /// A meal of only fat and protein has only equivalents there; so has another uploader's meal, split on this phone.
+    func testNightscoutEquivalentsWithoutTheirMeal() {
+        let split = equivalents(fat: 20, protein: 30, from: -600).enumerated().map {
+            upload("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -600)
+        }
+        XCTAssertEqual(MealBackfill.entries(nightscout: split, knownIDs: []), [])
+
+        // split again on every poll, at other amounts
+        let pile = split + [upload("again", -555, 7, created: -600), upload("more", -525, 7, created: -600)]
+        var parent = NightscoutMealTreatment(id: "parent", createdAt: at(-600), enteredBy: "Trio", carbs: 30)
+        parent.fat = 20
+        XCTAssertEqual(ids(MealBackfill.entries(nightscout: pile + [parent], knownIDs: [])), ["parent"])
+    }
+
+    func testNightscoutRecordsLeftOut() {
+        var deleted = NightscoutMealTreatment(id: "deleted", createdAt: at(-100), enteredBy: "AAPS", carbs: 10)
+        deleted.isValid = false
+        var marked = NightscoutMealTreatment(id: "marked", createdAt: at(-90), enteredBy: "Trio", carbs: 10)
+        marked.isFPU = true
+        var older = NightscoutMealTreatment(id: "older", createdAt: at(-80), enteredBy: "iAPS", carbs: 10)
+        older.fpuID = "f"
+        // an edited meal whose first upload stayed
+        var before = upload("edited", -70, 20, created: -70)
+        before.id = "1"
+        var after = upload("edited", -65, 25, created: -70)
+        after.id = "2"
+        let entries = MealBackfill.entries(nightscout: [deleted, marked, older, before, after, after], knownIDs: [])
+        XCTAssertEqual(entries.map(\.carbs), [25])
+        XCTAssertEqual(entries.first?.ids, ["edited", "2"])
+    }
+
+    func testNightscoutTreatmentIsReadLeniently() throws {
+        let json = """
+        [{"_id": "n1", "eventType": "Meal Bolus", "created_at": "2026-10-20T10:00:00.000+02:00", "carbs": "30",
+          "fat": "12", "protein": "", "notes": "Lunch", "enteredBy": "Mom"},
+         {"_id": "n2", "id": "local", "created_at": "2026-10-20T09:00:00.000Z", "creation_date": "2026-10-20T08:59:00.000Z",
+          "carbs": null, "fat": 8, "protein": 9, "foodType": "Cheese", "enteredBy": "iAPS"}]
+        """
+        let treatments = try JSONCoding.decoder.decode([NightscoutMealTreatment].self, from: Data(json.utf8))
+        let entries = MealBackfill.entries(nightscout: treatments, knownIDs: []).sorted { $0.date < $1.date }
+        XCTAssertEqual(entries, [
+            MealBackfillEntry(ids: ["n1"], date: at(-120), carbs: 30, fat: 12, note: "Lunch"),
+            MealBackfillEntry(
+                ids: ["local", "n2"], date: at(-60), createdAt: at(-61), carbs: 0, fat: 8, protein: 9, note: "Cheese"
+            )
+        ])
+    }
+
+    func testHealthEquivalentsAreLeftOut() {
+        let split = equivalents(fat: 20, protein: 30, from: -600).enumerated().map {
+            sample("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -600)
+        }
+        let snack = sample("snack", -570, split[0].grams, created: -570)
+        let meal = sample("meal", -600, 45, created: -600)
+        XCTAssertEqual(ids(MealBackfill.entries(health: split + [snack, meal], knownIDs: [])), ["meal", "snack"])
+        XCTAssertEqual(ids(MealBackfill.entries(health: split + [snack], knownIDs: [])), ["snack"])
+        // a meal without carbs, written as 0 g and entered for two hours before: nothing of it counts
+        let early = [sample("fat", -720, 0, created: -600)] + equivalents(fat: 20, protein: 30, from: -720).enumerated().map {
+            sample("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -600)
+        }
+        let entries = MealBackfill.entries(health: early, knownIDs: [])
+        XCTAssertEqual(MealBackfill.inWindow(entries, window), [])
+    }
+
+    /// This version's samples: the fat and protein with the carbs, equal amounts in even steps all meals.
+    func testHealthSamplesOfThisVersion() throws {
+        func carbs(_ id: String, _ minutes: Double, _ grams: Decimal, fat: Decimal? = nil) -> [HealthMealSample] {
+            HealthKitCarbs(id: id, date: at(minutes), carbs: grams, fat: fat, protein: fat).makeSamples()
+                .compactMap { HealthMealSample($0) }
+        }
+        let samples = carbs("a", -300, 10, fat: 7) + carbs("b", -270, 10) + carbs("c", -240, 10) + carbs("d", -210, 0, fat: 5)
+        XCTAssertEqual(samples.count, 7)
+        let entries = MealBackfill.entries(health: samples, knownIDs: []).sorted { $0.date < $1.date }
+        XCTAssertEqual(ids(entries), ["a", "b", "c", "d"])
+        XCTAssertEqual(entries.map(\.carbs), [10, 10, 10, 0])
+        XCTAssertEqual(entries.map(\.fat), [7, 0, 0, 5])
+        XCTAssertEqual(entries.map(\.protein), [7, 0, 0, 5])
+
+        // another app's
+        let type = try XCTUnwrap(HealthKitCarbs.carbType)
+        let foreign = HKQuantitySample(
+            type: type,
+            quantity: HKQuantity(unit: .gram(), doubleValue: 10),
+            start: now,
+            end: now,
+            metadata: [HKMetadataKeySyncIdentifier: "x", HKMetadataKeySyncVersion: 1]
+        )
+        XCTAssertNil(HealthMealSample(foreign))
+        XCTAssertNil(HealthMealSample.createdAt("6B29FC40-CA47-1067-B31D-00DD010662DA"))
+        XCTAssertEqual(HealthMealSample.createdAt("2026-10-20 10:00:00 +0000"), now)
+    }
+
+    // MARK: - Paging
+
+    /// Full pages, then a short one, several treatments sharing the borders' seconds: each once, none lost.
+    func testNightscoutPages() async throws {
+        let size = 50
+        let all = (0 ..< 230).map { index in
+            NightscoutMealTreatment(id: "m\(index)", createdAt: at(-Double(index / 4) * 10), enteredBy: "Mom", carbs: 10)
+        }
+        let requests = Requests()
+        let reader = MealBackfillReader.nightscout { query, interval in
+            await requests.add(query)
+            guard query == .carbs else { return [] }
+            return Array(all.filter { interval.start <= $0.createdAt! && $0.createdAt! <= interval.end }.prefix(size))
+        }
+        let entries = try await reader.entries(window, [])
+        XCTAssertEqual(entries.count, all.count)
+        XCTAssertEqual(Set(entries.compactMap(\.ids.first)), Set(all.compactMap(\.id)))
+        let count = await requests.all.filter { $0 == .carbs }.count
+        XCTAssertGreaterThan(count, 4)
+        let queries = await Set(requests.all)
+        XCTAssertEqual(queries, Set(NightscoutMealQuery.allCases))
+    }
+
+    private actor Requests {
+        private(set) var all: [NightscoutMealQuery] = []
+        func add(_ query: NightscoutMealQuery) { all.append(query) }
+    }
+
+    private struct PageFailure: Error {}
+
+    // MARK: - Stored
+
+    private struct StoredRow: Equatable {
+        let id: String?
+        let carbs: Double
+        let fat: Double
+        let isSaved: Bool
+        let micronutrients: Int
+    }
+
+    private func storedRows(_ container: NSPersistentContainer) async throws -> [StoredRow] {
+        try await container.performBackgroundTask { context in
+            let request = Meals.fetchRequest() as NSFetchRequest<Meals>
+            request.sortDescriptors = [NSSortDescriptor(key: "actualDate", ascending: true)]
+            return try context.fetch(request).map {
+                StoredRow(
+                    id: $0.id,
+                    carbs: $0.carbs?.doubleValue ?? 0,
+                    fat: $0.fat?.doubleValue ?? 0,
+                    isSaved: $0.savedToFile,
+                    micronutrients: $0.micronutrient?.count ?? 0
+                )
+            }
+        }
+    }
+
+    private func run(_ reader: MealBackfillReader, _ storage: CoreDataStorage) async throws -> MealBackfillOutcome {
+        try await Stat.Provider.backfillMeals(reader, storage: storage, now: now, calendar: calendar)
+    }
+
+    private func nightscout(_ treatments: [NightscoutMealTreatment]) -> MealBackfillReader {
+        .nightscout { query, interval in
+            guard query == .carbs else { return [] }
+            return treatments
+                .filter { interval.start <= $0.createdAt! && $0.createdAt! <= interval.end }
+                .sorted { $0.createdAt! > $1.createdAt! }
+        }
+    }
+
+    private func health(_ samples: [HealthMealSample]) -> MealBackfillReader {
+        .health { interval in samples.filter { interval.contains($0.date) } }
+    }
+
+    /// Four meals more than 24 hours ago (one with equivalents), one of today, one ahead, as Nightscout has them.
+    private var treatments: [NightscoutMealTreatment] {
+        [
+            upload("saved", -3500, 40, created: -3500),
+            upload("unsaved", -3000, 30, created: -3000),
+            upload("missing", -2900, 45, created: -2900),
+            upload("late", -1500, 12, created: -1500),
+            upload("today", -100, 12, created: -100),
+            upload("ahead", 60, 20, created: -5)
+        ] + equivalents(fat: 20, protein: 30, from: -2900).enumerated().map {
+            upload("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -2900)
+        }
+    }
+
+    /// The same as the released versions write them to Health.
+    private var samples: [HealthMealSample] {
+        treatments.map { treatment in
+            HealthMealSample(
+                kind: .carbs,
+                entryID: treatment.uploadedID!,
+                externalID: "\(treatment.creationDate!)",
+                date: treatment.createdAt!,
+                grams: treatment.carbs!
+            )
+        }
+    }
+
+    /// A store with a saved row (fat, a micronutrient) and an unsaved one.
+    private func store() async throws -> NSPersistentContainer {
+        let container = StatsFixtures.inMemoryContainer()
+        let saved = at(-3500)
+        let unsaved = at(-3000)
+        try await container.performBackgroundTask { context in
+            let meal = Meals(context: context)
+            meal.id = "saved"
+            meal.actualDate = saved
+            meal.carbs = NSDecimalNumber(value: 41)
+            meal.fat = NSDecimalNumber(value: 9)
+            meal.savedToFile = true
+            let nutrient = Micronutrient(context: context)
+            nutrient.id = UUID()
+            nutrient.type = MicroNutrient.iron.rawValue
+            nutrient.amount = NSDecimalNumber(value: 2)
+            nutrient.meal = meal
+            let other = Meals(context: context)
+            other.id = "unsaved"
+            other.actualDate = unsaved
+            other.carbs = NSDecimalNumber(value: 30)
+            other.fat = NSDecimalNumber(value: 6)
+            try context.save()
+        }
+        return container
+    }
+
+    private let filled: [StoredRow] = [
+        StoredRow(id: "saved", carbs: 41, fat: 9, isSaved: true, micronutrients: 1),
+        StoredRow(id: "unsaved", carbs: 30, fat: 6, isSaved: true, micronutrients: 0),
+        StoredRow(id: "missing", carbs: 45, fat: 0, isSaved: true, micronutrients: 0),
+        StoredRow(id: "late", carbs: 12, fat: 0, isSaved: true, micronutrients: 0)
+    ]
+
+    func testNightscoutBackfillStored() async throws {
+        let container = try await store()
+        let storage = CoreDataStorage(container: container)
+        let before = try await storage.fetchMealPoints(from: window.start, to: window.end)
+        XCTAssertEqual(before.map(\.carbs), [41])
+
+        let outcome = try await run(nightscout(treatments), storage)
+        XCTAssertEqual(outcome, MealBackfillOutcome(found: 5, added: 3, days: 2))
+        let rows = try await storedRows(container)
+        XCTAssertEqual(rows, filled)
+        let points = try await storage.fetchMealPoints(from: window.start, to: window.end)
+        XCTAssertEqual(points.map(\.carbs), [41, 30, 45, 12])
+        XCTAssertEqual(points.map(\.actualDate), [at(-3500), at(-3000), at(-2900), at(-1500)])
+        let counts = try await StatsFixtures.rowCounts(container)
+        XCTAssertEqual(counts, ["Meals": 4, "Micronutrient": 1])
+
+        // again: nothing
+        let again = try await run(nightscout(treatments), storage)
+        XCTAssertEqual(again, MealBackfillOutcome(found: 5, added: 0, days: 0))
+        let unchanged = try await storedRows(container)
+        XCTAssertEqual(unchanged, filled)
+    }
+
+    func testHealthBackfillStored() async throws {
+        let container = try await store()
+        let storage = CoreDataStorage(container: container)
+        let outcome = try await run(health(samples), storage)
+        XCTAssertEqual(outcome, MealBackfillOutcome(found: 5, added: 3, days: 2))
+        let rows = try await storedRows(container)
+        XCTAssertEqual(rows, filled)
+        let points = try await storage.fetchMealPoints(from: window.start, to: window.end)
+        XCTAssertEqual(points.map(\.carbs), [41, 30, 45, 12])
+        let counts = try await StatsFixtures.rowCounts(container)
+        XCTAssertEqual(counts, ["Meals": 4, "Micronutrient": 1])
+    }
+
+    func testBothBackfillsInEitherOrder() async throws {
+        for readers in [[nightscout(treatments), health(samples)], [health(samples), nightscout(treatments)]] {
+            let container = try await store()
+            let storage = CoreDataStorage(container: container)
+            var added: [Int] = []
+            for reader in readers {
+                added.append(try await run(reader, storage).added)
+            }
+            XCTAssertEqual(added, [3, 0])
+            let rows = try await storedRows(container)
+            XCTAssertEqual(rows, filled)
+        }
+    }
+
+    /// The last 24 hours' meals are in the carbs file, and History's edit of one takes its fat and protein from a Meals
+    /// row: none is added there, and none changed.
+    func testMealsOfTheCarbsFileAreLeftAlone() async throws {
+        let container = StatsFixtures.inMemoryContainer()
+        let date = at(-200)
+        try await container.performBackgroundTask { context in
+            let meal = Meals(context: context)
+            meal.id = "unsaved"
+            meal.actualDate = date
+            meal.carbs = NSDecimalNumber(value: 30)
+            try context.save()
+        }
+        let storage = CoreDataStorage(container: container)
+        let recent = [("watch", -1430.0), ("unsaved", -200.0), ("shortcut", -5.0)]
+        let readers = [
+            health(recent.map { sample($0.0, $0.1, 30, created: $0.1) }),
+            nightscout(recent.map { upload($0.0, $0.1, 30, created: $0.1) })
+        ]
+        for reader in readers {
+            let outcome = try await run(reader, storage)
+            XCTAssertEqual(outcome, MealBackfillOutcome(found: 3, added: 0, days: 0))
+        }
+        let rows = try await storedRows(container)
+        XCTAssertEqual(rows, [StoredRow(id: "unsaved", carbs: 30, fat: 0, isSaved: false, micronutrients: 0)])
+    }
+
+    /// One backfill at a time, whichever screen starts it: a second start gets the one under way.
+    @MainActor func testOneBackfillAtATime() async {
+        let runner = MealBackfillRunner()
+        XCTAssertNil(runner.current)
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var started: [Stat.MealBackfillSource] = []
+        let first = runner.start(.nightscout) {
+            started.append(.nightscout)
+            for await _ in gate {}
+            return .init(added: 2, message: "first")
+        }
+        await Task.yield()
+        XCTAssertEqual(runner.current?.source, .nightscout)
+        let second = runner.start(.health) {
+            started.append(.health)
+            return .init(added: 0, message: "second")
+        }
+        XCTAssertEqual(second.source, .nightscout)
+        open.finish()
+        let results = [await first.task.value, await second.task.value]
+        XCTAssertEqual(results.map(\.message), ["first", "first"])
+        XCTAssertNil(runner.current)
+
+        let third = await runner.start(.health) {
+            started.append(.health)
+            return .init(added: 0, message: "third")
+        }.task.value
+        XCTAssertEqual(third.message, "third")
+        XCTAssertEqual(started, [.nightscout, .health])
+        XCTAssertNil(runner.current)
+    }
+
+    /// A page that fails: nothing of the ones before is added.
+    func testAFailedFetchAddsNothing() async throws {
+        let container = StatsFixtures.inMemoryContainer()
+        let first = treatments
+        let reader = MealBackfillReader.nightscout { query, interval in
+            guard query == .carbs else { throw PageFailure() }
+            return first.filter { interval.start <= $0.createdAt! && $0.createdAt! <= interval.end }
+        }
+        do {
+            _ = try await run(reader, CoreDataStorage(container: container))
+            XCTFail("no error")
+        } catch {
+            XCTAssertTrue(error is PageFailure)
+        }
+        let counts = try await StatsFixtures.rowCounts(container)
+        XCTAssertEqual(counts, [:])
+    }
+
+    // MARK: - The card
+
+    func testBackfillMessages() {
+        typealias State = Stat.MealBackfillState
+        func text(_ found: Int, _ added: Int, _ days: Int, _ source: Stat.MealBackfillSource = .nightscout) -> String {
+            State.message(MealBackfillOutcome(found: found, added: added, days: days), source: source)
+        }
+        XCTAssertEqual(text(9, 7, 3), "Added 7 meals on 3 days")
+        XCTAssertEqual(text(9, 7, 1), "Added 7 meals on 1 day")
+        XCTAssertEqual(text(9, 1, 1), "Added 1 meal")
+        XCTAssertEqual(text(9, 0, 0), "Nothing to add")
+        XCTAssertEqual(text(9, 0, 0, .health), "Nothing to add")
+        XCTAssertEqual(text(0, 0, 0), "Nothing to add")
+        XCTAssertTrue(text(0, 0, 0, .health).hasPrefix("Nothing found."))
+        XCTAssertEqual(State.message(MealBackfillError.notReachable, source: .nightscout), "No internet connection")
+        XCTAssertTrue(State.message(PageFailure(), source: .nightscout).hasPrefix("Nightscout couldn't be read"))
+    }
+
+    /// Shown when days lack entries, not on Today, and while a backfill runs or has a result.
+    @MainActor func testBackfillCardIsShown() {
+        func meals(_ days: [Int], shown: StatsPeriod? = nil) -> Stat.ViewContent<Stat.Meals> {
+            let points = days.map { MealPoint(id: "d\($0)", actualDate: at(Double(-$0) * 1440), carbs: 10) }
+            return .loaded(Stat.Meals(Stat.Provider.mealsResult(
+                points, period: .days7, shown: shown, factor: 0.5, now: now, calendar: calendar
+            )))
+        }
+        var state = Stat.MealBackfillState()
+        XCTAssertFalse(state.isShown(.empty))
+        state.sources = [.health]
+        XCTAssertTrue(state.isShown(.empty))
+        XCTAssertFalse(state.isShown(.failed))
+        XCTAssertFalse(state.isShown(.loading(previous: nil)))
+        XCTAssertTrue(state.isShown(meals([1, 2])))
+        XCTAssertTrue(state.isShown(meals([0])))
+        XCTAssertFalse(state.isShown(meals([1, 2], shown: .today)))
+        XCTAssertFalse(state.isShown(meals(Array(1 ... 6))))
+        state.result = "Nothing to add"
+        XCTAssertTrue(state.isShown(meals(Array(1 ... 6))))
+        state.result = nil
+        state.running = .health
+        XCTAssertTrue(state.isShown(meals(Array(1 ... 6))))
     }
 }

@@ -11,6 +11,8 @@ protocol HealthKitManager: Sendable {
     func checkAvailabilitySaveBG() async -> Bool
     /// Requests user to give permissions on using HealthKit
     func requestPermission() async throws -> Bool
+    /// The meals backfill's read of the carbs, fat and protein iAPS wrote: asks for the read permission when it is read
+    func mealBackfillReader() async -> MealBackfillReader
 }
 
 actor BaseHealthKitManager: HealthKitManager, Injectable, LifetimeOwner, AppService {
@@ -144,6 +146,26 @@ actor BaseHealthKitManager: HealthKitManager, Injectable, LifetimeOwner, AppServ
                     continuation.resume(returning: status)
                 }
             }
+        }
+    }
+}
+
+extension BaseHealthKitManager {
+    func mealBackfillReader() async -> MealBackfillReader {
+        .health { [healthKitStore] interval in
+            guard HKHealthStore.isHealthDataAvailable() else { throw MealBackfillError.healthNotAvailable }
+            let types = Set(HealthKitCarbs.sampleTypes)
+            // a sheet only for types not asked for yet; what the user answers is never told
+            try await healthKitStore.requestAuthorization(toShare: [], read: types)
+            let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                HKQuery.predicateForSamples(withStart: interval.start, end: interval.end, options: .strictStartDate),
+                HealthMealSample.writtenByIAPS
+            ])
+            let query = HKSampleQueryDescriptor(
+                predicates: types.map { .quantitySample(type: $0, predicate: predicate) },
+                sortDescriptors: []
+            )
+            return try await query.result(for: healthKitStore).compactMap { HealthMealSample($0) }
         }
     }
 }

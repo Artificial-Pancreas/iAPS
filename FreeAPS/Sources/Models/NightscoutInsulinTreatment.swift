@@ -405,6 +405,108 @@ struct NightscoutSessionsInput: Sendable, Equatable {
     }
 }
 
+// MARK: - Meals
+
+/// One query of the meals backfill (`NightscoutAPI.fetchMealTreatments`), each paged on its own.
+enum NightscoutMealQuery: Sendable, CaseIterable {
+    /// `carbs > 0`, any eventType and uploader (the server casts `carbs` numerically, as `insulin`)
+    case carbs
+    /// `"Carb Correction"`: also the meals of only fat and protein, which have no `carbs`
+    case carbCorrections
+
+    var queryItems: [URLQueryItem] {
+        switch self {
+        case .carbs: [URLQueryItem(name: "find[carbs][$gt]", value: "0")]
+        case .carbCorrections: [URLQueryItem(name: "find[eventType]", value: "Carb Correction")]
+        }
+    }
+}
+
+/// A Nightscout treatment as the meals backfill reads it, leniently as `NightscoutInsulinTreatment`.
+struct NightscoutMealTreatment: Decodable, Sendable, Equatable {
+    /// `_id`
+    var id: String?
+    /// API v3's id
+    var identifier: String?
+    /// `id`: the local id iAPS uploads a meal with
+    var uploadedID: String?
+    var createdAt: Date?
+    /// iAPS: the entry's created-at, which a meal shares with its carb equivalents
+    var creationDate: Date?
+    var enteredBy: String?
+    /// g
+    var carbs: Double?
+    var fat: Double?
+    var protein: Double?
+    var fiber: Double?
+    /// iAPS: the note
+    var foodType: String?
+    var notes: String?
+    /// marks of a carb equivalent
+    var fpuID: String?
+    var isFPU: Bool?
+    /// AAPS (API v3): false for a deleted document
+    var isValid: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case id = "_id"
+        case identifier
+        case uploadedID = "id"
+        case createdAt = "created_at"
+        case date
+        case timestamp
+        case creationDate = "creation_date"
+        case enteredBy
+        case carbs
+        case fat
+        case protein
+        case fiber
+        case foodType
+        case notes
+        case fpuID
+        case isFPU
+        case isValid
+    }
+
+    init(id: String?, createdAt: Date?, enteredBy: String?, carbs: Double?) {
+        self.id = id
+        self.createdAt = createdAt
+        self.enteredBy = enteredBy
+        self.carbs = carbs
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.nightscoutString(.id)
+        identifier = container.nightscoutString(.identifier)
+        uploadedID = container.nightscoutString(.uploadedID)
+        createdAt = container.nightscoutDate(.createdAt) ?? container.nightscoutDate(.date) ??
+            container.nightscoutDate(.timestamp)
+        creationDate = container.nightscoutDate(.creationDate)
+        enteredBy = container.nightscoutString(.enteredBy)
+        carbs = container.nightscoutDouble(.carbs)
+        fat = container.nightscoutDouble(.fat)
+        protein = container.nightscoutDouble(.protein)
+        fiber = container.nightscoutDouble(.fiber)
+        foodType = container.nightscoutString(.foodType)
+        notes = container.nightscoutString(.notes)
+        fpuID = container.nightscoutString(.fpuID)
+        isFPU = container.nightscoutBool(.isFPU)
+        isValid = container.nightscoutBool(.isValid)
+    }
+
+    /// Uploaded by iAPS: entered on the phone, the Watch, by a shortcut or a remote command.
+    var isFromIAPS: Bool {
+        guard let enteredBy else { return false }
+        return enteredBy == CarbsEntry.remote || enteredBy.contains(CarbsEntry.manual)
+    }
+
+    /// What the pager deduplicates by: the document's id, else (never from Nightscout) the time and amount.
+    var pagingKey: String {
+        id ?? identifier ?? "\(createdAt?.timeIntervalSince1970 ?? 0)|\(carbs ?? 0)"
+    }
+}
+
 // MARK: - Lenient reading
 
 extension KeyedDecodingContainer {
