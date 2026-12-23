@@ -381,6 +381,10 @@ struct ProfileCaseGenerator {
         p.enableSMB_high_bg_target = rng.pick("110 140 99.5")
         p.threshold_setting = rng.pick("65 60 70 80.5")
         p.updateInterval = rng.pick("20 10")
+        // drawn from a copy: every other value stays the one of its seed
+        var added = rng
+        p.maxMealAbsorptionTime = added.pick("6 6 6 3 12 4.5 8 0 2.99 20")
+        p.cobApplyCurrentDeviation = added.chance(0.5)
         return p
     }
 

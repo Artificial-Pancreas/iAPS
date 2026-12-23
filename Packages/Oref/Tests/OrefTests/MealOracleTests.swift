@@ -405,14 +405,19 @@
             return times.indices.contains { index in times[..<index].contains { abs($0 - times[index]) < 2000 } }
         }
 
-        /// Grams in the 6 h window, of the entries not dropped as under 2 s from an earlier one in the list.
+        /// How long an entry counts, milliseconds: 3 to 12 hours, 6 unless set.
+        static func absorptionTime(_ input: MealCase) -> Double {
+            min(12, max(3, input.profile.maxMealAbsorptionTime ?? 6)) * 3_600_000
+        }
+
+        /// Grams in the window, of the entries not dropped as under 2 s from an earlier one in the list.
         static func carbsInWindow(_ input: MealCase) -> Decimal {
             let now = milliseconds(input.clock)
             var kept: [Double] = []
             var total: Decimal = 0
             for entry in carbEntries(input) where !kept.contains(where: { abs($0 - entry.time) < 2000 }) {
                 kept.append(entry.time)
-                if entry.time > now - 6 * 3_600_000, entry.time <= now { total += entry.carbs }
+                if entry.time > now - absorptionTime(input), entry.time <= now { total += entry.carbs }
             }
             return total
         }
@@ -424,7 +429,8 @@
             }
             let now = milliseconds(input.clock)
             let entries = carbEntries(input)
-            let inWindow = entries.filter { $0.time > now - 6 * 3_600_000 && $0.time <= now }
+            let absorptionTime = absorptionTime(input)
+            let inWindow = entries.filter { $0.time > now - absorptionTime && $0.time <= now }
 
             // carbs
             reach("noCarbs", input.profile.iaps.noCarbs && input.carbs.contains { $0.carbs >= 1 })
@@ -434,8 +440,18 @@
             reach("carb entry ahead of the clock", entries.contains { $0.time > now })
             reach("carb entry at the clock", entries.contains { $0.time == now })
             let windowStart = now - 6 * 3_600_000
-            reach("carb entry 6 h before the clock", entries.contains { $0.time <= windowStart && $0.time >= windowStart - 1 })
-            reach("carb entry 1 ms inside 6 h", entries.contains { $0.time > windowStart && $0.time <= windowStart + 2 })
+            reach("carb entry counted past 6 h", inWindow.contains { $0.time <= windowStart })
+            reach("carb entry left out within 6 h", entries.contains { $0.time > windowStart && $0.time <= now - absorptionTime })
+            reach("absorption time under 3 h", (input.profile.maxMealAbsorptionTime ?? 6) < 3)
+            reach("absorption time over 12 h", (input.profile.maxMealAbsorptionTime ?? 6) > 12)
+            reach(
+                "carb entry 6 h before the clock",
+                absorptionTime == 6 * 3_600_000 && entries.contains { $0.time <= windowStart && $0.time >= windowStart - 1 }
+            )
+            reach(
+                "carb entry 1 ms inside 6 h",
+                absorptionTime == 6 * 3_600_000 && entries.contains { $0.time > windowStart && $0.time <= windowStart + 2 }
+            )
             reach("carb entry older than 6 h", entries.contains { $0.time < now - 6 * 3_600_000 })
             reach("carbs under 1 g", input.carbs.contains { $0.carbs > 0 && $0.carbs < 1 })
             reach("carbs of 0 g", input.carbs.contains { $0.carbs == 0 })
@@ -488,6 +504,16 @@
             }
             reach("ISF changes within 6 h", Set(sensitivities).count > 1)
 
+            let ratios = ProfileLookup.CarbRatioSchedule(IAPSAlgorithm.mealSettings(profile: input.profile).carbRatioSchedule)
+            let inEffect = (0 ... 12).map { step in
+                ratios.ratio(
+                    atMinutesOfDay: LocalClock(now: input.clock.addingTimeInterval(-Double(step) * 1800), timeZone: timeZone)
+                        .minutesOfDay
+                )
+            }
+            reach("carb ratio changes within 6 h", !inWindow.isEmpty && Set(inEffect.compactMap { $0 }).count > 1)
+            reach("no usable carb ratio in the schedule", !inWindow.isEmpty && inEffect.contains(nil))
+
             // insulin
             let history = input.pumpHistory
             reach("temp basals", history.contains { $0.type == .tempBasal })
@@ -526,6 +552,11 @@
                 reach("no current deviation", result.currentDeviation == nil)
                 reach("no deviations", result.allDeviations.isEmpty)
                 reach("deviations", result.allDeviations.count >= 3)
+                reach(
+                    "current deviation over the least absorption, not applied",
+                    profile.cobApplyCurrentDeviation == false && !inWindow.isEmpty
+                        && (result.currentDeviation ?? 0) / 2 > profile.min5mCarbImpact
+                )
                 reach("bolus wizard carbs", result.bwFound)
                 reach("journal carbs", result.journalCarbs > 0)
             }
@@ -535,7 +566,9 @@
         static let pathNames = [
             "noCarbs", "no carb entry in the window", "one carb entry in the window", "several carb entries in the window",
             "carb entry ahead of the clock", "carb entry at the clock", "carb entry 6 h before the clock",
-            "carb entry 1 ms inside 6 h", "carb entry older than 6 h", "carbs under 1 g", "carbs of 0 g", "fractional carbs",
+            "carb entry counted past 6 h", "carb entry left out within 6 h", "absorption time under 3 h",
+            "absorption time over 12 h", "carb entry 1 ms inside 6 h", "carb entry older than 6 h", "carbs under 1 g",
+            "carbs of 0 g", "fractional carbs",
             "carb entry without actualDate", "carb entry eaten before it was created", "fat and protein equivalents",
             "carb entries under 2 s apart", "carb entries of one instant", "carb entries exactly 2 s apart",
             "carb entries not in creation order", "temporary carbs", "temporary carbs of 0 g",
@@ -543,11 +576,13 @@
             "readings under 2 minutes apart", "readings out of order", "newest reading ahead of the clock",
             "newest reading over 45 minutes old", "newest reading an error code", "error code among the readings",
             "reading of 39", "manual reading", "calibration record", "readings across a DST change", "ISF changes within 6 h",
+            "carb ratio changes within 6 h", "no usable carb ratio in the schedule",
             "temp basals", "meal boluses", "suspensions, suspend_zeros_iob on", "exercise ratio", "override scales basal",
             "empty profile schedule", "pump schedule other than the profile's", "bolus wizard record", "journal carb record",
             "script error: carb ratio", "script error: pump schedule", "script error: profile schedule", "slopes NaN",
             "carbs on board", "carbs on board held at maxCOB", "older carbs left out of the total", "no current deviation",
-            "no deviations", "deviations", "bolus wizard carbs", "journal carbs"
+            "no deviations", "deviations", "bolus wizard carbs", "journal carbs",
+            "current deviation over the least absorption, not applied"
         ]
 
         /// The generated cases of all zones reach every path of the survey, the bundle's answers included.

@@ -201,7 +201,7 @@
                 schedule.contains { $0.minutes <= 0 }
             }
             if !startsAtMidnight(input.previousAutotuneResult.basalProfile) {
-                causes["previous basal schedule not from midnight"] = "N[k].i"
+                causes["previous basal schedule not from midnight"] = "U[k].i"
             }
             if !input.pumpProfile.basalProfile.isEmpty, !startsAtMidnight(input.pumpProfile.basalProfile) {
                 causes["pump basal schedule not from midnight"] = "z[k].i"
@@ -361,7 +361,7 @@
                 reach("script error: no readings", reason.contains("JSON Parse error"))
                 reach("script error: carb ratios out of bounds", reason.contains("CSFGlucoseData"))
                 reach("script error: profile basal schedule", reason.contains("bad basal schedule"))
-                reach("script error: previous schedule not from midnight", reason.contains("N[k].i"))
+                reach("script error: previous schedule not from midnight", reason.contains("U[k].i"))
             case .noResult:
                 reach("no result: basal rate under the minimum", log.badBasal)
             case .undecodable:

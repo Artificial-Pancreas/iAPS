@@ -81,6 +81,38 @@ import Testing
         }
     }
 
+    // MARK: Carb ratio
+
+    /// Sorted by offset, entries of one offset in the schedule's order; the first whose span holds the time.
+    @Test(arguments: [
+        (0, 10), (659, 10), (660, 12.5), (1199, 12.5), (1200, 8), (1439, 8)
+    ] as [(Int, Double)]) func carbRatioAtMinutesOfDay(minutes: Int, expected: Double) {
+        let schedule = ProfileLookup.CarbRatioSchedule([
+            Oref0.CarbRatioScheduleEntry(minutes: 660, ratio: 9),
+            Oref0.CarbRatioScheduleEntry(minutes: 0, ratio: 10),
+            Oref0.CarbRatioScheduleEntry(minutes: 1200, ratio: 8),
+            Oref0.CarbRatioScheduleEntry(minutes: 660, ratio: 12.5)
+        ])
+        #expect(schedule.ratio(atMinutesOfDay: minutes) == expected)
+    }
+
+    /// No ratio of a schedule that is empty or does not start at midnight, nor of an entry under 0.1; the
+    /// other entries have theirs.
+    @Test func carbRatioWithoutAUsableEntry() {
+        func ratio(_ entries: [(Int, Double)]) -> Double? {
+            ProfileLookup.CarbRatioSchedule(entries.map { Oref0.CarbRatioScheduleEntry(minutes: $0.0, ratio: $0.1) })
+                .ratio(atMinutesOfDay: 720)
+        }
+        #expect(ratio([]) == nil)
+        #expect(ratio([(30, 10)]) == nil)
+        for unusable in [0, -5, 0.05, .nan] {
+            #expect(ratio([(0, unusable)]) == nil)
+            #expect(ratio([(0, unusable), (660, 12.5)]) == 12.5)
+            #expect(ratio([(0, 10), (660, unusable)]) == nil)
+        }
+        #expect(ratio([(0, 0.1)]) == 0.1)
+    }
+
     // MARK: Meals
 
     static func at(_ minutesAgo: Double, plus milliseconds: Double = 0) -> Date {
@@ -129,6 +161,17 @@ import Testing
     }
 
     // MARK: Absorption
+
+    /// Whole milliseconds of 3 to 12 hours; 6 hours without a number.
+    @Test(arguments: [
+        (nil, 21_600_000), (.nan, 21_600_000), (6, 21_600_000), (3, 10_800_000), (12, 43_200_000), (4.5, 16_200_000),
+        (3.3, 11_880_000), (2.99, 10_800_000), (0, 10_800_000), (-.infinity, 10_800_000), (12.01, 43_200_000),
+        (100, 43_200_000), (.infinity, 43_200_000)
+    ] as [(Double?, Double)]) func maxMealAbsorptionMilliseconds(hours: Double?, expected: Double) {
+        var settings = Self.settings
+        settings.maxMealAbsorptionTime = hours
+        #expect(settings.maxMealAbsorptionMilliseconds == expected)
+    }
 
     static let settings = Oref0.MealSettings(
         insulin: Oref0.IOBSettings(

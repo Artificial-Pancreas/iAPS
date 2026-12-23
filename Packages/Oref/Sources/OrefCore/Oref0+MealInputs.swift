@@ -5,7 +5,7 @@ public extension Oref0 {
     struct MealSettings: Equatable, Sendable {
         /// The insulin of the pump history, worked out as `iob` does.
         public var insulin: IOBSettings
-        /// g/U.
+        /// The current one, g/U: stands in where `carbRatioSchedule` has no usable ratio.
         public var carbRatio: Double
         /// mg/dL per 5 minutes: the least a carb entry is taken to be absorbing.
         public var min5mCarbImpact: Double
@@ -13,19 +13,39 @@ public extension Oref0 {
         public var maxCOB: Double
         /// In the schedule's order, not sorted.
         public var sensitivities: [SensitivityScheduleEntry]
+        /// Hours a carb entry counts in the carbs on board: held to 3...12; nil or NaN for 6.
+        public var maxMealAbsorptionTime: Double?
+        /// Whether half of the current deviation is the least each bucket after a meal absorbs.
+        public var applyCurrentDeviation: Bool
+        /// The carb ratios of the day, in the schedule's order, not sorted.
+        public var carbRatioSchedule: [CarbRatioScheduleEntry]
 
         public init(
             insulin: IOBSettings,
             carbRatio: Double,
             min5mCarbImpact: Double,
             maxCOB: Double,
-            sensitivities: [SensitivityScheduleEntry]
+            sensitivities: [SensitivityScheduleEntry],
+            maxMealAbsorptionTime: Double? = nil,
+            applyCurrentDeviation: Bool = true,
+            carbRatioSchedule: [CarbRatioScheduleEntry] = []
         ) {
             self.insulin = insulin
             self.carbRatio = carbRatio
             self.min5mCarbImpact = min5mCarbImpact
             self.maxCOB = maxCOB
             self.sensitivities = sensitivities
+            self.maxMealAbsorptionTime = maxMealAbsorptionTime
+            self.applyCurrentDeviation = applyCurrentDeviation
+            self.carbRatioSchedule = carbRatioSchedule
+        }
+
+        /// `maxMealAbsorptionTime` as the calculation uses it, in whole milliseconds.
+        var maxMealAbsorptionMilliseconds: Double {
+            var hours = maxMealAbsorptionTime ?? 6
+            if hours.isNaN { hours = 6 }
+            hours = min(12, max(3, hours))
+            return (hours * 60 * 60 * 1000).roundHalfUpSigned
         }
     }
 
@@ -39,6 +59,19 @@ public extension Oref0 {
         public init(minutes: Int, sensitivity: Double) {
             self.minutes = minutes
             self.sensitivity = sensitivity
+        }
+    }
+
+    /// A carb ratio, from its start until the next entry's.
+    struct CarbRatioScheduleEntry: Equatable, Sendable {
+        /// Start, minutes of the day.
+        public var minutes: Int
+        /// g/U.
+        public var ratio: Double
+
+        public init(minutes: Int, ratio: Double) {
+            self.minutes = minutes
+            self.ratio = ratio
         }
     }
 

@@ -91,6 +91,7 @@ import Testing
             highTemptargetRaisesSensitivity: true, lowTemptargetLowersSensitivity: true,
             sensitivityRaisesTarget: true, resistanceLowersTarget: true, exerciseMode: true,
             halfBasalExerciseTarget: 140, maxCOB: 90, skipNeutralTemps: true, min5mCarbimpact: 3,
+            maxMealAbsorptionTime: 20, cobApplyCurrentDeviation: false,
             autotuneISFAdjustmentFraction: 0.5, remainingCarbsFraction: 0.75, remainingCarbsCap: 60,
             enableUAM: true, enableSMBWithCOB: true, enableSMBWithTemptarget: true, enableSMBAlways: true,
             enableSMBAfterCarbs: true, allowSMBWithHighTemptarget: true, maxSMBBasalMinutes: 60,
@@ -118,6 +119,8 @@ import Testing
         #expect(profile.maxCOB == 90)
         #expect(profile.skipNeutralTemps)
         #expect(profile.min5mCarbImpact == 3)
+        #expect(profile.maxMealAbsorptionTime == 20) // held to its range by the meal calculation
+        #expect(profile.cobApplyCurrentDeviation == false)
         #expect(profile.autotuneISFAdjustmentFraction == 0.5)
         #expect(profile.remainingCarbsFraction == 0.75)
         #expect(profile.remainingCarbsCap == 60)
@@ -543,7 +546,8 @@ import Testing
             ("currentBasalSafetyMultiplier", \.currentBasalSafetyMultiplier), ("autosensMax", \.autosensMax),
             ("autosensMin", \.autosensMin), ("smbDeliveryRatio", \.smbDeliveryRatio),
             ("halfBasalExerciseTarget", \.halfBasalExerciseTarget), ("maxCOB", \.maxCOB),
-            ("min5mCarbimpact", \.min5mCarbimpact), ("autotuneISFAdjustmentFraction", \.autotuneISFAdjustmentFraction),
+            ("min5mCarbimpact", \.min5mCarbimpact), ("maxMealAbsorptionTime", \.maxMealAbsorptionTime),
+            ("autotuneISFAdjustmentFraction", \.autotuneISFAdjustmentFraction),
             ("remainingCarbsFraction", \.remainingCarbsFraction), ("remainingCarbsCap", \.remainingCarbsCap),
             ("maxSMBBasalMinutes", \.maxSMBBasalMinutes), ("maxUAMSMBBasalMinutes", \.maxUAMSMBBasalMinutes),
             ("smbInterval", \.smbInterval), ("bolusIncrement", \.bolusIncrement), ("insulinPeakTime", \.insulinPeakTime),
@@ -598,8 +602,8 @@ import Testing
     }
 
     @Test func preferencesListCoversEveryConvertedPreference() {
-        // 12 other inputs + the 24 preferences `makeProfile` converts to `Double`
-        #expect(Self.decimalInputs.count == 12 + 24)
+        // 12 other inputs + the 25 preferences `makeProfile` converts to `Double`
+        #expect(Self.decimalInputs.count == 12 + 25)
         #expect(Set(Self.decimalInputs.map(\.field)).count == Self.decimalInputs.count)
     }
 

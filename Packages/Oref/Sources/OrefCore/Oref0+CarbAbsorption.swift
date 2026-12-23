@@ -42,8 +42,13 @@ extension Oref0 {
         /// Insulin activity by instant: the buckets of the passes share most of their instants.
         private var insulin: InsulinOnBoard
         private let sensitivities: ProfileLookup.Sensitivities
-        private let carbRatio: Double
+        private let carbRatios: ProfileLookup.CarbRatioSchedule
+        /// Where the schedule has no usable ratio.
+        private let currentCarbRatio: Double
         private let min5mCarbImpact: Double
+        /// Hours after a meal whose readings count for it.
+        private let maxAbsorptionHours: Double
+        private let applyCurrentDeviation: Bool
         private var wallClock: WallClockMinutes
 
         /// `history` is the insulin of the pump history up to the meal's clock, without a zero temp ahead.
@@ -53,8 +58,11 @@ extension Oref0 {
             values = readings.map(\.glucose)
             insulin = InsulinOnBoard(history: history, settings: settings.insulin)
             sensitivities = ProfileLookup.Sensitivities(settings.sensitivities)
-            carbRatio = settings.carbRatio
+            carbRatios = ProfileLookup.CarbRatioSchedule(settings.carbRatioSchedule)
+            currentCarbRatio = settings.carbRatio
             min5mCarbImpact = settings.min5mCarbImpact
+            maxAbsorptionHours = settings.maxMealAbsorptionMilliseconds / (60 * 60 * 1000)
+            applyCurrentDeviation = settings.applyCurrentDeviation
             wallClock = WallClockMinutes(timeZone: timeZone)
         }
 
@@ -67,9 +75,10 @@ extension Oref0 {
         }
 
         /// The readings in buckets, newest first: the newest reading whatever it is, then the readings of up to
-        /// 6 h after `mealTime` (and one before it) and, with a `ciTime`, of the 45 minutes before that. A gap
-        /// of more than 8 minutes is filled at 5-minute steps back from the reading before it (240 minutes at
-        /// the most); a reading under 2 minutes from the one before it is averaged into the last bucket.
+        /// the maximum absorption time after `mealTime` (and one before it) and, with a `ciTime`, of the 45
+        /// minutes before that. A gap of more than 8 minutes is filled at 5-minute steps back from the reading
+        /// before it (240 minutes at the most); a reading under 2 minutes from the one before it is averaged
+        /// into the last bucket.
         ///
         /// Throws `MealError.noGlucose`.
         mutating func buckets(mealTime: Double, ciTime: Double) throws -> [Bucket] {
@@ -86,7 +95,7 @@ extension Oref0 {
                 let time = dates[index]
                 guard let value = values[index], Self.isValid(value) else { continue }
                 let hoursAfterMeal = (time - mealTime) / (60 * 60 * 1000)
-                if hoursAfterMeal > 6 || foundPreMealReading { continue }
+                if hoursAfterMeal > maxAbsorptionHours || foundPreMealReading { continue }
                 if hoursAfterMeal < 0 { foundPreMealReading = true }
                 // NaN without a `ciTime`: nothing left out
                 let ciAge = (ciTime - time) / (45 * 60 * 1000)
@@ -130,7 +139,8 @@ extension Oref0 {
             )
             for index in 0 ..< max(0, buckets.count - 3) {
                 let time = buckets[index].date
-                let sensitivity = try sensitivities.sensitivity(atMinutesOfDay: wallClock.minutesOfDay(atMilliseconds: time))
+                let minutesOfDay = wallClock.minutesOfDay(atMilliseconds: time)
+                let sensitivity = try sensitivities.sensitivity(atMinutesOfDay: minutesOfDay)
                 guard let value = glucose(of: buckets[index]) else { throw MealError.readingWithoutValue }
                 let later = glucose(of: buckets[index + 3]) ?? .nan
                 if value < 39 || later < 39 { continue }
@@ -159,10 +169,12 @@ extension Oref0 {
                 }
 
                 if time > mealTime {
-                    // oref0: NaN without a current deviation, and so are the carbs absorbed then
-                    let impact = Double.propagatingMax(
-                        Double.propagatingMax(deviation, (pass.currentDeviation ?? .nan) / 2), min5mCarbImpact
-                    )
+                    var impact = Double.propagatingMax(deviation, min5mCarbImpact)
+                    if applyCurrentDeviation {
+                        // oref0: NaN without a current deviation, and so are the carbs absorbed then
+                        impact = Double.propagatingMax(impact, (pass.currentDeviation ?? .nan) / 2)
+                    }
+                    let carbRatio = carbRatios.ratio(atMinutesOfDay: minutesOfDay) ?? currentCarbRatio
                     pass.carbsAbsorbed += impact * carbRatio / sensitivity
                 }
             }

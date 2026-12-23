@@ -17,6 +17,10 @@ public struct Profile: Codable, Sendable {
     public var maxCOB: Double = 0
     public var skipNeutralTemps: Bool = false
     public var min5mCarbImpact: Double = 0
+    /// Hours a carb entry counts in COB; nil for the default (6).
+    public var maxMealAbsorptionTime: Double?
+    /// Half of the current deviation is the least each 5 minutes since a carb entry absorb; nil for true.
+    public var cobApplyCurrentDeviation: Bool?
     public var autotuneISFAdjustmentFraction: Double = 0
     public var remainingCarbsFraction: Double = 0
     public var remainingCarbsCap: Double = 0
@@ -93,6 +97,8 @@ public struct Profile: Codable, Sendable {
         maxCOB: Double = 0,
         skipNeutralTemps: Bool = false,
         min5mCarbImpact: Double = 0,
+        maxMealAbsorptionTime: Double? = nil,
+        cobApplyCurrentDeviation: Bool? = nil,
         autotuneISFAdjustmentFraction: Double = 0,
         remainingCarbsFraction: Double = 0,
         remainingCarbsCap: Double = 0,
@@ -167,6 +173,8 @@ public struct Profile: Codable, Sendable {
         self.maxCOB = maxCOB
         self.skipNeutralTemps = skipNeutralTemps
         self.min5mCarbImpact = min5mCarbImpact
+        self.maxMealAbsorptionTime = maxMealAbsorptionTime
+        self.cobApplyCurrentDeviation = cobApplyCurrentDeviation
         self.autotuneISFAdjustmentFraction = autotuneISFAdjustmentFraction
         self.remainingCarbsFraction = remainingCarbsFraction
         self.remainingCarbsCap = remainingCarbsCap
@@ -245,6 +253,8 @@ extension Profile {
         case maxCOB
         case skipNeutralTemps = "skip_neutral_temps"
         case min5mCarbImpact = "min_5m_carbimpact"
+        case maxMealAbsorptionTime = "max_meal_absorption_time"
+        case cobApplyCurrentDeviation = "cob_apply_current_deviation"
         case autotuneISFAdjustmentFraction = "autotune_isf_adjustmentFraction"
         case remainingCarbsFraction
         case remainingCarbsCap

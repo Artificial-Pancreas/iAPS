@@ -1,11 +1,11 @@
 import Foundation
 
 public extension Oref0 {
-    /// Carbs on board (oref0 `lib/meal/index.js`, `total.js`): the carbs of the last 6 h, how much of them is
-    /// still to absorb, and the deviations of the last 45 minutes.
+    /// Carbs on board (oref0 `lib/meal/index.js`, `total.js`): the carbs of the maximum absorption time (6 h
+    /// unless set), how much of them is still to absorb, and the deviations of the last 45 minutes.
     ///
     /// The meals are those of `mealTreatments`; `carbs` are read in their order, which decides only which
-    /// of two entries under 2 s apart counts. Each meal of the 6 h up to the clock (the clock included), at
+    /// of two entries under 2 s apart counts. Each meal of that time up to the clock (the clock included), at
     /// least 1 g, newest first, adds its carbs and is absorbed from its time on, through the glucose readings
     /// (`CarbAbsorption`). The oldest meals that do not raise the carbs on board are left out of the carbs
     /// counted. The carbs on board are held at `maxCOB`, and are 0 without a current deviation.
@@ -45,7 +45,7 @@ public extension Oref0 {
         var enteredToRemove = 0.0
         var bolusWizardToRemove = 0.0
         var journalToRemove = 0.0
-        let windowStart = now - 6 * 60 * 60 * 1000
+        let windowStart = now - settings.maxMealAbsorptionMilliseconds
         for treatment in treatments where treatment.time > windowStart && treatment.time <= now {
             guard let carbs = treatment.carbs, carbs >= 1 else { continue }
             switch treatment.source {

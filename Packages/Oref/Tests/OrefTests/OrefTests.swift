@@ -167,6 +167,7 @@ private let preferencesJSON = """
   "resistance_lowers_target": false, "adv_target_adjustments": false, "exercise_mode": false,
   "half_basal_exercise_target": 160, "maxCOB": 120, "wide_bg_target_range": false,
   "skip_neutral_temps": false, "unsuspend_if_no_temp": false, "min_5m_carbimpact": 8,
+  "max_meal_absorption_time": 7.5, "cob_apply_current_deviation": false,
   "autotune_isf_adjustmentFraction": 1, "remainingCarbsFraction": 1, "remainingCarbsCap": 90,
   "enableUAM": true, "A52_risk_enable": false, "enableSMB_with_COB": true,
   "enableSMB_with_temptarget": false, "enableSMB_always": true, "enableSMB_after_carbs": false,
@@ -378,7 +379,7 @@ private let orefSettingsKeys: Set<String> = [
         preferences.timestamp = Date(timeIntervalSince1970: 1_800_000_000)
         let keys = try AppJSON.keys(preferences)
         #expect(keys == Set(try #require(AppJSON.object(preferencesJSON).allKeys as? [String])))
-        #expect(keys.count == 50)
+        #expect(keys.count == 52)
         #expect(!keys.contains("timestamp"))
         #expect(try AppJSON.decoder.decode(Preferences.self, from: AppJSON.encoder.encode(preferences)).timestamp == nil)
     }
@@ -390,6 +391,8 @@ private let orefSettingsKeys: Set<String> = [
         StrictJSON.expectEqual(object["half_basal_exercise_target"], 160)
         StrictJSON.expectEqual(object["rewind_resets_autosens"], true)
         StrictJSON.expectEqual(object["updateInterval"], 20)
+        StrictJSON.expectEqual(object["max_meal_absorption_time"], 6)
+        StrictJSON.expectEqual(object["cob_apply_current_deviation"], true)
     }
 
     @Test func everyKeyIsRequired() throws {
@@ -397,6 +400,41 @@ private let orefSettingsKeys: Set<String> = [
         object.removeObject(forKey: "updateInterval")
         let data = try JSONSerialization.data(withJSONObject: object)
         #expect(throws: DecodingError.self) { try AppJSON.decoder.decode(Preferences.self, from: data) }
+    }
+
+    /// The keys of settings added since, with their defaults.
+    private static var addedKeys: [String: NSObject] {
+        ["max_meal_absorption_time": NSNumber(value: 6), "cob_apply_current_deviation": NSNumber(value: true)]
+    }
+
+    /// Preferences saved without the added keys keep every other value and have the defaults for those.
+    @Test func preferencesWithoutTheAddedKeysHaveTheirDefaults() throws {
+        let saved = try AppJSON.object(preferencesJSON).mutableCopy() as! NSMutableDictionary
+        let expected = saved.mutableCopy() as! NSMutableDictionary
+        for (key, value) in Self.addedKeys {
+            saved.removeObject(forKey: key)
+            expected[key] = value
+        }
+        let decoded = try AppJSON.decoder.decode(Preferences.self, from: JSONSerialization.data(withJSONObject: saved))
+        #expect(try AppJSON.object(decoded) == expected)
+    }
+
+    /// Each key alone changed from the default changes that key alone.
+    @Test func everyKeyIsDecodedIntoItsOwnSetting() throws {
+        let defaults = try AppJSON.object(Preferences())
+        for case let key as String in defaults.allKeys {
+            let changed = defaults.mutableCopy() as! NSMutableDictionary
+            if key == "curve" {
+                changed[key] = "bilinear"
+            } else {
+                let value = try #require(defaults[key] as? NSNumber)
+                let isBool = CFGetTypeID(value) == CFBooleanGetTypeID()
+                changed[key] = isBool ? NSNumber(value: !value.boolValue) : NSNumber(value: value.intValue + 7)
+            }
+            let data = try JSONSerialization.data(withJSONObject: changed)
+            let decoded = try AppJSON.object(AppJSON.decoder.decode(Preferences.self, from: data))
+            #expect(decoded == changed, "\(key)")
+        }
     }
 }
 

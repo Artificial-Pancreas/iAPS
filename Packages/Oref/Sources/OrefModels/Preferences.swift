@@ -20,6 +20,10 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var skipNeutralTemps: Bool = false
     public var unsuspendIfNoTemp: Bool = false
     public var min5mCarbimpact: Decimal = 8
+    /// Hours a carb entry counts in COB; the meal calculation holds it to 3...12.
+    public var maxMealAbsorptionTime: Decimal = 6
+    /// Half of the current deviation is the least each 5 minutes since a carb entry absorb.
+    public var cobApplyCurrentDeviation: Bool = true
     public var autotuneISFAdjustmentFraction: Decimal = 1.0
     public var remainingCarbsFraction: Decimal = 1.0
     public var remainingCarbsCap: Decimal = 90
@@ -73,6 +77,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         skipNeutralTemps: Bool = false,
         unsuspendIfNoTemp: Bool = false,
         min5mCarbimpact: Decimal = 8,
+        maxMealAbsorptionTime: Decimal = 6,
+        cobApplyCurrentDeviation: Bool = true,
         autotuneISFAdjustmentFraction: Decimal = 1.0,
         remainingCarbsFraction: Decimal = 1.0,
         remainingCarbsCap: Decimal = 90,
@@ -125,6 +131,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         self.skipNeutralTemps = skipNeutralTemps
         self.unsuspendIfNoTemp = unsuspendIfNoTemp
         self.min5mCarbimpact = min5mCarbimpact
+        self.maxMealAbsorptionTime = maxMealAbsorptionTime
+        self.cobApplyCurrentDeviation = cobApplyCurrentDeviation
         self.autotuneISFAdjustmentFraction = autotuneISFAdjustmentFraction
         self.remainingCarbsFraction = remainingCarbsFraction
         self.remainingCarbsCap = remainingCarbsCap
@@ -181,6 +189,8 @@ extension Preferences {
         case skipNeutralTemps = "skip_neutral_temps"
         case unsuspendIfNoTemp = "unsuspend_if_no_temp"
         case min5mCarbimpact = "min_5m_carbimpact"
+        case maxMealAbsorptionTime = "max_meal_absorption_time"
+        case cobApplyCurrentDeviation = "cob_apply_current_deviation"
         case autotuneISFAdjustmentFraction = "autotune_isf_adjustmentFraction"
         case remainingCarbsFraction
         case remainingCarbsCap
@@ -212,6 +222,64 @@ extension Preferences {
         case enableSMB_high_bg_target
         case threshold_setting
         case updateInterval
+    }
+
+    /// Every key is required, except those of settings added since: preferences saved without them have the defaults.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        maxIOB = try container.decode(Decimal.self, forKey: .maxIOB)
+        maxDailySafetyMultiplier = try container.decode(Decimal.self, forKey: .maxDailySafetyMultiplier)
+        currentBasalSafetyMultiplier = try container.decode(Decimal.self, forKey: .currentBasalSafetyMultiplier)
+        autosensMax = try container.decode(Decimal.self, forKey: .autosensMax)
+        autosensMin = try container.decode(Decimal.self, forKey: .autosensMin)
+        smbDeliveryRatio = try container.decode(Decimal.self, forKey: .smbDeliveryRatio)
+        rewindResetsAutosens = try container.decode(Bool.self, forKey: .rewindResetsAutosens)
+        highTemptargetRaisesSensitivity = try container.decode(Bool.self, forKey: .highTemptargetRaisesSensitivity)
+        lowTemptargetLowersSensitivity = try container.decode(Bool.self, forKey: .lowTemptargetLowersSensitivity)
+        sensitivityRaisesTarget = try container.decode(Bool.self, forKey: .sensitivityRaisesTarget)
+        resistanceLowersTarget = try container.decode(Bool.self, forKey: .resistanceLowersTarget)
+        advTargetAdjustments = try container.decode(Bool.self, forKey: .advTargetAdjustments)
+        exerciseMode = try container.decode(Bool.self, forKey: .exerciseMode)
+        halfBasalExerciseTarget = try container.decode(Decimal.self, forKey: .halfBasalExerciseTarget)
+        maxCOB = try container.decode(Decimal.self, forKey: .maxCOB)
+        wideBGTargetRange = try container.decode(Bool.self, forKey: .wideBGTargetRange)
+        skipNeutralTemps = try container.decode(Bool.self, forKey: .skipNeutralTemps)
+        unsuspendIfNoTemp = try container.decode(Bool.self, forKey: .unsuspendIfNoTemp)
+        min5mCarbimpact = try container.decode(Decimal.self, forKey: .min5mCarbimpact)
+        maxMealAbsorptionTime = try container.decodeIfPresent(Decimal.self, forKey: .maxMealAbsorptionTime) ?? 6
+        cobApplyCurrentDeviation = try container.decodeIfPresent(Bool.self, forKey: .cobApplyCurrentDeviation) ?? true
+        autotuneISFAdjustmentFraction = try container.decode(Decimal.self, forKey: .autotuneISFAdjustmentFraction)
+        remainingCarbsFraction = try container.decode(Decimal.self, forKey: .remainingCarbsFraction)
+        remainingCarbsCap = try container.decode(Decimal.self, forKey: .remainingCarbsCap)
+        enableUAM = try container.decode(Bool.self, forKey: .enableUAM)
+        a52RiskEnable = try container.decode(Bool.self, forKey: .a52RiskEnable)
+        enableSMBWithCOB = try container.decode(Bool.self, forKey: .enableSMBWithCOB)
+        enableSMBWithTemptarget = try container.decode(Bool.self, forKey: .enableSMBWithTemptarget)
+        enableSMBAlways = try container.decode(Bool.self, forKey: .enableSMBAlways)
+        enableSMBAfterCarbs = try container.decode(Bool.self, forKey: .enableSMBAfterCarbs)
+        allowSMBWithHighTemptarget = try container.decode(Bool.self, forKey: .allowSMBWithHighTemptarget)
+        maxSMBBasalMinutes = try container.decode(Decimal.self, forKey: .maxSMBBasalMinutes)
+        maxUAMSMBBasalMinutes = try container.decode(Decimal.self, forKey: .maxUAMSMBBasalMinutes)
+        smbInterval = try container.decode(Decimal.self, forKey: .smbInterval)
+        bolusIncrement = try container.decode(Decimal.self, forKey: .bolusIncrement)
+        curve = try container.decode(InsulinCurve.self, forKey: .curve)
+        useCustomPeakTime = try container.decode(Bool.self, forKey: .useCustomPeakTime)
+        insulinPeakTime = try container.decode(Decimal.self, forKey: .insulinPeakTime)
+        carbsReqThreshold = try container.decode(Decimal.self, forKey: .carbsReqThreshold)
+        noisyCGMTargetMultiplier = try container.decode(Decimal.self, forKey: .noisyCGMTargetMultiplier)
+        suspendZerosIOB = try container.decode(Bool.self, forKey: .suspendZerosIOB)
+        maxDeltaBGthreshold = try container.decode(Decimal.self, forKey: .maxDeltaBGthreshold)
+        adjustmentFactor = try container.decode(Decimal.self, forKey: .adjustmentFactor)
+        sigmoid = try container.decode(Bool.self, forKey: .sigmoid)
+        enableDynamicCR = try container.decode(Bool.self, forKey: .enableDynamicCR)
+        useNewFormula = try container.decode(Bool.self, forKey: .useNewFormula)
+        useWeightedAverage = try container.decode(Bool.self, forKey: .useWeightedAverage)
+        weightPercentage = try container.decode(Decimal.self, forKey: .weightPercentage)
+        enableSMB_high_bg = try container.decode(Bool.self, forKey: .enableSMB_high_bg)
+        enableSMB_high_bg_target = try container.decode(Decimal.self, forKey: .enableSMB_high_bg_target)
+        threshold_setting = try container.decode(Decimal.self, forKey: .threshold_setting)
+        updateInterval = try container.decode(Decimal.self, forKey: .updateInterval)
     }
 }
 
