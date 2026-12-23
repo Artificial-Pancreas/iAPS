@@ -63,7 +63,18 @@ extension BasalProfileEditor {
             .environment(\.editMode, $editMode)
         }
 
-        private func pickers(for index: Int) -> some View {
+        /// Bound to the entry itself, not to its place in the list, which changes when the list is put in order
+        private func binding(_ item: Item, _ index: ReferenceWritableKeyPath<Item, Int>) -> Binding<Int> {
+            Binding(
+                get: { item[keyPath: index] },
+                set: {
+                    state.objectWillChange.send()
+                    item[keyPath: index] = $0
+                }
+            )
+        }
+
+        private func pickers(for item: Item) -> some View {
             GeometryReader { geometry in
                 VStack {
                     HStack {
@@ -71,7 +82,7 @@ extension BasalProfileEditor {
                         Text("Time").frame(width: geometry.size.width / 2)
                     }
                     HStack(spacing: 0) {
-                        Picker(selection: $state.items[index].rateIndex, label: EmptyView()) {
+                        Picker(selection: binding(item, \.rateIndex), label: EmptyView()) {
                             ForEach(0 ..< state.rateValues.count, id: \.self) { i in
                                 Text(
                                     (
@@ -81,11 +92,11 @@ extension BasalProfileEditor {
                                 ).tag(i)
                             }
                         }
-                        .onChange(of: state.items[index].rateIndex) { state.calcTotal() }
+                        .onChange(of: item.rateIndex) { state.calcTotal() }
                         .frame(maxWidth: geometry.size.width / 2)
                         .clipped()
 
-                        Picker(selection: $state.items[index].timeIndex, label: EmptyView()) {
+                        Picker(selection: binding(item, \.timeIndex), label: EmptyView()) {
                             ForEach(0 ..< state.timeValues.count, id: \.self) { i in
                                 Text(
                                     self.dateFormatter
@@ -96,18 +107,19 @@ extension BasalProfileEditor {
                                 ).tag(i)
                             }
                         }
-                        .onChange(of: state.items[index].timeIndex) { state.calcTotal() }
+                        .onChange(of: item.timeIndex) { state.calcTotal() }
                         .frame(maxWidth: geometry.size.width / 2)
                         .clipped()
                     }
                 }
             }
+            .onDisappear { state.orderAfterEdit() }
         }
 
         private var list: some View {
             List {
-                ForEach(state.items.indexed(), id: \.1.id) { index, item in
-                    NavigationLink(destination: pickers(for: index)) {
+                ForEach(state.items) { item in
+                    NavigationLink(destination: pickers(for: item)) {
                         HStack {
                             Text("Rate").foregroundColor(.secondary)
                             Text(

@@ -309,7 +309,7 @@ final class BasalScheduleTests: XCTestCase {
 
     @MainActor func testEditorRefusesAProfileThatIsNotAValidSchedule() async throws {
         let state = try await editor()
-        state.items = [BasalProfileEditor.Item(rateIndex: 3, timeIndex: 2)] // starts at 01:00
+        state.items = []
         var synced = false
         await state.syncProfile(newConcentration: nil) { _, _ in
             synced = true
@@ -318,5 +318,123 @@ final class BasalScheduleTests: XCTestCase {
         XCTAssertFalse(synced)
         XCTAssertNotNil(state.saveError)
         XCTAssertFalse(state.saved)
+    }
+
+    /// 00:00 and 06:00, then an entry added at the end and moved to 03:00
+    @MainActor private func editorWithAnEntryMovedEarlier() async throws -> BasalProfileEditor.StateModel {
+        let state = try await editor()
+        state.items.append(BasalProfileEditor.Item(rateIndex: 5, timeIndex: 12))
+        state.add()
+        let added = try XCTUnwrap(state.items.last)
+        added.rateIndex = 7
+        added.timeIndex = 6
+        state.calcTotal()
+        return state
+    }
+
+    @MainActor func testAnEntryMovedEarlierIsPutInOrderWhenItsPickersClose() async throws {
+        let state = try await editorWithAnEntryMovedEarlier()
+        state.orderAfterEdit()
+        XCTAssertEqual(state.items.map(\.timeIndex), [0, 6, 12])
+        XCTAssertEqual(state.items.map(\.rateIndex), [3, 7, 5])
+        let rates = state.rateValues
+        XCTAssertEqual(state.total, rates[3] * 3 + rates[7] * 3 + rates[5] * 18)
+    }
+
+    @MainActor func testClosingThePickersWithoutAnEditKeepsTheSavedNote() async throws {
+        let state = try await editor()
+        state.saved = true
+        state.orderAfterEdit()
+        XCTAssertTrue(state.saved)
+    }
+
+    @MainActor func testEditorSavesAnEntryMovedEarlierInOrder() async throws {
+        let state = try await editorWithAnEntryMovedEarlier()
+        let storage = try XCTUnwrap(FreeAPSApp.resolver.resolve(FileStorage.self))
+        let appCoordinator = try XCTUnwrap(FreeAPSApp.resolver.resolve(AppCoordinator.self))
+        let stored = await storage.retrieveRaw(OpenAPS.Settings.basalProfile)
+        let current = appCoordinator.basalProfile.value
+
+        var sent: [BasalProfileEntry]?
+        await state.syncProfile(newConcentration: nil) { profile, _ in
+            sent = profile
+            return profile
+        }
+        let saved = appCoordinator.basalProfile.value
+
+        if let stored {
+            await storage.save(stored, as: OpenAPS.Settings.basalProfile)
+        } else {
+            await storage.remove(OpenAPS.Settings.basalProfile)
+        }
+        appCoordinator.setBasalProfile(current)
+
+        let rates = state.rateValues
+        XCTAssertEqual(sent, [entry(0, rates[3]), entry(180, rates[7]), entry(360, rates[5])])
+        XCTAssertEqual(saved, sent)
+        XCTAssertNil(state.saveError)
+        XCTAssertTrue(state.saved)
+        XCTAssertEqual(state.items.map(\.timeIndex), [0, 6, 12])
+    }
+}
+
+/// What the other schedule editors save after an entry is added at the end and moved to an earlier time
+final class ScheduleEditorOrderTests: XCTestCase {
+    /// The editor loads in a main actor task started by its init: this one runs after it
+    @MainActor private func loaded<State>(_ state: State) async -> State {
+        await Task { @MainActor in }.value
+        return state
+    }
+
+    @MainActor func testSensitivitiesAreSavedInOrder() async throws {
+        let state = await loaded(ISFEditor.StateModel(resolver: FreeAPSApp.resolver))
+        state.items = [ISFEditor.Item(rateIndex: 3, timeIndex: 0), ISFEditor.Item(rateIndex: 5, timeIndex: 12)]
+        state.add()
+        let added = try XCTUnwrap(state.items.last)
+        added.rateIndex = 7
+        added.timeIndex = 6
+        state.items.append(ISFEditor.Item(rateIndex: 9, timeIndex: 12)) // a second one at 06:00
+
+        let schedule = state.orderedSchedule()
+        XCTAssertEqual(schedule.map(\.offset), [0, 180, 360])
+        XCTAssertEqual(schedule.map(\.start), ["00:00:00", "03:00:00", "06:00:00"])
+        XCTAssertEqual(schedule.prefix(2).map(\.sensitivity), [state.rateValues[3], state.rateValues[7]])
+        XCTAssertEqual(state.items.map(\.timeIndex), [0, 6, 12])
+    }
+
+    @MainActor func testCarbRatiosAreSavedInOrder() async throws {
+        let state = await loaded(CREditor.StateModel(resolver: FreeAPSApp.resolver))
+        state.items = [CREditor.Item(rateIndex: 3, timeIndex: 0), CREditor.Item(rateIndex: 5, timeIndex: 12)]
+        state.add()
+        let added = try XCTUnwrap(state.items.last)
+        added.rateIndex = 7
+        added.timeIndex = 6
+        state.items.append(CREditor.Item(rateIndex: 9, timeIndex: 12)) // a second one at 06:00
+
+        let schedule = state.orderedSchedule()
+        XCTAssertEqual(schedule.map(\.offset), [0, 180, 360])
+        XCTAssertEqual(schedule.map(\.start), ["00:00:00", "03:00:00", "06:00:00"])
+        XCTAssertEqual(schedule.prefix(2).map(\.ratio), [state.rateValues[3], state.rateValues[7]])
+        XCTAssertEqual(state.items.map(\.timeIndex), [0, 6, 12])
+    }
+
+    @MainActor func testTargetsAreSavedInOrder() async throws {
+        let state = await loaded(TargetsEditor.StateModel(resolver: FreeAPSApp.resolver))
+        state.items = [
+            TargetsEditor.Item(lowIndex: 3, highIndex: 3, timeIndex: 0),
+            TargetsEditor.Item(lowIndex: 5, highIndex: 5, timeIndex: 12)
+        ]
+        state.add()
+        let added = try XCTUnwrap(state.items.last)
+        added.lowIndex = 7
+        added.timeIndex = 6
+        state.items.append(TargetsEditor.Item(lowIndex: 9, highIndex: 9, timeIndex: 12)) // a second one at 06:00
+
+        let schedule = state.orderedSchedule()
+        XCTAssertEqual(schedule.map(\.offset), [0, 180, 360])
+        XCTAssertEqual(schedule.map(\.start), ["00:00:00", "03:00:00", "06:00:00"])
+        XCTAssertEqual(schedule.prefix(2).map(\.low), [state.rateValues[3], state.rateValues[7]])
+        XCTAssertEqual(schedule.prefix(2).map(\.high), schedule.prefix(2).map(\.low))
+        XCTAssertEqual(state.items.map(\.timeIndex), [0, 6, 12])
     }
 }
