@@ -110,8 +110,11 @@ struct HealthKitCarbs: JSON, HealthKitRecord {
     var syncDate: Date { date }
     var syncSignature: Signature { Signature(date: date, carbs: carbs, fat: fat, protein: protein) }
 
-    private var fatSyncID: String { "\(id)-fat" }
-    private var proteinSyncID: String { "\(id)-protein" }
+    static let fatSuffix = "-fat"
+    static let proteinSuffix = "-protein"
+
+    private var fatSyncID: String { id + Self.fatSuffix }
+    private var proteinSyncID: String { id + Self.proteinSuffix }
 
     var sampleSyncIDs: [String] { [id, fatSyncID, proteinSyncID] }
 
@@ -150,6 +153,69 @@ struct HealthKitCarbs: JSON, HealthKitRecord {
                 protein: entry.protein
             )
         }
+    }
+}
+
+/// A carbs, fat or protein sample iAPS wrote, read back for the meals backfill.
+struct HealthMealSample: Sendable, Equatable {
+    enum Kind: Sendable {
+        case carbs
+        case fat
+        case protein
+    }
+
+    let kind: Kind
+    /// the carbs entry's id: the sync identifier, without the fat and protein samples' suffix
+    let entryID: String
+    /// the released versions': the entry's created-at as text (`createdAt`); this one's: the sync identifier
+    let externalID: String?
+    let date: Date
+    let grams: Double
+
+    /// The samples written by iAPS (any version's, under any signing team).
+    static var writtenByIAPS: NSPredicate {
+        HKQuery.predicateForObjects(withMetadataKey: sourceMetaKey)
+    }
+
+    init(kind: Kind, entryID: String, externalID: String?, date: Date, grams: Double) {
+        self.kind = kind
+        self.entryID = entryID
+        self.externalID = externalID
+        self.date = date
+        self.grams = grams
+    }
+
+    /// nil when it isn't one (another app's, another type, no sync identifier)
+    init?(_ sample: HKQuantitySample) {
+        guard let metadata = sample.metadata, metadata[sourceMetaKey] != nil,
+              let syncID = metadata[HKMetadataKeySyncIdentifier] as? String, syncID.isNotEmpty
+        else { return nil }
+        let suffix: String
+        switch sample.quantityType {
+        case HealthKitCarbs.carbType:
+            kind = .carbs
+            suffix = ""
+        case HealthKitCarbs.fatType:
+            kind = .fat
+            suffix = HealthKitCarbs.fatSuffix
+        case HealthKitCarbs.proteinType:
+            kind = .protein
+            suffix = HealthKitCarbs.proteinSuffix
+        default:
+            return nil
+        }
+        entryID = syncID.hasSuffix(suffix) ? String(syncID.dropLast(suffix.count)) : syncID
+        externalID = metadata[HKMetadataKeyExternalUUID] as? String
+        date = sample.startDate
+        grams = sample.quantity.doubleValue(for: .gram())
+    }
+
+    /// The time of a `Date.description` ("2026-11-06 12:34:56 +0000"); nil for any other text.
+    static func createdAt(_ externalID: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        return formatter.date(from: externalID)
     }
 }
 

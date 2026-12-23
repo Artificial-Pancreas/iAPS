@@ -7,7 +7,8 @@ final class CoreDataStorage: Sendable, GlucosePointSource {
     private let injectedContainer: NSPersistentContainer?
 
     /// - Parameter container: for the statistics fetches (`fetchGlucosePoints`, `fetchLoopStatRecords`, the insulin and
-    ///   meals fetches) only, so the tests can run them against an in-memory store; nil (the app) is the shared stack's
+    ///   meals fetches) and the meals backfill only, so the tests can run them against an in-memory store; nil (the app)
+    ///   is the shared stack's
     init(container: NSPersistentContainer? = nil) {
         injectedContainer = container
     }
@@ -801,8 +802,8 @@ final class CoreDataStorage: Sendable, GlucosePointSource {
                 if !id.isEmpty {
                     let request = Meals.fetchRequest() as NSFetchRequest<Meals>
                     request.predicate = NSPredicate(format: "id == %@", id)
-                    // the row `deduplicateMealsOnce` keeps (the earliest) stays
-                    request.sortDescriptors = [NSSortDescriptor(key: "actualDate", ascending: true)]
+                    // the row `deduplicateMealsOnce` keeps stays
+                    request.sortDescriptors = Self.keptMealFirst
                     existing = (try? context.fetch(request)) ?? []
                 }
                 existing.dropFirst().forEach { context.delete($0) }
@@ -864,6 +865,84 @@ final class CoreDataStorage: Sendable, GlucosePointSource {
         }
     }
 
+    /// The rows of one id: the one that stays first (a saved one, the earliest), as `duplicateMealRows` picks it
+    static var keptMealFirst: [NSSortDescriptor] {
+        [
+            NSSortDescriptor(key: "savedToFile", ascending: false),
+            NSSortDescriptor(key: "actualDate", ascending: true)
+        ]
+    }
+
+    /// The ids of all the Meals rows, saved or not
+    func fetchMealIDs() async throws -> Set<String> {
+        try await statisticsContainer.performBackgroundTask { context in
+            let request = NSFetchRequest<NSDictionary>(entityName: "Meals")
+            request.resultType = .dictionaryResultType
+            request.propertiesToFetch = ["id"]
+            request.returnsDistinctResults = true
+            return Set(try context.fetch(request).compactMap { $0["id"] as? String }.filter(\.isNotEmpty))
+        }
+    }
+
+    /// The statistics' backfill: the Meals rows the entries lack in the window (`MealBackfill.plan`), and nothing else.
+    /// No carbs entry is stored: the carbs file, the loop and the uploads don't see them.
+    /// - Returns: the dates of the meals added, or marked saved
+    func backfillMeals(_ entries: [MealBackfillEntry], window: DateInterval) async throws -> [Date] {
+        try await statisticsContainer.performBackgroundTask { context in
+            let objectID = NSExpressionDescription()
+            objectID.name = "objectID"
+            objectID.expression = NSExpression.expressionForEvaluatedObject()
+            objectID.expressionResultType = .objectIDAttributeType
+            let request = NSFetchRequest<NSDictionary>(entityName: "Meals")
+            request.resultType = .dictionaryResultType
+            request.propertiesToFetch = ["id", "actualDate", "carbs", "fat", "protein", "savedToFile", objectID]
+            // of an entry's unsaved rows, the first is marked saved
+            request.sortDescriptors = Self.keptMealFirst
+            let stored = try context.fetch(request)
+            let rows = stored.map { row in
+                MealBackfillRow(
+                    id: row["id"] as? String,
+                    actualDate: row["actualDate"] as? Date,
+                    carbs: (row["carbs"] as? NSNumber)?.doubleValue ?? 0,
+                    fat: (row["fat"] as? NSNumber)?.doubleValue ?? 0,
+                    protein: (row["protein"] as? NSNumber)?.doubleValue ?? 0,
+                    isSaved: (row["savedToFile"] as? NSNumber)?.boolValue ?? false
+                )
+            }
+
+            let plan = MealBackfill.plan(entries, rows: rows, window: window)
+            var dates: [Date] = []
+            for promotion in plan.promotions {
+                guard let id = stored[promotion.row]["objectID"] as? NSManagedObjectID,
+                      let meal = try context.existingObject(with: id) as? Meals
+                else { continue }
+                meal.savedToFile = true
+                let date = meal.actualDate ?? promotion.date
+                if meal.actualDate == nil {
+                    meal.actualDate = date
+                }
+                dates.append(date)
+            }
+            for entry in plan.inserts {
+                let meal = Meals(context: context)
+                meal.id = entry.ids.first ?? ""
+                meal.actualDate = entry.date
+                meal.createdAt = entry.createdAt ?? entry.date
+                meal.carbs = NSDecimalNumber(value: entry.carbs)
+                meal.fat = NSDecimalNumber(value: entry.fat)
+                meal.protein = NSDecimalNumber(value: entry.protein)
+                meal.fiber = NSDecimalNumber(value: entry.fiber)
+                meal.note = entry.note
+                meal.savedToFile = true
+                dates.append(entry.date)
+            }
+            if context.hasChanges {
+                try context.save()
+            }
+            return dates
+        }
+    }
+
     private static let mealsDeduplicatedKey = "meals.deduplicatedByID"
 
     /// Once, in the background (it can be long: an older version saved a downloaded meal again on every fetch, one row
@@ -909,15 +988,20 @@ final class CoreDataStorage: Sendable, GlucosePointSource {
         objectID.name = "objectID"
         objectID.expression = NSExpression.expressionForEvaluatedObject()
         objectID.expressionResultType = .objectIDAttributeType
-        request.propertiesToFetch = [objectID, "id", "actualDate"]
+        request.propertiesToFetch = [objectID, "id", "actualDate", "savedToFile"]
         request.predicate = NSPredicate(format: "id IN %@", ids)
         guard let rows = try? context.fetch(request) else { return nil }
 
-        let parsed = rows.compactMap { row -> (objectID: NSManagedObjectID, id: String, actualDate: Date?)? in
+        let parsed = rows.compactMap { row -> (objectID: NSManagedObjectID, id: String, actualDate: Date?, isSaved: Bool)? in
             guard let objectID = row["objectID"] as? NSManagedObjectID, let id = row["id"] as? String else { return nil }
-            return (objectID: objectID, id: id, actualDate: row["actualDate"] as? Date)
+            return (
+                objectID: objectID,
+                id: id,
+                actualDate: row["actualDate"] as? Date,
+                isSaved: (row["savedToFile"] as? NSNumber)?.boolValue ?? false
+            )
         }
-        let duplicates = duplicateMealRows(parsed.map { (id: $0.id, actualDate: $0.actualDate) })
+        let duplicates = duplicateMealRows(parsed.map { (id: $0.id, actualDate: $0.actualDate, isSaved: $0.isSaved) })
         let objectIDs = duplicates.sorted().map { parsed[$0].objectID }
 
         for batch in chunked(objectIDs, size: 1000) {
@@ -936,9 +1020,9 @@ final class CoreDataStorage: Sendable, GlucosePointSource {
         return objectIDs.count
     }
 
-    /// The indices of the duplicate rows: of the rows of an id, the one with the earliest actual date stays (no date
-    /// first, as the store sorts it, see `saveMeals`)
-    static func duplicateMealRows(_ rows: [(id: String, actualDate: Date?)]) -> Set<Int> {
+    /// The indices of the duplicate rows: of the rows of an id, a saved one stays rather than an unsaved one, then the
+    /// one with the earliest actual date (no date first, as the store sorts it, `keptMealFirst`)
+    static func duplicateMealRows(_ rows: [(id: String, actualDate: Date?, isSaved: Bool)]) -> Set<Int> {
         var kept: [String: Int] = [:]
         var duplicates = Set<Int>()
         for (index, row) in rows.enumerated() where !row.id.isEmpty {
@@ -946,8 +1030,9 @@ final class CoreDataStorage: Sendable, GlucosePointSource {
                 kept[row.id] = index
                 continue
             }
-            let keptDate = rows[keptIndex].actualDate ?? .distantPast
-            if (row.actualDate ?? .distantPast) < keptDate {
+            let keptRow = rows[keptIndex]
+            let isEarlier = (row.actualDate ?? .distantPast) < (keptRow.actualDate ?? .distantPast)
+            if row.isSaved == keptRow.isSaved ? isEarlier : row.isSaved {
                 duplicates.insert(keptIndex)
                 kept[row.id] = index
             } else {

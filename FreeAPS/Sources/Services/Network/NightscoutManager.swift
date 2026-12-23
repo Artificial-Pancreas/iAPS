@@ -19,6 +19,25 @@ protocol NightscoutManager: Sendable {
     func fetchInsulin(since date: Date) async -> AsyncStream<FetchInsulinProgress>
     /// The CGM backfill's GETs (`NightscoutCGMBackfill.run`); nil when Nightscout isn't configured or reachable.
     func cgmBackfillSource() async -> NightscoutCGMBackfillSource?
+    /// The meals backfill's GETs. Throws `MealBackfillError` when Nightscout isn't configured or reachable.
+    func mealBackfillReader() async throws -> MealBackfillReader
+}
+
+enum MealBackfillError: LocalizedError {
+    case nightscoutNotConfigured
+    case notReachable
+    case healthNotAvailable
+
+    var errorDescription: String? {
+        switch self {
+        case .nightscoutNotConfigured:
+            return NSLocalizedString("Nightscout isn't configured", comment: "Meals backfill error")
+        case .notReachable:
+            return NSLocalizedString("No internet connection", comment: "Meals backfill error")
+        case .healthNotAvailable:
+            return NSLocalizedString("Apple Health isn't available on this device", comment: "Meals backfill error")
+        }
+    }
 }
 
 enum FetchInsulinProgress: Sendable {
@@ -360,6 +379,15 @@ actor BaseNightscoutManager: NightscoutManager {
             debug(.nightscout, "CGM backfill: \(query) page \(interval.start) .. \(interval.end)")
             return try await nightscout.fetchCGMTreatments(query, dateInterval: interval)
         })
+    }
+
+    func mealBackfillReader() async throws -> MealBackfillReader {
+        guard let nightscout = nightscoutAPI else { throw MealBackfillError.nightscoutNotConfigured }
+        guard isNetworkReachable else { throw MealBackfillError.notReachable }
+        return .nightscout { query, interval in
+            debug(.nightscout, "meals backfill: \(query) page")
+            return try await nightscout.fetchMealTreatments(query, dateInterval: interval)
+        }
     }
 
     /// Every insulin query with its own pager, at once (a pager over merged results would end each page at the oldest

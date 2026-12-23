@@ -104,6 +104,8 @@ extension Stat {
         let daysWithEntries: String
         /// why the headline is provisional (`Stat.Meals.limitedNote`), marked after it; nil when it isn't
         let limitedNote: String?
+        /// the period shown has complete days without entries (`limitedNote`'s, an average or not); not Today
+        let hasDaysWithoutEntries: Bool
         /// "145", "–" without a complete day with entries
         let carbs: String
         /// entries only today (none on a complete day): "–" and "No entries on a complete day yet"
@@ -150,6 +152,7 @@ extension Stat {
             )
             needsCompleteDay = summary.carbsPerDay == nil
             limitedNote = Self.limitedNote(summary)
+            hasDaysWithoutEntries = result.shown != .today && summary.isLimited
             carbs = summary.carbsPerDay.map { StatsAmount.number($0, digits: 0) } ?? "–"
             let nutrients = Nutrients(result, dateRange: dateRange, references: references)
             self.nutrients = nutrients
@@ -545,6 +548,54 @@ struct MealsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: - Missing days
+
+/// The meals of the days without entries from Nightscout or Apple Health: a button each, then what came of it.
+struct MealsBackfillCard: View {
+    let backfill: Stat.MealBackfillState
+    let start: (Stat.MealBackfillSource) -> Void
+
+    var body: some View {
+        StatsCard {
+            Text("Missing days")
+                .statsSectionTitle()
+            Text(
+                "Adds the meals of the last 90 days, up to 24 hours ago, that these statistics lack. Only the statistics change: not the loop, not the carbs on board."
+            )
+            .statsNote()
+            VStack(spacing: 8) {
+                ForEach(backfill.sources) { source in
+                    Button {
+                        start(source)
+                    } label: {
+                        Text(source.title)
+                            .font(.subheadline.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(backfill.running == nil ? Color.accentColor : Color.secondary)
+                }
+            }
+            .disabled(backfill.running != nil)
+            if let running = backfill.running {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(running.progress)
+                        .statsNote()
+                }
+            } else if let result = backfill.result {
+                Text(result)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

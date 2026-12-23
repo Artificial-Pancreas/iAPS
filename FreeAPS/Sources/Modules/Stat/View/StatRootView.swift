@@ -278,24 +278,29 @@ extension Stat {
             }
         }
 
-        /// The Meals tab, the way to the Nutrients screen.
-        @ViewBuilder private var mealsTabContent: some View {
-            StatsContentView(
-                content: state.mealsContent,
-                emptyText: "No carb entries in this period",
-                failedText: "The carb entries couldn't be read."
-            ) { meals in
-                MealsView(
-                    meals: meals,
-                    daySelection: state.mealsDaySelection,
-                    hourSelection: state.mealsHourSelection,
-                    openNutrients: {
-                        // the day it opens on first (yesterday), as entering the tab
-                        state.nutrientDaySelection.select(nil)
-                        nutrientsShown = true
-                    },
-                    showToday: { state.showToday() }
-                )
+        /// The Meals tab, the way to the Nutrients screen, and under it the missing days' card.
+        private var mealsTabContent: some View {
+            VStack(spacing: 16) {
+                StatsContentView(
+                    content: state.mealsContent,
+                    emptyText: "No carb entries in this period",
+                    failedText: "The carb entries couldn't be read."
+                ) { meals in
+                    MealsView(
+                        meals: meals,
+                        daySelection: state.mealsDaySelection,
+                        hourSelection: state.mealsHourSelection,
+                        openNutrients: {
+                            // the day it opens on first (yesterday), as entering the tab
+                            state.nutrientDaySelection.select(nil)
+                            nutrientsShown = true
+                        },
+                        showToday: { state.showToday() }
+                    )
+                }
+                if state.mealBackfill.isShown(state.mealsContent) {
+                    MealsBackfillCard(backfill: state.mealBackfill, start: { state.backfillMeals(from: $0) })
+                }
             }
         }
 

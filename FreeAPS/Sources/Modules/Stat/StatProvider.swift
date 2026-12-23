@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import Swinject
 
 extension Stat {
@@ -14,6 +15,8 @@ extension Stat {
         private let homeLoops: HomeLoopsStore
         /// whether Nightscout is configured: the Unknown card offers its backfill only then
         private let nightscoutManager: NightscoutManager
+        /// the Meals tab's backfill from Apple Health
+        private let healthKitManager: HealthKitManager?
         /// the CGM topic's result, for the key it was computed for
         private let cgmCache = CGMCache()
 
@@ -23,6 +26,7 @@ extension Stat {
             cgmSessions = resolver.resolve(CGMSessionStore.self)!
             homeLoops = resolver.resolve(HomeLoopsStore.self)!
             nightscoutManager = resolver.resolve(NightscoutManager.self)!
+            healthKitManager = resolver.resolve(HealthKitManager.self)
         }
 
         func summary(_ period: StatsPeriod, bands: StatsBands) async -> GlucoseSummary {
@@ -222,6 +226,59 @@ extension Stat {
             let range = Self.mealsRange(period, now: now, calendar: calendar)
             let points = try await coreDataStorage.fetchMealPoints(from: range.start, to: range.end)
             return Self.mealsResult(points, period: period, shown: shown, factor: factor, now: now, calendar: calendar)
+        }
+
+        func mealBackfillSources() async -> [MealBackfillSource] {
+            let hasNightscout = await nightscoutManager.isConfigured()
+            let hasHealth = healthKitManager != nil && HKHealthStore.isHealthDataAvailable()
+            return MealBackfillSource.allCases.filter { source in
+                switch source {
+                case .nightscout: return hasNightscout
+                case .health: return hasHealth
+                }
+            }
+        }
+
+        func backfillMeals(from source: MealBackfillSource) async throws -> MealBackfillOutcome {
+            let reader: MealBackfillReader
+            switch source {
+            case .nightscout:
+                reader = try await nightscoutManager.mealBackfillReader()
+            case .health:
+                guard let healthKitManager else { throw MealBackfillError.healthNotAvailable }
+                reader = await healthKitManager.mealBackfillReader()
+            }
+            let outcome = try await Self.backfillMeals(reader, storage: coreDataStorage, now: Date(), calendar: .current)
+            debug(.service, "Statistics: meals backfill (\(source)): \(outcome.found) found, \(outcome.added) added")
+            return outcome
+        }
+
+        /// The backfill's days: the longest period the Meals tab shows, up to 24 hours ago. The later meals are still in
+        /// the carbs file, which History edits: it takes a meal's fat and protein from the Meals row when there is one,
+        /// and a source can lack them.
+        static func mealBackfillWindow(now: Date, calendar: Calendar) -> DateInterval {
+            let start = mealsRange(.days90, now: now, calendar: calendar).start
+            return DateInterval(start: start, end: Swift.max(start, now.addingTimeInterval(.hours(-24))))
+        }
+
+        static func backfillMeals(
+            _ reader: MealBackfillReader,
+            storage: CoreDataStorage,
+            now: Date,
+            calendar: Calendar
+        ) async throws -> MealBackfillOutcome {
+            let window = mealBackfillWindow(now: now, calendar: calendar)
+            let read = DateInterval(
+                start: window.start.addingTimeInterval(-MealBackfill.margin),
+                end: window.end.addingTimeInterval(MealBackfill.margin)
+            )
+            let entries = try await reader.entries(read, storage.fetchMealIDs())
+            let added = try await storage.backfillMeals(entries, window: window)
+            return MealBackfillOutcome(
+                found: MealBackfill.inWindow(entries, DateInterval(start: window.start, end: Swift.max(window.start, now))).count,
+                added: added.count,
+                days: Set(added.map { calendar.startOfDay(for: $0) }).count
+            )
         }
 
         /// The Patches topic's naming from the pump sessions of the last 120 days (`PatchStatsEngine.topic`).
@@ -1115,6 +1172,40 @@ extension Stat.Provider {
             isEntered: first.source == .entered,
             isBackfilled: first.source == .backfilled
         )
+    }
+}
+
+/// The meals backfill under way, one at a time in the app: it goes on when the screen is closed, and the screen opened
+/// again follows it.
+@MainActor final class MealBackfillRunner {
+    static let shared = MealBackfillRunner()
+
+    struct Finished: Equatable, Sendable {
+        let added: Int
+        /// the card's result line
+        let message: String
+    }
+
+    struct Run {
+        let source: Stat.MealBackfillSource
+        let task: Task<Finished, Never>
+    }
+
+    private(set) var current: Run?
+
+    /// Starts the backfill, unless one is under way.
+    /// - Returns: the one under way
+    func start(_ source: Stat.MealBackfillSource, _ backfill: @escaping @MainActor() async -> Finished) -> Run {
+        if let current {
+            return current
+        }
+        let run = Run(source: source, task: Task {
+            let finished = await backfill()
+            self.current = nil
+            return finished
+        })
+        current = run
+        return run
     }
 }
 
