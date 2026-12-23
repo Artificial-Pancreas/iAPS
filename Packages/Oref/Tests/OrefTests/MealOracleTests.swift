@@ -504,6 +504,16 @@
             }
             reach("ISF changes within 6 h", Set(sensitivities).count > 1)
 
+            let ratios = ProfileLookup.CarbRatioSchedule(IAPSAlgorithm.mealSettings(profile: input.profile).carbRatioSchedule)
+            let inEffect = (0 ... 12).map { step in
+                ratios.ratio(
+                    atMinutesOfDay: LocalClock(now: input.clock.addingTimeInterval(-Double(step) * 1800), timeZone: timeZone)
+                        .minutesOfDay
+                )
+            }
+            reach("carb ratio changes within 6 h", !inWindow.isEmpty && Set(inEffect.compactMap { $0 }).count > 1)
+            reach("no usable carb ratio in the schedule", !inWindow.isEmpty && inEffect.contains(nil))
+
             // insulin
             let history = input.pumpHistory
             reach("temp basals", history.contains { $0.type == .tempBasal })
@@ -566,6 +576,7 @@
             "readings under 2 minutes apart", "readings out of order", "newest reading ahead of the clock",
             "newest reading over 45 minutes old", "newest reading an error code", "error code among the readings",
             "reading of 39", "manual reading", "calibration record", "readings across a DST change", "ISF changes within 6 h",
+            "carb ratio changes within 6 h", "no usable carb ratio in the schedule",
             "temp basals", "meal boluses", "suspensions, suspend_zeros_iob on", "exercise ratio", "override scales basal",
             "empty profile schedule", "pump schedule other than the profile's", "bolus wizard record", "journal carb record",
             "script error: carb ratio", "script error: pump schedule", "script error: profile schedule", "slopes NaN",

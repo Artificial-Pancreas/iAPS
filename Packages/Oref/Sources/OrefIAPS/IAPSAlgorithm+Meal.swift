@@ -75,7 +75,11 @@ extension IAPSAlgorithm {
                 Oref0.SensitivityScheduleEntry(minutes: $0.offset, sensitivity: $0.sensitivity.double)
             },
             maxMealAbsorptionTime: profile.maxMealAbsorptionTime,
-            applyCurrentDeviation: profile.cobApplyCurrentDeviation ?? true
+            applyCurrentDeviation: profile.cobApplyCurrentDeviation ?? true,
+            // the schedule as set, like the current ratio: an override scales neither here
+            carbRatioSchedule: profile.carbRatios.units == .grams ? profile.carbRatios.schedule.map {
+                Oref0.CarbRatioScheduleEntry(minutes: $0.offset, ratio: $0.ratio.double)
+            } : []
         )
     }
 

@@ -42,7 +42,9 @@ extension Oref0 {
         /// Insulin activity by instant: the buckets of the passes share most of their instants.
         private var insulin: InsulinOnBoard
         private let sensitivities: ProfileLookup.Sensitivities
-        private let carbRatio: Double
+        private let carbRatios: ProfileLookup.CarbRatioSchedule
+        /// Where the schedule has no usable ratio.
+        private let currentCarbRatio: Double
         private let min5mCarbImpact: Double
         /// Hours after a meal whose readings count for it.
         private let maxAbsorptionHours: Double
@@ -56,7 +58,8 @@ extension Oref0 {
             values = readings.map(\.glucose)
             insulin = InsulinOnBoard(history: history, settings: settings.insulin)
             sensitivities = ProfileLookup.Sensitivities(settings.sensitivities)
-            carbRatio = settings.carbRatio
+            carbRatios = ProfileLookup.CarbRatioSchedule(settings.carbRatioSchedule)
+            currentCarbRatio = settings.carbRatio
             min5mCarbImpact = settings.min5mCarbImpact
             maxAbsorptionHours = settings.maxMealAbsorptionMilliseconds / (60 * 60 * 1000)
             applyCurrentDeviation = settings.applyCurrentDeviation
@@ -136,7 +139,8 @@ extension Oref0 {
             )
             for index in 0 ..< max(0, buckets.count - 3) {
                 let time = buckets[index].date
-                let sensitivity = try sensitivities.sensitivity(atMinutesOfDay: wallClock.minutesOfDay(atMilliseconds: time))
+                let minutesOfDay = wallClock.minutesOfDay(atMilliseconds: time)
+                let sensitivity = try sensitivities.sensitivity(atMinutesOfDay: minutesOfDay)
                 guard let value = glucose(of: buckets[index]) else { throw MealError.readingWithoutValue }
                 let later = glucose(of: buckets[index + 3]) ?? .nan
                 if value < 39 || later < 39 { continue }
@@ -170,6 +174,7 @@ extension Oref0 {
                         // oref0: NaN without a current deviation, and so are the carbs absorbed then
                         impact = Double.propagatingMax(impact, (pass.currentDeviation ?? .nan) / 2)
                     }
+                    let carbRatio = carbRatios.ratio(atMinutesOfDay: minutesOfDay) ?? currentCarbRatio
                     pass.carbsAbsorbed += impact * carbRatio / sensitivity
                 }
             }

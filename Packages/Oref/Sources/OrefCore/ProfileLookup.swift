@@ -247,6 +247,30 @@ public enum ProfileLookup {
         return CarbRatio(ratio: schedule[index].ratio.double, index: index)
     }
 
+    /// A carb ratio schedule read once for any number of lookups (oref0 `carbRatioAtTime`): sorted by offset,
+    /// entries of one offset in the schedule's order, and matched against the wall clock like `Sensitivities`.
+    struct CarbRatioSchedule {
+        private let entries: [Oref0.CarbRatioScheduleEntry]
+
+        init(_ schedule: [Oref0.CarbRatioScheduleEntry]) {
+            entries = schedule.enumerated()
+                .sorted { ($0.element.minutes, $0.offset) < ($1.element.minutes, $1.offset) }
+                .map(\.element)
+        }
+
+        /// The ratio at the wall-clock minutes of the day: of the first entry whose span holds them, else the
+        /// last. Nil for a schedule that is empty or does not start at 0, and for a ratio under 0.1.
+        func ratio(atMinutesOfDay now: Int) -> Double? {
+            guard let last = entries.last, entries[0].minutes == 0 else { return nil }
+            var ratio = last.ratio
+            for index in 0 ..< entries.count - 1 where now >= entries[index].minutes && now < entries[index + 1].minutes {
+                ratio = entries[index].ratio
+                break
+            }
+            return ratio >= 0.1 ? ratio : nil
+        }
+    }
+
     // MARK: -
 
     /// oref0 `medtronic-clock` scan: the last entry unless `offset[k] <= elapsed < offset[k + 1]` (minutes),

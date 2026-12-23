@@ -165,5 +165,85 @@
             without.profile.cobApplyCurrentDeviation = nil
             #expect(try MealOracleTests.recentCarbs(without).1 == text)
         }
+
+        // MARK: Carb ratio schedule
+
+        /// 10 g/U, from 11:00 on 12.5.
+        static let twoRatios: [(minutes: Int, ratio: Decimal)] = [(0, 10), (660, 12.5)]
+
+        /// 60 g at 10:00 in `zone`, glucose flat, at a time of that day.
+        static func mealAtTen(
+            _ hour: Int, _ minute: Int,
+            ratios: [(minutes: Int, ratio: Decimal)],
+            zone: String = "UTC",
+            change: (inout ProfileCase) -> Void = { _ in }
+        ) throws -> MealCase {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: zone))
+            let clock = try #require(
+                calendar
+                    .date(from: DateComponents(year: 2026, month: 6, day: 10, hour: hour, minute: minute))
+            )
+            return try input(
+                carbs: [(60, Double((hour - 10) * 60 + minute))], clock: clock, ratios: ratios, zone: zone, change: change
+            )
+        }
+
+        /// What was absorbed before the change of ratio keeps the ratio of its time.
+        @Test(arguments: ["UTC", "America/New_York", "Asia/Kathmandu"]) func eachBucketHasTheRatioOfItsTime(zone: String) throws {
+            func meal(_ hour: Int, _ minute: Int, _ ratios: [(minutes: Int, ratio: Decimal)]) throws -> (RecentCarbs, String) {
+                try MealOracleTests.recentCarbs(Self.mealAtTen(hour, minute, ratios: ratios, zone: zone), zone: zone)
+            }
+            #expect(try meal(10, 59, Self.twoRatios).1 == meal(10, 59, [(0, 10)]).1)
+            #expect(try meal(11, 5, [(0, 10)]).0.mealCOB == 41)
+            #expect(try meal(11, 5, [(0, 12.5)]).0.mealCOB == 36)
+            #expect(try meal(11, 5, Self.twoRatios).0.mealCOB == 40)
+            // at 12:00, 8 mg/dL each: 10 buckets with 10 g/U and 13 with 12.5
+            #expect(try meal(12, 0, Self.twoRatios).0.mealCOB == (60 - 8.0 / 50 * (10 * 10 + 13 * 12.5)).rounded())
+        }
+
+        /// One ratio all day in several entries is one ratio, and so is a schedule without a usable one.
+        @Test func oneRatioAllDay() throws {
+            func text(_ ratios: [(minutes: Int, ratio: Decimal)]) throws -> String {
+                try MealOracleTests.recentCarbs(Self.mealAtTen(12, 0, ratios: ratios)).1
+            }
+            let single = try text([(0, 12.5)])
+            #expect(try text([(0, 12.5), (480, 12.5), (660, 12.5), (1020, 12.5)]) == single)
+            #expect(try text([(30, 12.5)]) == single)
+            #expect(try text([(0, 0.05), (660, 12.5)]) == single)
+        }
+
+        /// An override that scales the carb ratio and the ISF changes nothing here: the schedule counts as set.
+        @Test func anOverrideDoesNotScaleTheRatios() throws {
+            let plain = try Self.mealAtTen(12, 0, ratios: Self.twoRatios)
+            let overridden = try Self.mealAtTen(12, 0, ratios: Self.twoRatios) {
+                $0.dynamicVariables.useOverride = true
+                $0.dynamicVariables.overridePercentage = 150
+            }
+            #expect(overridden.profile.dynamicVariables.useOverride && overridden.profile.dynamicVariables.cr)
+            #expect(overridden.profile.carbRatio == 12.5)
+            #expect(IAPSAlgorithm.mealSettings(profile: overridden.profile).carbRatioSchedule.map(\.ratio) == [10, 12.5])
+            #expect(try MealOracleTests.recentCarbs(overridden).1 == MealOracleTests.recentCarbs(plain).1)
+        }
+
+        /// Autotune's ratio takes the place of the first entry's: 10 buckets with 8 g/U, 13 with 12.5.
+        @Test func autotunesRatioCountsInItsEntry() throws {
+            let tuned = try Self.mealAtTen(12, 0, ratios: [(0, 8)]).profile
+            let input = try Self.mealAtTen(12, 0, ratios: Self.twoRatios) { $0.autotune = tuned }
+            #expect(IAPSAlgorithm.mealSettings(profile: input.profile).carbRatioSchedule.map(\.ratio) == [8, 12.5])
+            let expected = (60 - 8.0 / 50 * (10 * 8 + 13 * 12.5)).rounded()
+            #expect(try MealOracleTests.recentCarbs(input).0.mealCOB == expected)
+        }
+
+        /// A change of ratio next to a change of the clocks.
+        @Test(arguments: [
+            ("Europe/Rome", "2026-10-25T04:30:00+01:00"), ("America/New_York", "2026-03-08T05:00:00-04:00"),
+            ("Australia/Lord_Howe", "2026-04-05T04:00:00+10:30")
+        ]) func aRatioBoundaryOnADayTheClocksChange(zone: String, clock: String) throws {
+            let input = try Self.input(
+                carbs: [(80, 200)], clock: ProfileCase.instant(clock), ratios: [(0, 8), (120, 14), (180, 10)], zone: zone
+            )
+            #expect(try MealOracleTests.recentCarbs(input, zone: zone).0.mealCOB > 0)
+        }
     }
 #endif
