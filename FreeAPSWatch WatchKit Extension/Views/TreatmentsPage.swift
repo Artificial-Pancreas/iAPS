@@ -1,8 +1,8 @@
 import SwiftUI
 
 // The treatments: full-width rows with their status on the second page, and the compact buttons of the classic
-// main screen and the session's controls. Each sets the state's flag; the app root presents the entry screen
-// as a sheet.
+// main screen and the session's controls, and the main page's quick-action button. Each opens its screen through the
+// state; the app root presents it as a sheet.
 
 /// Second page without a session: carbs, the temp target or the override, and bolus.
 struct TreatmentsPage: View {
@@ -23,19 +23,19 @@ struct TreatmentsPage: View {
         let adjustments = state.activeAdjustments(at: now)
         return VStack(spacing: 6) {
             TreatmentRow(title: "Carbs", status: showsStatus ? carbsStatus : nil) {
-                TreatmentIcon(image: Image("carbs", bundle: nil), color: .loopYellow)
+                TreatmentIcon(screen: .carbs)
             } action: {
-                state.isCarbsViewActive = true
+                state.open(.carbs)
             }
-            if state.profilesOrTempTargets {
+            if state.availableEntryScreens.contains(.tempTargets) {
                 TreatmentRow(
                     title: "Temp target",
                     status: showsStatus ? Self.status(adjustments.first { $0.kind == .tempTarget }, now: now) : nil,
                     statusColor: .loopGreen
                 ) {
-                    TreatmentIcon(image: Image("target", bundle: nil), color: .loopGreen)
+                    TreatmentIcon(screen: .tempTargets)
                 } action: {
-                    state.isTempTargetViewActive = true
+                    state.open(.tempTargets)
                 }
             } else {
                 TreatmentRow(
@@ -43,15 +43,15 @@ struct TreatmentsPage: View {
                     status: showsStatus ? Self.status(adjustments.first { $0.kind == .override }, now: now) : nil,
                     statusColor: .purple
                 ) {
-                    TreatmentIcon(image: Image(systemName: "person.fill"), color: .purple)
+                    TreatmentIcon(screen: .overrides)
                 } action: {
-                    state.isOverridesViewActive = true
+                    state.open(.overrides)
                 }
             }
             TreatmentRow(title: "Bolus", status: showsStatus ? bolusStatus : nil) {
-                TreatmentIcon(image: Image("bolus", bundle: nil), color: .insulin)
+                TreatmentIcon(screen: .bolus)
             } action: {
-                state.isBolusViewActive = true
+                state.open(.bolus)
             }
         }
     }
@@ -119,6 +119,57 @@ private struct TreatmentIcon: View {
     }
 }
 
+private extension TreatmentIcon {
+    init(screen: WatchEntryScreen) {
+        switch screen {
+        case .carbs: self.init(image: Image("carbs", bundle: nil), color: .loopYellow)
+        case .tempTargets: self.init(image: Image("target", bundle: nil), color: .loopGreen)
+        case .overrides: self.init(image: Image(systemName: "person.fill"), color: .purple)
+        case .bolus: self.init(image: Image("bolus", bundle: nil), color: .insulin)
+        }
+    }
+}
+
+/// The main page's round button for the action chosen on the phone. With the long press a short tap does nothing.
+struct WatchQuickActionButton: View {
+    let button: WatchQuickButton
+
+    @EnvironmentObject private var state: WatchStateModel
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @State private var isPressed = false
+
+    var body: some View {
+        switch button.trigger {
+        case .tap:
+            Button {
+                state.open(button.screen)
+            } label: {
+                label
+            }
+            .buttonStyle(.plain)
+        case .longPress:
+            label
+                .scaleEffect(isPressed ? 0.9 : 1)
+                .animation(.easeOut(duration: 0.15), value: isPressed)
+                .onLongPressGesture(minimumDuration: WatchQuickButton.longPressDuration) {
+                    WKInterfaceDevice.current().play(.click)
+                    state.open(button.screen)
+                } onPressingChanged: { isPressed = $0 }
+        }
+    }
+
+    private var label: some View {
+        let diameter = CGFloat(WatchQuickButton.diameter)
+        return TreatmentIcon(screen: button.screen)
+            .frame(width: diameter * 0.55, height: diameter * 0.55)
+            .frame(width: diameter, height: diameter)
+            // opaque: the chart's lower corner is behind it
+            .background(Color(white: 0.17), in: Circle())
+            .contentShape(Circle())
+            .opacity(isLuminanceReduced ? 0.6 : 1)
+    }
+}
+
 /// Carbs, temp targets or overrides, and bolus as one row of icons, for the classic main screen and the session's
 /// controls.
 struct WatchActionButtons: View {
@@ -130,20 +181,20 @@ struct WatchActionButtons: View {
         // equal heights: an active temp target or override shows in a chip, not in its button
         HStack(alignment: .center) {
             Button {
-                state.isCarbsViewActive = true
+                state.open(.carbs)
             } label: {
                 icon(Image("carbs", bundle: nil), color: .loopYellow)
             }
 
-            if state.profilesOrTempTargets {
+            if state.availableEntryScreens.contains(.tempTargets) {
                 Button {
-                    state.isTempTargetViewActive = true
+                    state.open(.tempTargets)
                 } label: {
                     icon(Image("target", bundle: nil), color: .loopGreen)
                 }
             } else {
                 Button {
-                    state.isOverridesViewActive = true
+                    state.open(.overrides)
                 } label: {
                     let isActive = state.overrides.contains { ($0.until ?? .distantPast) > Date.now }
                     icon(Image(systemName: isActive ? "person.fill" : "person"), color: .purple)
@@ -151,7 +202,7 @@ struct WatchActionButtons: View {
             }
 
             Button {
-                state.isBolusViewActive = true
+                state.open(.bolus)
             } label: {
                 icon(Image("bolus", bundle: nil), color: .insulin)
             }

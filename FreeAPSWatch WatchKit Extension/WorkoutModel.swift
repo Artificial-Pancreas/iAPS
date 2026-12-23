@@ -901,6 +901,45 @@ enum WatchEntryScreen: String, Identifiable, Sendable {
             return nil
         }
     }
+
+    /// The treatments on offer, in the treatments page's order: temp targets or overrides, as chosen on the phone.
+    static func available(usesTempTargets: Bool) -> [WatchEntryScreen] {
+        [.carbs, usesTempTargets ? .tempTargets : .overrides, .bolus]
+    }
+}
+
+extension WatchQuickAction {
+    var entryScreen: WatchEntryScreen? {
+        switch self {
+        case .empty: return nil
+        case .carbs: return .carbs
+        case .bolus: return .bolus
+        case .tempTarget: return .tempTargets
+        case .override: return .overrides
+        }
+    }
+}
+
+/// The main page's quick-action button; nil without an action or with one that is not on offer.
+struct WatchQuickButton: Equatable, Sendable {
+    static let diameter: Double = 36
+    /// between the page's bottom line and the button
+    static let spacing: Double = 6
+    static let longPressDuration: Double = 0.5
+
+    let screen: WatchEntryScreen
+    let trigger: WatchQuickActionTrigger
+
+    init?(action: WatchQuickAction, trigger: WatchQuickActionTrigger, available: [WatchEntryScreen]) {
+        guard let screen = action.entryScreen, available.contains(screen) else { return nil }
+        self.screen = screen
+        self.trigger = trigger
+    }
+
+    /// what the page's bottom line gives up at its trailing end
+    static func trailingRoom(for button: WatchQuickButton?) -> Double {
+        button == nil ? 0 : diameter + spacing
+    }
 }
 
 /// A day's step count from one source.

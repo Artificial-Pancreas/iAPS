@@ -42,9 +42,11 @@ struct MainView: View {
     }
 
     /// glucose, IOB/COB and the eventual glucose, the basal and the latest automatic bolus, the chart in the free
-    /// height, then the active temp target or override and the display items
+    /// height, then the active temp target or override and the display items; the quick-action button over the
+    /// bottom trailing corner. The classic layout has the action buttons there.
     private var chartLayout: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let quickButton = state.quickButton
+        return VStack(alignment: .leading, spacing: 2) {
             WatchGlucoseRow(glance: state.glucoseGlance, now: state.timerDate, showsDelta: state.showsDelta, size: 34)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 WatchIOBCOB(iob: state.iobText, cob: state.cobText)
@@ -58,8 +60,14 @@ struct MainView: View {
                 .frame(maxHeight: .infinity)
                 .opacity(isLuminanceReduced ? 0.6 : 1)
             chartFooter
+                .padding(.trailing, CGFloat(WatchQuickButton.trailingRoom(for: quickButton)))
         }
         .gesture(longPresBGs)
+        .overlay(alignment: .bottomTrailing) {
+            if let quickButton {
+                WatchQuickActionButton(button: quickButton)
+            }
+        }
     }
 
     /// The chips, with the first display item beside them where it fits; without chips the display items,

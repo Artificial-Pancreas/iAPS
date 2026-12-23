@@ -497,3 +497,107 @@ final class WatchRunningTempTargetTests: XCTestCase {
         XCTAssertNil(older.runningTempTarget)
     }
 }
+
+final class WatchQuickActionTests: XCTestCase {
+    private let allScreens: [WatchEntryScreen] = [.carbs, .tempTargets, .overrides, .bolus]
+
+    private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
+        let suite = "WatchQuickActionTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try body(defaults)
+    }
+
+    func testDefaultsToNoneAndTapInTheStoreAndTheState() throws {
+        try withDefaults { defaults in
+            XCTAssertEqual(WatchAppSettingsStore.quickAction(in: defaults), .empty)
+            XCTAssertEqual(WatchAppSettingsStore.quickActionTrigger(in: defaults), .tap)
+            var state = WatchState()
+            WatchAppSettingsStore.apply(to: &state, from: defaults)
+            XCTAssertEqual(state.quickAction, "none")
+            XCTAssertEqual(state.chosenQuickAction, .empty)
+            XCTAssertEqual(state.chosenQuickActionTrigger, .tap)
+        }
+    }
+
+    func testEveryChoiceRoundTripsThroughTheStoreAndTheState() throws {
+        try withDefaults { defaults in
+            for action in WatchQuickAction.allCases {
+                for trigger in WatchQuickActionTrigger.allCases {
+                    WatchAppSettingsStore.setQuickAction(action, in: defaults)
+                    WatchAppSettingsStore.setQuickActionTrigger(trigger, in: defaults)
+                    XCTAssertEqual(WatchAppSettingsStore.quickAction(in: defaults), action)
+                    XCTAssertEqual(WatchAppSettingsStore.quickActionTrigger(in: defaults), trigger)
+                    var state = WatchState()
+                    WatchAppSettingsStore.apply(to: &state, from: defaults)
+                    let decoded = try JSONDecoder().decode(WatchState.self, from: JSONEncoder().encode(state))
+                    XCTAssertEqual(decoded.chosenQuickAction, action)
+                    XCTAssertEqual(decoded.chosenQuickActionTrigger, trigger)
+                }
+            }
+        }
+    }
+
+    func testUnknownAndMissingValuesFallBack() throws {
+        try withDefaults { defaults in
+            defaults.set("later", forKey: "watchApp.quickAction")
+            defaults.set("later", forKey: "watchApp.quickActionTrigger")
+            XCTAssertEqual(WatchAppSettingsStore.quickAction(in: defaults), .empty)
+            XCTAssertEqual(WatchAppSettingsStore.quickActionTrigger(in: defaults), .tap)
+        }
+        for json in [
+            #"{"tempTargets":[],"overrides":[]}"#,
+            #"{"tempTargets":[],"overrides":[],"quickAction":"later","quickActionTrigger":"later"}"#
+        ] {
+            let state = try JSONDecoder().decode(WatchState.self, from: Data(json.utf8))
+            XCTAssertEqual(state.chosenQuickAction, .empty)
+            XCTAssertEqual(state.chosenQuickActionTrigger, .tap)
+        }
+    }
+
+    func testEachActionOpensItsScreen() {
+        let screens: [(WatchQuickAction, WatchEntryScreen?)] = [
+            (.empty, nil), (.carbs, .carbs), (.bolus, .bolus), (.tempTarget, .tempTargets), (.override, .overrides)
+        ]
+        XCTAssertEqual(screens.map(\.0), WatchQuickAction.allCases)
+        for (action, screen) in screens {
+            XCTAssertEqual(WatchQuickButton(action: action, trigger: .tap, available: allScreens)?.screen, screen)
+        }
+    }
+
+    func testHiddenWhenTheTreatmentsPageDoesNotOfferTheAction() {
+        func isShown(_ action: WatchQuickAction, usesTempTargets: Bool) -> Bool {
+            WatchQuickButton(
+                action: action,
+                trigger: .tap,
+                available: WatchEntryScreen.available(usesTempTargets: usesTempTargets)
+            ) != nil
+        }
+        XCTAssertEqual(WatchEntryScreen.available(usesTempTargets: true), [.carbs, .tempTargets, .bolus])
+        XCTAssertEqual(WatchEntryScreen.available(usesTempTargets: false), [.carbs, .overrides, .bolus])
+        XCTAssertTrue(isShown(.tempTarget, usesTempTargets: true))
+        XCTAssertFalse(isShown(.tempTarget, usesTempTargets: false))
+        XCTAssertFalse(isShown(.override, usesTempTargets: true))
+        XCTAssertTrue(isShown(.override, usesTempTargets: false))
+        for usesTempTargets in [true, false] {
+            XCTAssertTrue(isShown(.carbs, usesTempTargets: usesTempTargets))
+            XCTAssertTrue(isShown(.bolus, usesTempTargets: usesTempTargets))
+            XCTAssertFalse(isShown(.empty, usesTempTargets: usesTempTargets))
+        }
+    }
+
+    func testTriggerIsKept() {
+        for trigger in WatchQuickActionTrigger.allCases {
+            XCTAssertEqual(WatchQuickButton(action: .carbs, trigger: trigger, available: allScreens)?.trigger, trigger)
+        }
+    }
+
+    /// nothing moves without a button; with one the bottom line ends before it
+    func testTrailingRoom() {
+        XCTAssertEqual(WatchQuickButton.trailingRoom(for: nil), 0)
+        let button = WatchQuickButton(action: .carbs, trigger: .tap, available: allScreens)
+        XCTAssertNotNil(button)
+        XCTAssertGreaterThan(WatchQuickButton.trailingRoom(for: button), WatchQuickButton.diameter)
+    }
+}

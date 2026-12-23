@@ -38,6 +38,27 @@ extension WatchDisplayItem {
     }
 }
 
+extension WatchQuickAction {
+    var displayName: String {
+        switch self {
+        case .empty: return "None"
+        case .carbs: return "Carbs"
+        case .bolus: return "Bolus"
+        case .tempTarget: return "Temp target"
+        case .override: return "Override"
+        }
+    }
+}
+
+extension WatchQuickActionTrigger {
+    var displayName: String {
+        switch self {
+        case .tap: return "Tap"
+        case .longPress: return "Long press"
+        }
+    }
+}
+
 extension WatchConfig {
     final class StateModel: BaseStateModel<Provider> {
         @Injected() private var garmin: GarminManager!
@@ -80,6 +101,24 @@ extension WatchConfig {
             didSet {
                 guard showEventualOnWatch != oldValue else { return }
                 WatchAppSettingsStore.setShowsEventual(showEventualOnWatch)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var quickActionOnWatch = WatchAppSettingsStore.quickAction() {
+            didSet {
+                guard quickActionOnWatch != oldValue else { return }
+                WatchAppSettingsStore.setQuickAction(quickActionOnWatch)
+                let watchManager = self.watchManager
+                Task { await watchManager?.watchAppSettingsChanged() }
+            }
+        }
+
+        @Published var quickActionTriggerOnWatch = WatchAppSettingsStore.quickActionTrigger() {
+            didSet {
+                guard quickActionTriggerOnWatch != oldValue else { return }
+                WatchAppSettingsStore.setQuickActionTrigger(quickActionTriggerOnWatch)
                 let watchManager = self.watchManager
                 Task { await watchManager?.watchAppSettingsChanged() }
             }

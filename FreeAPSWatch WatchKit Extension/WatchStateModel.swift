@@ -94,10 +94,20 @@ class WatchStateModel: NSObject, ObservableObject {
     /// the eventual glucose over the chart; the last value received
     @Published var showsEventual = UserDefaults.standard.object(forKey: WatchStateModel.showEventualKey) as? Bool ?? true
 
+    /// the main page's button; the last values received
+    @Published var quickAction = WatchQuickAction(
+        stored: UserDefaults.standard.string(forKey: WatchStateModel.quickActionKey)
+    )
+    @Published var quickActionTrigger = WatchQuickActionTrigger(
+        stored: UserDefaults.standard.string(forKey: WatchStateModel.quickActionTriggerKey)
+    )
+
     private static let showChartKey = "showChart"
     private static let showDeltaKey = "showDelta"
     private static let showEventualKey = "showEventual"
     private static let secondDisplayKey = "secondDisplay"
+    private static let quickActionKey = "quickAction"
+    private static let quickActionTriggerKey = "quickActionTrigger"
     /// read by `WorkoutManager` when a workout ends
     static let saveWorkoutsKey = "saveWorkouts"
 
@@ -121,6 +131,24 @@ class WatchStateModel: NSObject, ObservableObject {
     /// the items under the chart, each once
     var chartItems: [WatchDisplayItem] {
         WatchDisplayItem.chartItems(first: displayOnWatch, second: secondDisplay)
+    }
+
+    var availableEntryScreens: [WatchEntryScreen] {
+        WatchEntryScreen.available(usesTempTargets: profilesOrTempTargets)
+    }
+
+    var quickButton: WatchQuickButton? {
+        WatchQuickButton(action: quickAction, trigger: quickActionTrigger, available: availableEntryScreens)
+    }
+
+    /// the app root presents it as a sheet
+    func open(_ screen: WatchEntryScreen) {
+        switch screen {
+        case .carbs: isCarbsViewActive = true
+        case .tempTargets: isTempTargetViewActive = true
+        case .overrides: isOverridesViewActive = true
+        case .bolus: isBolusViewActive = true
+        }
     }
 
     func addMeal(_ carbs: Int, fat: Int, protein: Int) {
@@ -321,6 +349,14 @@ class WatchStateModel: NSObject, ObservableObject {
         if showsEventual != state.showsEventual {
             showsEventual = state.showsEventual
             UserDefaults.standard.set(showsEventual, forKey: Self.showEventualKey)
+        }
+        if quickAction != state.chosenQuickAction {
+            quickAction = state.chosenQuickAction
+            UserDefaults.standard.set(quickAction.rawValue, forKey: Self.quickActionKey)
+        }
+        if quickActionTrigger != state.chosenQuickActionTrigger {
+            quickActionTrigger = state.chosenQuickActionTrigger
+            UserDefaults.standard.set(quickActionTrigger.rawValue, forKey: Self.quickActionTriggerKey)
         }
         if saveWorkouts != state.savesWorkouts {
             saveWorkouts = state.savesWorkouts

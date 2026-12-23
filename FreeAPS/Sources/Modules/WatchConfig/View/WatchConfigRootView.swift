@@ -39,6 +39,28 @@ extension WatchConfig {
                     }
                 }
 
+                // the classic layout has all the action buttons on its main page
+                if state.showChartOnWatch {
+                    Section {
+                        Picker("Quick action", selection: $state.quickActionOnWatch) {
+                            ForEach(WatchQuickAction.allCases) { action in
+                                Text(action.displayName).tag(action)
+                            }
+                        }
+                        if state.quickActionOnWatch != .empty {
+                            Picker("Quick action responds to", selection: $state.quickActionTriggerOnWatch) {
+                                ForEach(WatchQuickActionTrigger.allCases) { trigger in
+                                    Text(trigger.displayName).tag(trigger)
+                                }
+                            }
+                        }
+                    } footer: {
+                        Text(
+                            "A button in the corner of the watch app's main page. Temp target and Override show only when chosen as the adjustment button."
+                        )
+                    }
+                }
+
                 Section {
                     Toggle("Save workouts to Health", isOn: $state.saveWorkoutsToHealth)
                 } footer: {

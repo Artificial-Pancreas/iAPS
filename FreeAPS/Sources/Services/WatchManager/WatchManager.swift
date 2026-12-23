@@ -73,6 +73,28 @@ enum WatchAppSettingsStore {
         defaults.set(shows, forKey: showEventualKey)
     }
 
+    private static let quickActionKey = "watchApp.quickAction"
+
+    /// the button on the watch app's main page; none unless the user chose an action
+    static func quickAction(in defaults: UserDefaults = .standard) -> WatchQuickAction {
+        WatchQuickAction(stored: defaults.string(forKey: quickActionKey))
+    }
+
+    static func setQuickAction(_ action: WatchQuickAction, in defaults: UserDefaults = .standard) {
+        defaults.set(action.rawValue, forKey: quickActionKey)
+    }
+
+    private static let quickActionTriggerKey = "watchApp.quickActionTrigger"
+
+    /// a tap unless the user chose the long press
+    static func quickActionTrigger(in defaults: UserDefaults = .standard) -> WatchQuickActionTrigger {
+        WatchQuickActionTrigger(stored: defaults.string(forKey: quickActionTriggerKey))
+    }
+
+    static func setQuickActionTrigger(_ trigger: WatchQuickActionTrigger, in defaults: UserDefaults = .standard) {
+        defaults.set(trigger.rawValue, forKey: quickActionTriggerKey)
+    }
+
     /// The eventual glucose as the watch shows it: one decimal in mmol/L, none in mg/dL.
     static func eventualText(_ value: Decimal, mmol: Bool) -> String? {
         let formatter = NumberFormatter()
@@ -98,6 +120,8 @@ enum WatchAppSettingsStore {
         state.secondDisplayOnWatch = secondDisplayItem(in: defaults).rawValue
         state.showDelta = showsDelta(in: defaults)
         state.showEventual = showsEventual(in: defaults)
+        state.quickAction = quickAction(in: defaults).rawValue
+        state.quickActionTrigger = quickActionTrigger(in: defaults).rawValue
         state.saveWorkouts = savesWorkouts(in: defaults)
     }
 }

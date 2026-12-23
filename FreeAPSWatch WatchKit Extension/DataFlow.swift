@@ -44,6 +44,10 @@ struct WatchState: Codable {
     var showDelta: Bool?
     /// the eventual glucose over the watch app's chart; nil (an older phone app) means on
     var showEventual: Bool?
+    /// `WatchQuickAction` raw value of the main page's button; nil (an older phone app) or unknown means none
+    var quickAction: String?
+    /// `WatchQuickActionTrigger` raw value; nil or unknown means a tap
+    var quickActionTrigger: String?
     /// the basal and the latest automatic bolus for the dosing line; nil from an older phone app
     var dosing: WatchDosing?
     /// the phone's glucose units are mmol/L; nil from an older phone app
@@ -61,6 +65,9 @@ struct WatchState: Codable {
     var secondDisplayItem: WatchDisplayItem {
         secondDisplayOnWatch.flatMap(WatchDisplayItem.init(rawValue:)) ?? .empty
     }
+
+    var chosenQuickAction: WatchQuickAction { WatchQuickAction(stored: quickAction) }
+    var chosenQuickActionTrigger: WatchQuickActionTrigger { WatchQuickActionTrigger(stored: quickActionTrigger) }
 }
 
 /// The pump's basal and the loop's latest automatic bolus, for the watch app's dosing line; display only.
@@ -216,6 +223,34 @@ enum WatchDisplayItem: String, CaseIterable, Codable, Identifiable, Sendable {
     static func chartItems(first: AwConfig, second: WatchDisplayItem) -> [WatchDisplayItem] {
         let first = WatchDisplayItem(first)
         return second == .empty || second == first ? [first] : [first, second]
+    }
+}
+
+/// What the button on the watch app's main page opens.
+enum WatchQuickAction: String, CaseIterable, Identifiable, Sendable {
+    case empty = "none"
+    case carbs
+    case bolus
+    case tempTarget
+    case override
+
+    var id: String { rawValue }
+
+    /// none without a value or with one this version does not know
+    init(stored: String?) {
+        self = stored.flatMap(WatchQuickAction.init(rawValue:)) ?? .empty
+    }
+}
+
+/// How the button on the watch app's main page is pressed.
+enum WatchQuickActionTrigger: String, CaseIterable, Identifiable, Sendable {
+    case tap
+    case longPress
+
+    var id: String { rawValue }
+
+    init(stored: String?) {
+        self = stored.flatMap(WatchQuickActionTrigger.init(rawValue:)) ?? .tap
     }
 }
 
