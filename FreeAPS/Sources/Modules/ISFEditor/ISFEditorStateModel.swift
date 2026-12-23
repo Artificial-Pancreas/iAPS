@@ -65,16 +65,21 @@ extension ISFEditor {
             return formatter
         }()
 
+        /// Puts the rows in order and returns them as the schedule to save
+        func orderedSchedule() -> [InsulinSensitivityEntry] {
+            validate()
+            return items.map { item in
+                let date = Date(timeIntervalSince1970: timeValues[item.timeIndex])
+                let minutes = Int(date.timeIntervalSince1970 / 60)
+                let rate = rateValues[item.rateIndex]
+                return InsulinSensitivityEntry(sensitivity: rate, offset: minutes, start: Self.formatter.string(from: date))
+            }
+        }
+
         func save() {
+            let sensitivities = orderedSchedule()
             Task {
                 let settings = await settingsManager.settings
-
-                let sensitivities = items.map { item -> InsulinSensitivityEntry in
-                    let date = Date(timeIntervalSince1970: self.timeValues[item.timeIndex])
-                    let minutes = Int(date.timeIntervalSince1970 / 60)
-                    let rate = self.rateValues[item.rateIndex]
-                    return InsulinSensitivityEntry(sensitivity: rate, offset: minutes, start: Self.formatter.string(from: date))
-                }
                 let profile = InsulinSensitivities(
                     units: units,
                     userPreferredUnits: settings.units,
