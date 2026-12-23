@@ -247,10 +247,12 @@ extension Stat {
             return outcome
         }
 
-        /// The backfill's days: the longest period the Meals tab shows, up to now.
+        /// The backfill's days: the longest period the Meals tab shows, up to 24 hours ago. The later meals are still in
+        /// the carbs file, which History edits: it takes a meal's fat and protein from the Meals row when there is one,
+        /// and a source can lack them.
         static func mealBackfillWindow(now: Date, calendar: Calendar) -> DateInterval {
             let start = mealsRange(.days90, now: now, calendar: calendar).start
-            return DateInterval(start: start, end: Swift.max(start, now))
+            return DateInterval(start: start, end: Swift.max(start, now.addingTimeInterval(.hours(-24))))
         }
 
         static func backfillMeals(
@@ -267,7 +269,7 @@ extension Stat {
             let entries = try await reader.entries(read, storage.fetchMealIDs())
             let added = try await storage.backfillMeals(entries, window: window)
             return MealBackfillOutcome(
-                found: MealBackfill.inWindow(entries, window).count,
+                found: MealBackfill.inWindow(entries, DateInterval(start: window.start, end: Swift.max(window.start, now))).count,
                 added: added.count,
                 days: Set(added.map { calendar.startOfDay(for: $0) }).count
             )
@@ -1120,6 +1122,40 @@ extension Stat.Provider {
             isEntered: first.source == .entered,
             isBackfilled: first.source == .backfilled
         )
+    }
+}
+
+/// The meals backfill under way, one at a time in the app: it goes on when the screen is closed, and the screen opened
+/// again follows it.
+@MainActor final class MealBackfillRunner {
+    static let shared = MealBackfillRunner()
+
+    struct Finished: Equatable, Sendable {
+        let added: Int
+        /// the card's result line
+        let message: String
+    }
+
+    struct Run {
+        let source: Stat.MealBackfillSource
+        let task: Task<Finished, Never>
+    }
+
+    private(set) var current: Run?
+
+    /// Starts the backfill, unless one is under way.
+    /// - Returns: the one under way
+    func start(_ source: Stat.MealBackfillSource, _ backfill: @escaping @MainActor() async -> Finished) -> Run {
+        if let current {
+            return current
+        }
+        let run = Run(source: source, task: Task {
+            let finished = await backfill()
+            self.current = nil
+            return finished
+        })
+        current = run
+        return run
     }
 }
 

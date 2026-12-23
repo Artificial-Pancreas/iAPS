@@ -251,6 +251,7 @@ extension Stat {
             refresh(showLoading: true)
             loadPatchTopicUnlessShown()
             loadMealBackfillSources()
+            followMealBackfillUnderWay()
             observeForeground()
         }
 
@@ -968,34 +969,44 @@ extension Stat {
             }
         }
 
-        /// Fills in the Meals tab's missing days from the source, one backfill at a time; it goes on when the screen is
-        /// closed. The rows added are read at once here, and by Home's meal card (`mealsChanged`).
+        /// Fills in the Meals tab's missing days from the source, one backfill at a time (`MealBackfillRunner`); it goes on
+        /// when the screen is closed. The rows added are read at once here, and by Home's meal card (`mealsChanged`).
         func backfillMeals(from source: MealBackfillSource) {
             guard mealBackfill.running == nil else { return }
-            mealBackfill.running = source
-            mealBackfill.result = nil
             let provider = self.provider
             let appCoordinator = self.appCoordinator
-            Task { [weak self] in
-                let result: String
-                var added = 0
+            follow(MealBackfillRunner.shared.start(source) {
                 do {
                     let outcome = try await provider.backfillMeals(from: source)
-                    added = outcome.added
-                    result = MealBackfillState.message(outcome, source: source)
+                    if outcome.added > 0 {
+                        appCoordinator?.sendMealsChanged()
+                    }
+                    return .init(added: outcome.added, message: MealBackfillState.message(outcome, source: source))
                 } catch {
                     // the description only: a URL error's details have the Nightscout address
                     warning(.service, "Statistics: the meals couldn't be filled in: \(error.localizedDescription)")
-                    result = MealBackfillState.message(error, source: source)
+                    return .init(added: 0, message: MealBackfillState.message(error, source: source))
                 }
-                if added > 0 {
-                    appCoordinator?.sendMealsChanged()
-                }
+            })
+        }
+
+        /// The backfill started on the screen before this one, still under way.
+        private func followMealBackfillUnderWay() {
+            guard mealBackfill.running == nil, let run = MealBackfillRunner.shared.current else { return }
+            follow(run)
+        }
+
+        /// Shows the backfill running, then its result.
+        private func follow(_ run: MealBackfillRunner.Run) {
+            mealBackfill.running = run.source
+            mealBackfill.result = nil
+            Task { [weak self] in
+                let finished = await run.task.value
                 guard let self else { return }
                 self.mealBackfill.running = nil
-                self.mealBackfill.result = result
+                self.mealBackfill.result = finished.message
                 // down: coming up reads (`wentDown`)
-                if added > 0, !self.wentDown, self.tab == .meals {
+                if finished.added > 0, !self.wentDown, self.tab == .meals {
                     self.refresh(showLoading: false)
                 }
             }

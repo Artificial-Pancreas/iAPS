@@ -1011,7 +1011,7 @@ protocol StatProvider: Provider {
     /// where the Meals tab's missing days can be filled in from: Nightscout when configured, Apple Health on a device
     /// that has it
     func mealBackfillSources() async -> [Stat.MealBackfillSource]
-    /// Adds the Meals rows of the last 90 days the source has and the store lacks. The statistics' rows only: no carbs
+    /// Adds the Meals rows of the last 90 days, up to 24 hours ago, the source has and the store lacks. The statistics' rows only: no carbs
     /// entry, nothing for the loop, no upload. Throws when the source couldn't be read (nothing is added then)
     func backfillMeals(from source: Stat.MealBackfillSource) async throws -> MealBackfillOutcome
     /// The Patches topic's naming, nil without a session in the last 120 days (the topic isn't offered). Throws when

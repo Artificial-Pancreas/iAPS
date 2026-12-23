@@ -302,7 +302,7 @@ struct MealBackfillPlan: Sendable, Equatable {
 
 /// What a backfill did.
 struct MealBackfillOutcome: Sendable, Equatable {
-    /// the meals the source has in the window
+    /// the meals the source has from the window's start up to now
     let found: Int
     /// the meals added (or marked saved), and the calendar days they are on
     let added: Int

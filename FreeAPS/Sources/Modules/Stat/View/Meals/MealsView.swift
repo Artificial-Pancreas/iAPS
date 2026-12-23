@@ -554,7 +554,7 @@ struct MealsBackfillCard: View {
             Text("Missing days")
                 .statsSectionTitle()
             Text(
-                "Adds the meals of the last 90 days that these statistics lack. Only the statistics change: not the loop, not the carbs on board."
+                "Adds the meals of the last 90 days, up to 24 hours ago, that these statistics lack. Only the statistics change: not the loop, not the carbs on board."
             )
             .statsNote()
             VStack(spacing: 8) {

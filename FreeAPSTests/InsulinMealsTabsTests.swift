@@ -3701,7 +3701,8 @@ final class MealBackfillTests: XCTestCase {
     /// 2026-10-20 12:00
     private let now = StatsFixtures.day0.addingTimeInterval(.hours(12))
 
-    private var window: DateInterval { Stat.Provider.mealBackfillWindow(now: now, calendar: calendar) }
+    /// the rules' tests' own, up to `now`
+    private var window: DateInterval { DateInterval(start: at(-90 * 1440), end: now) }
 
     /// Minutes from `now`.
     private func at(_ minutes: Double) -> Date { now.addingTimeInterval(.minutes(minutes)) }
@@ -3818,13 +3819,20 @@ final class MealBackfillTests: XCTestCase {
         XCTAssertEqual(plan.inserts.count, 1)
     }
 
-    /// The 90 days of the tab's longest period, up to now.
+    /// The 90 days of the tab's longest period, without the last 24 hours (the carbs file's).
     func testWindowAndFutureEntries() {
-        XCTAssertEqual(window.end, now)
+        let window = Stat.Provider.mealBackfillWindow(now: now, calendar: calendar)
+        XCTAssertEqual(window.end, at(-1440))
         XCTAssertEqual(window.start, calendar.date(byAdding: .day, value: -89, to: StatsFixtures.day0))
         let first = window.start.timeIntervalSince(now) / 60
-        let entries = [entry("before", first - 1, 10), entry("first", first, 10), entry("now", 0, 10), entry("future", 1, 10)]
-        XCTAssertEqual(MealBackfill.plan(entries, rows: [], window: window).inserts.map(\.ids), [["first"], ["now"]])
+        let entries = [
+            entry("before", first - 1, 10),
+            entry("first", first, 10),
+            entry("last", -1440, 10),
+            entry("in the carbs file", -1439, 10),
+            entry("future", 1, 10)
+        ]
+        XCTAssertEqual(MealBackfill.plan(entries, rows: [], window: window).inserts.map(\.ids), [["first"], ["last"]])
     }
 
     // MARK: - Carb equivalents
@@ -4017,16 +4025,17 @@ final class MealBackfillTests: XCTestCase {
         .health { interval in samples.filter { interval.contains($0.date) } }
     }
 
-    /// Two meals (yesterday's with equivalents), one of today, one ahead, as Nightscout has them.
+    /// Four meals more than 24 hours ago (one with equivalents), one of today, one ahead, as Nightscout has them.
     private var treatments: [NightscoutMealTreatment] {
         [
-            upload("saved", -2000, 40, created: -2000),
-            upload("unsaved", -1500, 30, created: -1500),
-            upload("missing", -1400, 45, created: -1400),
+            upload("saved", -3500, 40, created: -3500),
+            upload("unsaved", -3000, 30, created: -3000),
+            upload("missing", -2900, 45, created: -2900),
+            upload("late", -1500, 12, created: -1500),
             upload("today", -100, 12, created: -100),
             upload("ahead", 60, 20, created: -5)
-        ] + equivalents(fat: 20, protein: 30, from: -1400).enumerated().map {
-            upload("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -1400)
+        ] + equivalents(fat: 20, protein: 30, from: -2900).enumerated().map {
+            upload("e\($0.offset)", $0.element.minutes, $0.element.carbs, created: -2900)
         }
     }
 
@@ -4046,8 +4055,8 @@ final class MealBackfillTests: XCTestCase {
     /// A store with a saved row (fat, a micronutrient) and an unsaved one.
     private func store() async throws -> NSPersistentContainer {
         let container = StatsFixtures.inMemoryContainer()
-        let saved = at(-2000)
-        let unsaved = at(-1500)
+        let saved = at(-3500)
+        let unsaved = at(-3000)
         try await container.performBackgroundTask { context in
             let meal = Meals(context: context)
             meal.id = "saved"
@@ -4074,7 +4083,7 @@ final class MealBackfillTests: XCTestCase {
         StoredRow(id: "saved", carbs: 41, fat: 9, isSaved: true, micronutrients: 1),
         StoredRow(id: "unsaved", carbs: 30, fat: 6, isSaved: true, micronutrients: 0),
         StoredRow(id: "missing", carbs: 45, fat: 0, isSaved: true, micronutrients: 0),
-        StoredRow(id: "today", carbs: 12, fat: 0, isSaved: true, micronutrients: 0)
+        StoredRow(id: "late", carbs: 12, fat: 0, isSaved: true, micronutrients: 0)
     ]
 
     func testNightscoutBackfillStored() async throws {
@@ -4084,18 +4093,18 @@ final class MealBackfillTests: XCTestCase {
         XCTAssertEqual(before.map(\.carbs), [41])
 
         let outcome = try await run(nightscout(treatments), storage)
-        XCTAssertEqual(outcome, MealBackfillOutcome(found: 4, added: 3, days: 2))
+        XCTAssertEqual(outcome, MealBackfillOutcome(found: 5, added: 3, days: 2))
         let rows = try await storedRows(container)
         XCTAssertEqual(rows, filled)
         let points = try await storage.fetchMealPoints(from: window.start, to: window.end)
         XCTAssertEqual(points.map(\.carbs), [41, 30, 45, 12])
-        XCTAssertEqual(points.map(\.actualDate), [at(-2000), at(-1500), at(-1400), at(-100)])
+        XCTAssertEqual(points.map(\.actualDate), [at(-3500), at(-3000), at(-2900), at(-1500)])
         let counts = try await StatsFixtures.rowCounts(container)
         XCTAssertEqual(counts, ["Meals": 4, "Micronutrient": 1])
 
         // again: nothing
         let again = try await run(nightscout(treatments), storage)
-        XCTAssertEqual(again, MealBackfillOutcome(found: 4, added: 0, days: 0))
+        XCTAssertEqual(again, MealBackfillOutcome(found: 5, added: 0, days: 0))
         let unchanged = try await storedRows(container)
         XCTAssertEqual(unchanged, filled)
     }
@@ -4104,7 +4113,7 @@ final class MealBackfillTests: XCTestCase {
         let container = try await store()
         let storage = CoreDataStorage(container: container)
         let outcome = try await run(health(samples), storage)
-        XCTAssertEqual(outcome, MealBackfillOutcome(found: 4, added: 3, days: 2))
+        XCTAssertEqual(outcome, MealBackfillOutcome(found: 5, added: 3, days: 2))
         let rows = try await storedRows(container)
         XCTAssertEqual(rows, filled)
         let points = try await storage.fetchMealPoints(from: window.start, to: window.end)
@@ -4125,6 +4134,64 @@ final class MealBackfillTests: XCTestCase {
             let rows = try await storedRows(container)
             XCTAssertEqual(rows, filled)
         }
+    }
+
+    /// The last 24 hours' meals are in the carbs file, and History's edit of one takes its fat and protein from a Meals
+    /// row: none is added there, and none changed.
+    func testMealsOfTheCarbsFileAreLeftAlone() async throws {
+        let container = StatsFixtures.inMemoryContainer()
+        let date = at(-200)
+        try await container.performBackgroundTask { context in
+            let meal = Meals(context: context)
+            meal.id = "unsaved"
+            meal.actualDate = date
+            meal.carbs = NSDecimalNumber(value: 30)
+            try context.save()
+        }
+        let storage = CoreDataStorage(container: container)
+        let recent = [("watch", -1430.0), ("unsaved", -200.0), ("shortcut", -5.0)]
+        let readers = [
+            health(recent.map { sample($0.0, $0.1, 30, created: $0.1) }),
+            nightscout(recent.map { upload($0.0, $0.1, 30, created: $0.1) })
+        ]
+        for reader in readers {
+            let outcome = try await run(reader, storage)
+            XCTAssertEqual(outcome, MealBackfillOutcome(found: 3, added: 0, days: 0))
+        }
+        let rows = try await storedRows(container)
+        XCTAssertEqual(rows, [StoredRow(id: "unsaved", carbs: 30, fat: 0, isSaved: false, micronutrients: 0)])
+    }
+
+    /// One backfill at a time, whichever screen starts it: a second start gets the one under way.
+    @MainActor func testOneBackfillAtATime() async {
+        let runner = MealBackfillRunner()
+        XCTAssertNil(runner.current)
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var started: [Stat.MealBackfillSource] = []
+        let first = runner.start(.nightscout) {
+            started.append(.nightscout)
+            for await _ in gate {}
+            return .init(added: 2, message: "first")
+        }
+        await Task.yield()
+        XCTAssertEqual(runner.current?.source, .nightscout)
+        let second = runner.start(.health) {
+            started.append(.health)
+            return .init(added: 0, message: "second")
+        }
+        XCTAssertEqual(second.source, .nightscout)
+        open.finish()
+        let results = [await first.task.value, await second.task.value]
+        XCTAssertEqual(results.map(\.message), ["first", "first"])
+        XCTAssertNil(runner.current)
+
+        let third = await runner.start(.health) {
+            started.append(.health)
+            return .init(added: 0, message: "third")
+        }.task.value
+        XCTAssertEqual(third.message, "third")
+        XCTAssertEqual(started, [.nightscout, .health])
+        XCTAssertNil(runner.current)
     }
 
     /// A page that fails: nothing of the ones before is added.
