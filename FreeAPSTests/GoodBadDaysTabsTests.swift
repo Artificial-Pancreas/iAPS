@@ -1257,4 +1257,5 @@ private struct NoNightscout: NightscoutManager {
     func fetchProfile() async throws -> [FetchedNightscoutProfileStore] { [] }
     func fetchInsulin(since _: Date) async -> AsyncStream<FetchInsulinProgress> { AsyncStream { $0.finish() } }
     func cgmBackfillSource() async -> NightscoutCGMBackfillSource? { nil }
+    func mealBackfillReader() async throws -> MealBackfillReader { throw MealBackfillError.nightscoutNotConfigured }
 }

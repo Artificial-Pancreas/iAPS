@@ -305,7 +305,7 @@ extension NightscoutAPI {
     }
 }
 
-// MARK: - Insulin and CGM backfill (read-only, on demand)
+// MARK: - Insulin, CGM and meals backfill (read-only, on demand)
 
 extension NightscoutAPI {
     /// One page of the treatments of one insulin query, newest first: at most `treatmentsPageSize`, the newest ones
@@ -350,6 +350,20 @@ extension NightscoutAPI {
         return try await fetchLossy(Config.treatmentsPath, query: items, as: NightscoutInsulinTreatment.self)
     }
 
+    /// One page of the meals backfill's treatments, newest first: at most `treatmentsPageSize`, the newest ones with
+    /// `created_at` in the interval (both ends included).
+    func fetchMealTreatments(
+        _ query: NightscoutMealQuery,
+        dateInterval: DateInterval
+    ) async throws -> [NightscoutMealTreatment] {
+        let items = query.queryItems + [
+            URLQueryItem(name: "find[created_at][$gte]", value: dateInterval.start.formatted(.iso8601WithFractionalSeconds)),
+            URLQueryItem(name: "find[created_at][$lte]", value: dateInterval.end.formatted(.iso8601WithFractionalSeconds)),
+            URLQueryItem(name: "count", value: "\(Config.treatmentsPageSize)")
+        ]
+        return try await fetchLossy(Config.treatmentsPath, query: items, as: NightscoutMealTreatment.self)
+    }
+
     /// One page of profile documents, newest first: at most `profilesPageSize`, the newest ones with `startDate` in
     /// the interval (both ends included). Nightscout compares `startDate` as stored (a string): documents dated in
     /// another format than ISO UTC can fall outside.
@@ -385,7 +399,7 @@ extension NightscoutAPI {
         )
         let elements = downloaded.compactMap(\.element)
         if elements.count < downloaded.count {
-            warning(.nightscout, "Insulin backfill: \(downloaded.count - elements.count) documents could not be read")
+            warning(.nightscout, "Backfill: \(downloaded.count - elements.count) documents could not be read")
         }
         return elements
     }
