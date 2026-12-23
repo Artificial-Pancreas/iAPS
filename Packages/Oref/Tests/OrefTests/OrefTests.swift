@@ -167,7 +167,7 @@ private let preferencesJSON = """
   "resistance_lowers_target": false, "adv_target_adjustments": false, "exercise_mode": false,
   "half_basal_exercise_target": 160, "maxCOB": 120, "wide_bg_target_range": false,
   "skip_neutral_temps": false, "unsuspend_if_no_temp": false, "min_5m_carbimpact": 8,
-  "max_meal_absorption_time": 7.5,
+  "max_meal_absorption_time": 7.5, "cob_apply_current_deviation": false,
   "autotune_isf_adjustmentFraction": 1, "remainingCarbsFraction": 1, "remainingCarbsCap": 90,
   "enableUAM": true, "A52_risk_enable": false, "enableSMB_with_COB": true,
   "enableSMB_with_temptarget": false, "enableSMB_always": true, "enableSMB_after_carbs": false,
@@ -379,7 +379,7 @@ private let orefSettingsKeys: Set<String> = [
         preferences.timestamp = Date(timeIntervalSince1970: 1_800_000_000)
         let keys = try AppJSON.keys(preferences)
         #expect(keys == Set(try #require(AppJSON.object(preferencesJSON).allKeys as? [String])))
-        #expect(keys.count == 51)
+        #expect(keys.count == 52)
         #expect(!keys.contains("timestamp"))
         #expect(try AppJSON.decoder.decode(Preferences.self, from: AppJSON.encoder.encode(preferences)).timestamp == nil)
     }
@@ -392,6 +392,7 @@ private let orefSettingsKeys: Set<String> = [
         StrictJSON.expectEqual(object["rewind_resets_autosens"], true)
         StrictJSON.expectEqual(object["updateInterval"], 20)
         StrictJSON.expectEqual(object["max_meal_absorption_time"], 6)
+        StrictJSON.expectEqual(object["cob_apply_current_deviation"], true)
     }
 
     @Test func everyKeyIsRequired() throws {
@@ -403,7 +404,7 @@ private let orefSettingsKeys: Set<String> = [
 
     /// The keys of settings added since, with their defaults.
     private static var addedKeys: [String: NSObject] {
-        ["max_meal_absorption_time": NSNumber(value: 6)]
+        ["max_meal_absorption_time": NSNumber(value: 6), "cob_apply_current_deviation": NSNumber(value: true)]
     }
 
     /// Preferences saved without the added keys keep every other value and have the defaults for those.

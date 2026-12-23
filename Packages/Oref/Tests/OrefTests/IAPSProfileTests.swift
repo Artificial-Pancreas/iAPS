@@ -91,7 +91,7 @@ import Testing
             highTemptargetRaisesSensitivity: true, lowTemptargetLowersSensitivity: true,
             sensitivityRaisesTarget: true, resistanceLowersTarget: true, exerciseMode: true,
             halfBasalExerciseTarget: 140, maxCOB: 90, skipNeutralTemps: true, min5mCarbimpact: 3,
-            maxMealAbsorptionTime: 20,
+            maxMealAbsorptionTime: 20, cobApplyCurrentDeviation: false,
             autotuneISFAdjustmentFraction: 0.5, remainingCarbsFraction: 0.75, remainingCarbsCap: 60,
             enableUAM: true, enableSMBWithCOB: true, enableSMBWithTemptarget: true, enableSMBAlways: true,
             enableSMBAfterCarbs: true, allowSMBWithHighTemptarget: true, maxSMBBasalMinutes: 60,
@@ -120,6 +120,7 @@ import Testing
         #expect(profile.skipNeutralTemps)
         #expect(profile.min5mCarbImpact == 3)
         #expect(profile.maxMealAbsorptionTime == 20) // held to its range by the meal calculation
+        #expect(profile.cobApplyCurrentDeviation == false)
         #expect(profile.autotuneISFAdjustmentFraction == 0.5)
         #expect(profile.remainingCarbsFraction == 0.75)
         #expect(profile.remainingCarbsCap == 60)

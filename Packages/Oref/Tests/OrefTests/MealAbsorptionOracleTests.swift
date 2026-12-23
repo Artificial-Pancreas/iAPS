@@ -121,5 +121,49 @@
             #expect(result.carbs == 100)
             #expect(result.mealCOB > 0 && result.mealCOB < 100)
         }
+
+        // MARK: Current deviation
+
+        static func preferences(applyingCurrentDeviation: Bool) -> Preferences {
+            var preferences = Preferences()
+            preferences.cobApplyCurrentDeviation = applyingCurrentDeviation
+            return preferences
+        }
+
+        /// 60 g two hours ago, and glucose flat, rising by 25 every 5 minutes for the last 15, and flat again for
+        /// 15 minutes after that rise: applied, the current deviation takes the carbs away and gives them back.
+        @Test(arguments: [(true, [23, 0, 13]), (false, [23, 13, 13])]) func aRiseAndTheCarbsOnBoard(
+            applied: Bool, expected: [Double]
+        ) throws {
+            let traces: [(Int) -> Int] = [
+                { _ in 100 }, { 100 + 25 * max(0, 3 - $0) }, { 100 + 25 * max(0, 3 - max(0, $0 - 3)) }
+            ]
+            let onBoard = try traces.map { glucose in
+                try MealOracleTests.recentCarbs(Self.input(
+                    carbs: [(60, 120)], preferences: Self.preferences(applyingCurrentDeviation: applied), glucose: glucose
+                )).0.mealCOB
+            }
+            #expect(onBoard == expected)
+        }
+
+        /// 15 g for a low 20 minutes ago, 2.5 hours after 50 g, rising since. The deviations are the same, and a
+        /// profile without the setting has it on.
+        @Test func aLowTreatedAfterAMeal() throws {
+            func input(_ applied: Bool) throws -> MealCase {
+                try Self.input(
+                    carbs: [(50, 150), (15, 20)], preferences: Self.preferences(applyingCurrentDeviation: applied),
+                    glucose: { 100 + 4 * max(0, 20 - 5 * $0) }
+                )
+            }
+            let (on, text) = try MealOracleTests.recentCarbs(input(true))
+            let (off, _) = try MealOracleTests.recentCarbs(input(false))
+            #expect(on.carbs == 15 && on.mealCOB == 3)
+            #expect(off.carbs == 65 && off.mealCOB == 9)
+            #expect(on.currentDeviation == off.currentDeviation)
+            #expect(on.allDeviations == off.allDeviations)
+            var without = try input(true)
+            without.profile.cobApplyCurrentDeviation = nil
+            #expect(try MealOracleTests.recentCarbs(without).1 == text)
+        }
     }
 #endif

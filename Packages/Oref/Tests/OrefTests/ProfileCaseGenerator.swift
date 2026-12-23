@@ -384,6 +384,7 @@ struct ProfileCaseGenerator {
         // drawn from a copy: every other value stays the one of its seed
         var added = rng
         p.maxMealAbsorptionTime = added.pick("6 6 6 3 12 4.5 8 0 2.99 20")
+        p.cobApplyCurrentDeviation = added.chance(0.5)
         return p
     }
 

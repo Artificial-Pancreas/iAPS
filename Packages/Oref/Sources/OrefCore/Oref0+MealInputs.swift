@@ -15,6 +15,8 @@ public extension Oref0 {
         public var sensitivities: [SensitivityScheduleEntry]
         /// Hours a carb entry counts in the carbs on board: held to 3...12; nil or NaN for 6.
         public var maxMealAbsorptionTime: Double?
+        /// Whether half of the current deviation is the least each bucket after a meal absorbs.
+        public var applyCurrentDeviation: Bool
 
         public init(
             insulin: IOBSettings,
@@ -22,7 +24,8 @@ public extension Oref0 {
             min5mCarbImpact: Double,
             maxCOB: Double,
             sensitivities: [SensitivityScheduleEntry],
-            maxMealAbsorptionTime: Double? = nil
+            maxMealAbsorptionTime: Double? = nil,
+            applyCurrentDeviation: Bool = true
         ) {
             self.insulin = insulin
             self.carbRatio = carbRatio
@@ -30,6 +33,7 @@ public extension Oref0 {
             self.maxCOB = maxCOB
             self.sensitivities = sensitivities
             self.maxMealAbsorptionTime = maxMealAbsorptionTime
+            self.applyCurrentDeviation = applyCurrentDeviation
         }
 
         /// `maxMealAbsorptionTime` as the calculation uses it, in whole milliseconds.

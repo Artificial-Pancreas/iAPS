@@ -542,6 +542,11 @@
                 reach("no current deviation", result.currentDeviation == nil)
                 reach("no deviations", result.allDeviations.isEmpty)
                 reach("deviations", result.allDeviations.count >= 3)
+                reach(
+                    "current deviation over the least absorption, not applied",
+                    profile.cobApplyCurrentDeviation == false && !inWindow.isEmpty
+                        && (result.currentDeviation ?? 0) / 2 > profile.min5mCarbImpact
+                )
                 reach("bolus wizard carbs", result.bwFound)
                 reach("journal carbs", result.journalCarbs > 0)
             }
@@ -565,7 +570,8 @@
             "empty profile schedule", "pump schedule other than the profile's", "bolus wizard record", "journal carb record",
             "script error: carb ratio", "script error: pump schedule", "script error: profile schedule", "slopes NaN",
             "carbs on board", "carbs on board held at maxCOB", "older carbs left out of the total", "no current deviation",
-            "no deviations", "deviations", "bolus wizard carbs", "journal carbs"
+            "no deviations", "deviations", "bolus wizard carbs", "journal carbs",
+            "current deviation over the least absorption, not applied"
         ]
 
         /// The generated cases of all zones reach every path of the survey, the bundle's answers included.

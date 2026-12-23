@@ -46,6 +46,7 @@ extension Oref0 {
         private let min5mCarbImpact: Double
         /// Hours after a meal whose readings count for it.
         private let maxAbsorptionHours: Double
+        private let applyCurrentDeviation: Bool
         private var wallClock: WallClockMinutes
 
         /// `history` is the insulin of the pump history up to the meal's clock, without a zero temp ahead.
@@ -58,6 +59,7 @@ extension Oref0 {
             carbRatio = settings.carbRatio
             min5mCarbImpact = settings.min5mCarbImpact
             maxAbsorptionHours = settings.maxMealAbsorptionMilliseconds / (60 * 60 * 1000)
+            applyCurrentDeviation = settings.applyCurrentDeviation
             wallClock = WallClockMinutes(timeZone: timeZone)
         }
 
@@ -163,10 +165,11 @@ extension Oref0 {
                 }
 
                 if time > mealTime {
-                    // oref0: NaN without a current deviation, and so are the carbs absorbed then
-                    let impact = Double.propagatingMax(
-                        Double.propagatingMax(deviation, (pass.currentDeviation ?? .nan) / 2), min5mCarbImpact
-                    )
+                    var impact = Double.propagatingMax(deviation, min5mCarbImpact)
+                    if applyCurrentDeviation {
+                        // oref0: NaN without a current deviation, and so are the carbs absorbed then
+                        impact = Double.propagatingMax(impact, (pass.currentDeviation ?? .nan) / 2)
+                    }
                     pass.carbsAbsorbed += impact * carbRatio / sensitivity
                 }
             }

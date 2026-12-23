@@ -22,6 +22,8 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var min5mCarbimpact: Decimal = 8
     /// Hours a carb entry counts in COB; the meal calculation holds it to 3...12.
     public var maxMealAbsorptionTime: Decimal = 6
+    /// Half of the current deviation is the least each 5 minutes since a carb entry absorb.
+    public var cobApplyCurrentDeviation: Bool = true
     public var autotuneISFAdjustmentFraction: Decimal = 1.0
     public var remainingCarbsFraction: Decimal = 1.0
     public var remainingCarbsCap: Decimal = 90
@@ -76,6 +78,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         unsuspendIfNoTemp: Bool = false,
         min5mCarbimpact: Decimal = 8,
         maxMealAbsorptionTime: Decimal = 6,
+        cobApplyCurrentDeviation: Bool = true,
         autotuneISFAdjustmentFraction: Decimal = 1.0,
         remainingCarbsFraction: Decimal = 1.0,
         remainingCarbsCap: Decimal = 90,
@@ -129,6 +132,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         self.unsuspendIfNoTemp = unsuspendIfNoTemp
         self.min5mCarbimpact = min5mCarbimpact
         self.maxMealAbsorptionTime = maxMealAbsorptionTime
+        self.cobApplyCurrentDeviation = cobApplyCurrentDeviation
         self.autotuneISFAdjustmentFraction = autotuneISFAdjustmentFraction
         self.remainingCarbsFraction = remainingCarbsFraction
         self.remainingCarbsCap = remainingCarbsCap
@@ -186,6 +190,7 @@ extension Preferences {
         case unsuspendIfNoTemp = "unsuspend_if_no_temp"
         case min5mCarbimpact = "min_5m_carbimpact"
         case maxMealAbsorptionTime = "max_meal_absorption_time"
+        case cobApplyCurrentDeviation = "cob_apply_current_deviation"
         case autotuneISFAdjustmentFraction = "autotune_isf_adjustmentFraction"
         case remainingCarbsFraction
         case remainingCarbsCap
@@ -243,6 +248,7 @@ extension Preferences {
         unsuspendIfNoTemp = try container.decode(Bool.self, forKey: .unsuspendIfNoTemp)
         min5mCarbimpact = try container.decode(Decimal.self, forKey: .min5mCarbimpact)
         maxMealAbsorptionTime = try container.decodeIfPresent(Decimal.self, forKey: .maxMealAbsorptionTime) ?? 6
+        cobApplyCurrentDeviation = try container.decodeIfPresent(Bool.self, forKey: .cobApplyCurrentDeviation) ?? true
         autotuneISFAdjustmentFraction = try container.decode(Decimal.self, forKey: .autotuneISFAdjustmentFraction)
         remainingCarbsFraction = try container.decode(Decimal.self, forKey: .remainingCarbsFraction)
         remainingCarbsCap = try container.decode(Decimal.self, forKey: .remainingCarbsCap)
