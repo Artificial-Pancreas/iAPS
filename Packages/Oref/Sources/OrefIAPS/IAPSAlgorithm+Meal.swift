@@ -73,7 +73,8 @@ extension IAPSAlgorithm {
             maxCOB: profile.maxCOB,
             sensitivities: profile.isfProfile.sensitivities.map {
                 Oref0.SensitivityScheduleEntry(minutes: $0.offset, sensitivity: $0.sensitivity.double)
-            }
+            },
+            maxMealAbsorptionTime: profile.maxMealAbsorptionTime
         )
     }
 

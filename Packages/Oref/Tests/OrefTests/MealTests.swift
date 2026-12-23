@@ -130,6 +130,17 @@ import Testing
 
     // MARK: Absorption
 
+    /// Whole milliseconds of 3 to 12 hours; 6 hours without a number.
+    @Test(arguments: [
+        (nil, 21_600_000), (.nan, 21_600_000), (6, 21_600_000), (3, 10_800_000), (12, 43_200_000), (4.5, 16_200_000),
+        (3.3, 11_880_000), (2.99, 10_800_000), (0, 10_800_000), (-.infinity, 10_800_000), (12.01, 43_200_000),
+        (100, 43_200_000), (.infinity, 43_200_000)
+    ] as [(Double?, Double)]) func maxMealAbsorptionMilliseconds(hours: Double?, expected: Double) {
+        var settings = Self.settings
+        settings.maxMealAbsorptionTime = hours
+        #expect(settings.maxMealAbsorptionMilliseconds == expected)
+    }
+
     static let settings = Oref0.MealSettings(
         insulin: Oref0.IOBSettings(
             dia: 6, curve: .rapidActing, currentBasal: 1, basalSchedule: [Oref0.BasalScheduleEntry(minutes: 0, rate: 1)],

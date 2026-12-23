@@ -405,14 +405,19 @@
             return times.indices.contains { index in times[..<index].contains { abs($0 - times[index]) < 2000 } }
         }
 
-        /// Grams in the 6 h window, of the entries not dropped as under 2 s from an earlier one in the list.
+        /// How long an entry counts, milliseconds: 3 to 12 hours, 6 unless set.
+        static func absorptionTime(_ input: MealCase) -> Double {
+            min(12, max(3, input.profile.maxMealAbsorptionTime ?? 6)) * 3_600_000
+        }
+
+        /// Grams in the window, of the entries not dropped as under 2 s from an earlier one in the list.
         static func carbsInWindow(_ input: MealCase) -> Decimal {
             let now = milliseconds(input.clock)
             var kept: [Double] = []
             var total: Decimal = 0
             for entry in carbEntries(input) where !kept.contains(where: { abs($0 - entry.time) < 2000 }) {
                 kept.append(entry.time)
-                if entry.time > now - 6 * 3_600_000, entry.time <= now { total += entry.carbs }
+                if entry.time > now - absorptionTime(input), entry.time <= now { total += entry.carbs }
             }
             return total
         }
@@ -424,7 +429,8 @@
             }
             let now = milliseconds(input.clock)
             let entries = carbEntries(input)
-            let inWindow = entries.filter { $0.time > now - 6 * 3_600_000 && $0.time <= now }
+            let absorptionTime = absorptionTime(input)
+            let inWindow = entries.filter { $0.time > now - absorptionTime && $0.time <= now }
 
             // carbs
             reach("noCarbs", input.profile.iaps.noCarbs && input.carbs.contains { $0.carbs >= 1 })
@@ -434,8 +440,18 @@
             reach("carb entry ahead of the clock", entries.contains { $0.time > now })
             reach("carb entry at the clock", entries.contains { $0.time == now })
             let windowStart = now - 6 * 3_600_000
-            reach("carb entry 6 h before the clock", entries.contains { $0.time <= windowStart && $0.time >= windowStart - 1 })
-            reach("carb entry 1 ms inside 6 h", entries.contains { $0.time > windowStart && $0.time <= windowStart + 2 })
+            reach("carb entry counted past 6 h", inWindow.contains { $0.time <= windowStart })
+            reach("carb entry left out within 6 h", entries.contains { $0.time > windowStart && $0.time <= now - absorptionTime })
+            reach("absorption time under 3 h", (input.profile.maxMealAbsorptionTime ?? 6) < 3)
+            reach("absorption time over 12 h", (input.profile.maxMealAbsorptionTime ?? 6) > 12)
+            reach(
+                "carb entry 6 h before the clock",
+                absorptionTime == 6 * 3_600_000 && entries.contains { $0.time <= windowStart && $0.time >= windowStart - 1 }
+            )
+            reach(
+                "carb entry 1 ms inside 6 h",
+                absorptionTime == 6 * 3_600_000 && entries.contains { $0.time > windowStart && $0.time <= windowStart + 2 }
+            )
             reach("carb entry older than 6 h", entries.contains { $0.time < now - 6 * 3_600_000 })
             reach("carbs under 1 g", input.carbs.contains { $0.carbs > 0 && $0.carbs < 1 })
             reach("carbs of 0 g", input.carbs.contains { $0.carbs == 0 })
@@ -535,7 +551,9 @@
         static let pathNames = [
             "noCarbs", "no carb entry in the window", "one carb entry in the window", "several carb entries in the window",
             "carb entry ahead of the clock", "carb entry at the clock", "carb entry 6 h before the clock",
-            "carb entry 1 ms inside 6 h", "carb entry older than 6 h", "carbs under 1 g", "carbs of 0 g", "fractional carbs",
+            "carb entry counted past 6 h", "carb entry left out within 6 h", "absorption time under 3 h",
+            "absorption time over 12 h", "carb entry 1 ms inside 6 h", "carb entry older than 6 h", "carbs under 1 g",
+            "carbs of 0 g", "fractional carbs",
             "carb entry without actualDate", "carb entry eaten before it was created", "fat and protein equivalents",
             "carb entries under 2 s apart", "carb entries of one instant", "carb entries exactly 2 s apart",
             "carb entries not in creation order", "temporary carbs", "temporary carbs of 0 g",

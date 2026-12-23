@@ -44,6 +44,8 @@ extension Oref0 {
         private let sensitivities: ProfileLookup.Sensitivities
         private let carbRatio: Double
         private let min5mCarbImpact: Double
+        /// Hours after a meal whose readings count for it.
+        private let maxAbsorptionHours: Double
         private var wallClock: WallClockMinutes
 
         /// `history` is the insulin of the pump history up to the meal's clock, without a zero temp ahead.
@@ -55,6 +57,7 @@ extension Oref0 {
             sensitivities = ProfileLookup.Sensitivities(settings.sensitivities)
             carbRatio = settings.carbRatio
             min5mCarbImpact = settings.min5mCarbImpact
+            maxAbsorptionHours = settings.maxMealAbsorptionMilliseconds / (60 * 60 * 1000)
             wallClock = WallClockMinutes(timeZone: timeZone)
         }
 
@@ -67,9 +70,10 @@ extension Oref0 {
         }
 
         /// The readings in buckets, newest first: the newest reading whatever it is, then the readings of up to
-        /// 6 h after `mealTime` (and one before it) and, with a `ciTime`, of the 45 minutes before that. A gap
-        /// of more than 8 minutes is filled at 5-minute steps back from the reading before it (240 minutes at
-        /// the most); a reading under 2 minutes from the one before it is averaged into the last bucket.
+        /// the maximum absorption time after `mealTime` (and one before it) and, with a `ciTime`, of the 45
+        /// minutes before that. A gap of more than 8 minutes is filled at 5-minute steps back from the reading
+        /// before it (240 minutes at the most); a reading under 2 minutes from the one before it is averaged
+        /// into the last bucket.
         ///
         /// Throws `MealError.noGlucose`.
         mutating func buckets(mealTime: Double, ciTime: Double) throws -> [Bucket] {
@@ -86,7 +90,7 @@ extension Oref0 {
                 let time = dates[index]
                 guard let value = values[index], Self.isValid(value) else { continue }
                 let hoursAfterMeal = (time - mealTime) / (60 * 60 * 1000)
-                if hoursAfterMeal > 6 || foundPreMealReading { continue }
+                if hoursAfterMeal > maxAbsorptionHours || foundPreMealReading { continue }
                 if hoursAfterMeal < 0 { foundPreMealReading = true }
                 // NaN without a `ciTime`: nothing left out
                 let ciAge = (ciTime - time) / (45 * 60 * 1000)

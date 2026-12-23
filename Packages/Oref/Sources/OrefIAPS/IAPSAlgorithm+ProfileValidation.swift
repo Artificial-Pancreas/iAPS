@@ -57,6 +57,7 @@ extension IAPSAlgorithm {
             ("halfBasalExerciseTarget", preferences.halfBasalExerciseTarget),
             ("maxCOB", preferences.maxCOB),
             ("min5mCarbimpact", preferences.min5mCarbimpact),
+            ("maxMealAbsorptionTime", preferences.maxMealAbsorptionTime),
             ("autotuneISFAdjustmentFraction", preferences.autotuneISFAdjustmentFraction),
             ("remainingCarbsFraction", preferences.remainingCarbsFraction),
             ("remainingCarbsCap", preferences.remainingCarbsCap),

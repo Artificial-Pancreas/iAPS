@@ -118,6 +118,7 @@ public extension IAPSAlgorithm {
             maxCOB: preferences.maxCOB.double,
             skipNeutralTemps: preferences.skipNeutralTemps,
             min5mCarbImpact: preferences.min5mCarbimpact.double,
+            maxMealAbsorptionTime: preferences.maxMealAbsorptionTime.double,
             autotuneISFAdjustmentFraction: preferences.autotuneISFAdjustmentFraction.double,
             remainingCarbsFraction: preferences.remainingCarbsFraction.double,
             remainingCarbsCap: preferences.remainingCarbsCap.double,
