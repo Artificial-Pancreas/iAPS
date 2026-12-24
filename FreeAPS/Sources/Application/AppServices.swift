@@ -23,6 +23,10 @@ import Swinject
 
         try await startService(resolver.resolve(DataMigrations.self))
 
+        // Opens and migrates the Core Data store: before anything reads or writes Core Data, after the migrations' check
+        // that the data is not from a newer build that this build must not use.
+        try await CoreDataStack.shared.loadStore()
+
         let appCoordinator = resolver.resolve(AppCoordinator.self)!
         Logger.WarningLogHandler.handler = { messageCont in
             appCoordinator.sendAlertMessage(messageCont)
