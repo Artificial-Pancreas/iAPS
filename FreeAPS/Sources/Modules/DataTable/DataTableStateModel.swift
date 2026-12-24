@@ -85,7 +85,6 @@ extension DataTable {
         private func setupTreatments() async {
             let settings = await settingsManager.settings
             let pumpSettings = await settingsManager.pumpSettings
-            let preferences = await settingsManager.preferences
             let pumpHistory = appCoordinator.pumpHistory.value
             let carbHistory = appCoordinator.carbHistory.value
             let recentTempTargets = appCoordinator.tempTargets.value
@@ -189,9 +188,8 @@ extension DataTable {
                 .flatMap { $0 }
                 .sorted { $0.date > $1.date }
 
-            let increments = preferences.bolusIncrement
-            tdd = totalDailyDose.totalDailyDose(pumpHistory, increment: Double(increments))
-            insulinToday = totalDailyDose.insulinToday(pumpHistory, increment: Double(increments))
+            tdd = totalDailyDose.totalDailyDose(pumpHistory)
+            insulinToday = totalDailyDose.insulinToday(pumpHistory)
         }
 
         private func setupGlucose(_ glucoseHistory: [BloodGlucose]) {
