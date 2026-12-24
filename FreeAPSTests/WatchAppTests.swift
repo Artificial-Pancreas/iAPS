@@ -424,6 +424,222 @@ final class WatchCustomTempTargetTests: XCTestCase {
     }
 }
 
+final class WatchCustomOverrideTests: XCTestCase {
+    private typealias Entry = WatchCustomOverride
+
+    private func context(
+        units: GlucoseUnits = .mmolL,
+        extended: Bool = false
+    ) -> OverrideProfilesConfig.OverrideForm.Context {
+        OverrideProfilesConfig.OverrideForm.Context(
+            units: units,
+            extendedOverrides: extended,
+            defaultSmbMinutes: 45,
+            defaultUamMinutes: 60,
+            defaultMaxIOB: 7,
+            currentAutoIsfSettings: AutoISFsettings()
+        )
+    }
+
+    func testRangesAndDefaults() {
+        XCTAssertEqual(Entry.percentageRange(extended: false), 10 ... 200)
+        XCTAssertEqual(Entry.percentageRange(extended: true), 10 ... 400)
+        XCTAssertEqual(Entry.percentageStep, 1)
+        XCTAssertEqual(Entry.durationRange(), 0 ... 1440)
+        XCTAssertEqual(Entry.defaultPercentage, OverrideProfilesConfig.OverrideForm().percentage)
+    }
+
+    func testCrownDuration() {
+        func minutes(_ crown: Double) -> Double? {
+            Entry(percentage: 120, crownMinutes: crown, smbIsOff: false).minutes
+        }
+        XCTAssertNil(minutes(0))
+        XCTAssertNil(minutes(1.4))
+        XCTAssertEqual(minutes(4.6), 5)
+        XCTAssertEqual(minutes(62), 60)
+    }
+
+    func testValidation() {
+        func isValid(_ percentage: Double, _ minutes: Double?, smbIsOff: Bool = false, extended: Bool = false) -> Bool {
+            let entry = Entry(percentage: percentage, minutes: minutes, smbIsOff: smbIsOff)
+            let isValid = entry.isValid(extended: extended)
+            XCTAssertEqual(entry.preset(id: "x", context: context(extended: extended)) != nil, isValid)
+            return isValid
+        }
+        XCTAssertTrue(isValid(10, 60))
+        XCTAssertFalse(isValid(9, 60))
+        XCTAssertTrue(isValid(200, 60))
+        XCTAssertFalse(isValid(201, 60))
+        XCTAssertTrue(isValid(400, 60, extended: true))
+        XCTAssertFalse(isValid(401, 60, extended: true))
+        XCTAssertFalse(isValid(.nan, 60))
+        XCTAssertTrue(isValid(120, nil))
+        XCTAssertFalse(isValid(120, 0))
+        XCTAssertFalse(isValid(120, -5))
+        XCTAssertFalse(isValid(120, 1441))
+        XCTAssertFalse(isValid(120, .infinity))
+        // the form does not start an override that changes nothing
+        XCTAssertFalse(isValid(100, 60))
+        XCTAssertFalse(isValid(100, nil))
+        XCTAssertTrue(isValid(100, 60, smbIsOff: true))
+    }
+
+    func testTexts() {
+        XCTAssertEqual(Entry(percentage: 130, minutes: 90, smbIsOff: false).summary, "130 % for 1 h 30 min")
+        XCTAssertEqual(Entry(percentage: 80, minutes: nil, smbIsOff: true).summary, "80 % indefinitely, SMBs off")
+        XCTAssertEqual(Entry(percentage: 80, minutes: nil, smbIsOff: true).durationText, "Indefinite")
+    }
+
+    func testMessageAndAnswer() throws {
+        for entry in [
+            Entry(percentage: 130, minutes: 90, smbIsOff: false),
+            Entry(percentage: 70, minutes: nil, smbIsOff: true)
+        ] {
+            XCTAssertEqual(Entry(message: entry.message), entry)
+            let received = WatchMessage(entry.message)
+            XCTAssertEqual(received.customOverride, entry)
+            // an older phone reads none of its own entries
+            XCTAssertNil(received.override)
+            XCTAssertNil(received.tempTarget)
+            XCTAssertNil(received.customTempTarget)
+            XCTAssertNil(received.bolus)
+            XCTAssertNil(received.carbs)
+        }
+        let finite = try XCTUnwrap(
+            Entry(percentage: 130, minutes: 90, smbIsOff: true)
+                .message["overrideCustom"] as? [String: Any]
+        )
+        XCTAssertEqual(finite["percentage"] as? Double, 130)
+        XCTAssertEqual(finite["minutes"] as? Double, 90)
+        XCTAssertEqual(finite["indefinite"] as? Bool, false)
+        XCTAssertEqual(finite["smbIsOff"] as? Bool, true)
+        // a missing duration is not taken for no end
+        XCTAssertNil(Entry(message: ["overrideCustom": ["percentage": 130, "indefinite": false, "smbIsOff": false]]))
+        XCTAssertNil(Entry(message: ["overrideCustom": ["percentage": 130, "smbIsOff": false]]))
+        XCTAssertNil(WatchMessage(["override": "cancel"]).customOverride)
+
+        func outcome(_ reply: WatchReply) -> WatchCustomTempTarget.Outcome {
+            WatchCustomTempTarget.Outcome(reply: reply.dict, key: Entry.messageKey)
+        }
+        XCTAssertEqual(outcome(WatchReply(confirmation: true, customOverride: true)), .confirmed)
+        XCTAssertEqual(outcome(WatchReply(confirmation: false, customOverride: true)), .denied)
+        XCTAssertEqual(outcome(.denied), .phoneTooOld)
+    }
+
+    /// the same draft as the phone's form gives for these values, the rest at its defaults
+    func testStartsWhatThePhonesFormWould() throws {
+        for units in [GlucoseUnits.mmolL, .mgdL] {
+            let context = context(units: units)
+            var form = OverrideProfilesConfig.OverrideForm.defaults(context: context)
+            form.percentage = 130
+            form._indefinite = false
+            form.duration = 90
+            let entry = Entry(percentage: 130, minutes: 90, smbIsOff: false)
+            let preset = try XCTUnwrap(entry.preset(id: "x", context: context))
+            XCTAssertEqual(preset, form.snapshot(id: "x", name: nil, emoji: nil, context: context))
+            XCTAssertNil(preset.name)
+            // no target of its own
+            XCTAssertEqual(preset.target, 6)
+            XCTAssertTrue(preset.isfAndCr)
+            XCTAssertFalse(preset.advancedSettings)
+            XCTAssertFalse(preset.smbIsOff)
+            XCTAssertFalse(preset.overrideMaxIOB)
+            XCTAssertFalse(preset.overrideAutoISF)
+        }
+        let withoutSMB = try XCTUnwrap(Entry(percentage: 100, minutes: nil, smbIsOff: true).preset(id: "x", context: context()))
+        XCTAssertTrue(withoutSMB.indefinite)
+        XCTAssertEqual(withoutSMB.duration, 0)
+        XCTAssertTrue(withoutSMB.smbIsOff)
+        XCTAssertTrue(withoutSMB.advancedSettings)
+        XCTAssertFalse(withoutSMB.smbIsAlwaysOff)
+        XCTAssertEqual(withoutSMB.smbMinutes, 45)
+        XCTAssertEqual(withoutSMB.uamMinutes, 60)
+        XCTAssertEqual(withoutSMB.maxIOB, 7)
+    }
+
+    func testExtendedOverridesReachTheWatch() throws {
+        var state = WatchState()
+        XCTAssertNil(try JSONDecoder().decode(WatchState.self, from: JSONEncoder().encode(state)).extendedOverrides)
+        state.extendedOverrides = true
+        XCTAssertEqual(try JSONDecoder().decode(WatchState.self, from: JSONEncoder().encode(state)).extendedOverrides, true)
+    }
+}
+
+final class WatchOverridesListTests: XCTestCase {
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private func preset(_ id: String, minutes: Double? = nil, unnamedPercentage: Int? = nil) -> OverridePresets_ {
+        OverridePresets_(
+            name: "Preset " + id,
+            id: id,
+            until: minutes.map { now.addingTimeInterval($0 * 60) },
+            description: "80%",
+            unnamedPercentage: unnamedPercentage
+        )
+    }
+
+    private func custom(_ percentage: Double = 80, description: String = "80%") -> OverridePresets_ {
+        .custom(id: "x", until: now.addingTimeInterval(60 * 60), description: description, percentage: percentage)
+    }
+
+    func testOnlyARunningOverrideThatIsNoPresetIsAddedAsCustom() {
+        let presets = [preset("a", minutes: 10), preset("b")]
+        XCTAssertEqual(OverridePresets_.list(presets: presets, running: nil).map(\.id), ["a", "b"])
+
+        let list = OverridePresets_.list(presets: presets, running: custom())
+        XCTAssertEqual(list.map(\.id), ["a", "b", "x"])
+        XCTAssertEqual(list.map(\.isCustom), [nil, nil, true])
+
+        let running = OverridePresets_.custom(id: "a", until: now, description: "", percentage: 80)
+        XCTAssertEqual(OverridePresets_.list(presets: presets, running: running).map(\.isCustom), [nil, nil])
+    }
+
+    func testTapCancelsTheRunningOverrideAndStartsAnyOther() {
+        XCTAssertTrue(custom().cancelsOnTap(at: now))
+        XCTAssertTrue(preset("a", minutes: 1).cancelsOnTap(at: now))
+        XCTAssertFalse(preset("a").cancelsOnTap(at: now))
+        // no longer running
+        XCTAssertFalse(preset("a", minutes: 0).cancelsOnTap(at: now))
+    }
+
+    func testRunningOverrideIsFirstAndTheOthersKeepTheirOrder() {
+        func order(_ overrides: [OverridePresets_]) -> [String] {
+            OverridePresets_.runningFirst(overrides, now: now).map(\.id)
+        }
+        XCTAssertEqual(order([preset("c"), preset("a"), preset("b"), custom()]), ["x", "c", "a", "b"])
+        XCTAssertEqual(order([preset("c"), preset("a", minutes: 1), preset("b")]), ["a", "c", "b"])
+        // none running, or no longer
+        XCTAssertEqual(order([preset("c"), preset("a", minutes: 0), preset("b")]), ["c", "a", "b"])
+        XCTAssertEqual(order([]), [])
+    }
+
+    func testCustomRowSaysWhatItIs() {
+        XCTAssertEqual(custom().title, "Custom · 80%")
+        XCTAssertNil(custom().detail)
+        XCTAssertEqual(custom(description: "7.0 mmol/L, 80%").detail, "7.0 mmol/L, 80%")
+        XCTAssertEqual(custom(100, description: "").title, "Custom · 100%")
+        XCTAssertNil(custom(100, description: "").detail)
+        XCTAssertEqual(custom(.nan).title, "Custom")
+
+        // a preset keeps its name and description, also a running one the phone found no name for
+        let running = preset("a", minutes: 10, unnamedPercentage: 80)
+        XCTAssertEqual(running.title, "Preset a")
+        XCTAssertEqual(running.detail, "80%")
+        XCTAssertNil(running.isCustom)
+    }
+
+    func testCustomFlagReachesTheWatchAndIsOptional() throws {
+        let sent = try JSONDecoder().decode(OverridePresets_.self, from: JSONEncoder().encode(custom()))
+        XCTAssertEqual(sent.isCustom, true)
+        for field in ["", #","isCustom":"x""#] {
+            let json = #"{"name":"custom","id":"a","description":""\#(field)}"#
+            let received = try JSONDecoder().decode(OverridePresets_.self, from: Data(json.utf8))
+            XCTAssertNil(received.isCustom)
+            XCTAssertEqual(received.title, "custom")
+        }
+    }
+}
+
 final class WatchRunningTempTargetTests: XCTestCase {
     private let now = Date(timeIntervalSinceReferenceDate: 820_000_000)
 
@@ -499,8 +715,6 @@ final class WatchRunningTempTargetTests: XCTestCase {
 }
 
 final class WatchQuickActionTests: XCTestCase {
-    private let allScreens: [WatchEntryScreen] = [.carbs, .tempTargets, .overrides, .bolus]
-
     private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
         let suite = "WatchQuickActionTests"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -562,41 +776,31 @@ final class WatchQuickActionTests: XCTestCase {
         ]
         XCTAssertEqual(screens.map(\.0), WatchQuickAction.allCases)
         for (action, screen) in screens {
-            XCTAssertEqual(WatchQuickButton(action: action, trigger: .tap, available: allScreens)?.screen, screen)
+            XCTAssertEqual(WatchQuickButton(action: action, trigger: .tap)?.screen, screen)
         }
     }
 
-    func testHiddenWhenTheTreatmentsPageDoesNotOfferTheAction() {
-        func isShown(_ action: WatchQuickAction, usesTempTargets: Bool) -> Bool {
-            WatchQuickButton(
-                action: action,
-                trigger: .tap,
-                available: WatchEntryScreen.available(usesTempTargets: usesTempTargets)
-            ) != nil
-        }
+    /// the button shows for every action but none, also for the one of temp targets and overrides the treatments page
+    /// does not offer
+    func testShowsWhateverTheTreatmentsPageOffers() {
         XCTAssertEqual(WatchEntryScreen.available(usesTempTargets: true), [.carbs, .tempTargets, .bolus])
         XCTAssertEqual(WatchEntryScreen.available(usesTempTargets: false), [.carbs, .overrides, .bolus])
-        XCTAssertTrue(isShown(.tempTarget, usesTempTargets: true))
-        XCTAssertFalse(isShown(.tempTarget, usesTempTargets: false))
-        XCTAssertFalse(isShown(.override, usesTempTargets: true))
-        XCTAssertTrue(isShown(.override, usesTempTargets: false))
-        for usesTempTargets in [true, false] {
-            XCTAssertTrue(isShown(.carbs, usesTempTargets: usesTempTargets))
-            XCTAssertTrue(isShown(.bolus, usesTempTargets: usesTempTargets))
-            XCTAssertFalse(isShown(.empty, usesTempTargets: usesTempTargets))
+        XCTAssertNil(WatchQuickButton(action: .empty, trigger: .tap))
+        for action in WatchQuickAction.allCases where action != .empty {
+            XCTAssertNotNil(WatchQuickButton(action: action, trigger: .tap))
         }
     }
 
     func testTriggerIsKept() {
         for trigger in WatchQuickActionTrigger.allCases {
-            XCTAssertEqual(WatchQuickButton(action: .carbs, trigger: trigger, available: allScreens)?.trigger, trigger)
+            XCTAssertEqual(WatchQuickButton(action: .carbs, trigger: trigger)?.trigger, trigger)
         }
     }
 
     /// nothing moves without a button; with one the bottom line ends before it
     func testTrailingRoom() {
         XCTAssertEqual(WatchQuickButton.trailingRoom(for: nil), 0)
-        let button = WatchQuickButton(action: .carbs, trigger: .tap, available: allScreens)
+        let button = WatchQuickButton(action: .carbs, trigger: .tap)
         XCTAssertNotNil(button)
         XCTAssertGreaterThan(WatchQuickButton.trailingRoom(for: button), WatchQuickButton.diameter)
     }

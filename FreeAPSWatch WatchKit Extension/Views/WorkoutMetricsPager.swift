@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The session's metrics: three screens stepped with the crown, each starting with the same glucose row and status
 /// line, so the glucose stays in place while the crown turns. Every screen fits without scrolling, which a vertical
-/// page would take before paging: the metric lines take their sizes from the room under the header. The loop status
-/// is in the top bar, beside the clock, as on the main page.
+/// page would take before paging: the metric lines take their sizes from the room under the header. An active temp
+/// target or override is a row of chips at the bottom of every screen; the lines above stay at the top and get
+/// smaller. The loop status is in the top bar, beside the clock, as on the main page.
 struct WorkoutMetricsPager: View {
     /// the window's safe-area top, global; nil until measured
     let systemTop: CGFloat?
@@ -41,6 +42,7 @@ private struct WorkoutMetricsScreen: View {
         // takes the top inset itself: the page's own may count the clock twice, once per pager
         GeometryReader { proxy in
             let scale = WorkoutMetricsPage.scale(screenWidth: proxy.size.width)
+            let adjustments = state.activeAdjustments(at: state.timerDate)
             VStack(alignment: .leading, spacing: 0) {
                 WorkoutGlucoseHeader()
                 if page != .chart {
@@ -50,6 +52,10 @@ private struct WorkoutMetricsScreen: View {
                 }
                 content(scale: scale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if !adjustments.isEmpty {
+                    WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
+                        .padding(.top, 3 * scale)
+                }
             }
             .padding(.top, WorkoutMetricsPage.topInset(pageInset: proxy.safeAreaInsets.top, room: topRoom))
             // clear of the crown's page indicator, and of the session pages' dots below
@@ -114,9 +120,8 @@ private struct WorkoutGlucoseHeader: View {
     }
 }
 
-/// The active temp target or override (the pause or the saving instead, while they last), the basal and the latest
-/// automatic bolus, then IOB and COB. The temp target's or override's name truncates first, then the bolus, the basal
-/// and COB drop in that order (`WorkoutStatusLineFit`).
+/// The pause or the saving, while they last, the basal and the latest automatic bolus, then IOB and COB. The bolus, the
+/// basal and COB drop in that order (`WorkoutStatusLineFit`).
 private struct WorkoutStatusLine: View {
     @EnvironmentObject var state: WatchStateModel
     @EnvironmentObject var workout: WorkoutManager
@@ -125,7 +130,6 @@ private struct WorkoutStatusLine: View {
     private struct Widths: Equatable {
         var line: CGFloat = 0
         var lead: CGFloat = 0
-        var leadMinimum: CGFloat = 0
         var iob: CGFloat = 0
         var cob: CGFloat = 0
         var basal: CGFloat = 0
@@ -138,24 +142,19 @@ private struct WorkoutStatusLine: View {
 
     var body: some View {
         let now = state.timerDate
-        let adjustment = state.activeAdjustments(at: now).first
-        let hasLead = workout.phase == .paused || workout.phase == .ending || adjustment != nil
+        let hasLead = workout.phase == .paused || workout.phase == .ending
         let cob = state.cobText.flatMap { $0 == "0" ? nil : $0 }
         let dosing = state.dosingGlance(at: now)
         let fit = WorkoutStatusLineFit(
             width: widths.line,
-            chip: hasLead ? (widths.leadMinimum ... max(widths.leadMinimum, widths.lead)) : nil,
-            fixed: widths.iob + spacing,
+            fixed: widths.iob + spacing + (hasLead ? widths.lead + spacing : 0),
             parts: parts(hasCOB: cob != nil, dosing: dosing),
             spacing: spacing
         )
         // natural widths until measured
         let isMeasured = widths.line > 0
         HStack(spacing: spacing) {
-            if hasLead {
-                lead(adjustment, name: adjustment?.name ?? "", now: now)
-                    .frame(width: isMeasured ? fit.chipWidth : nil, alignment: .leading)
-            }
+            lead
             // only once measured, so they never push the line wider than the screen
             if let basal = dosing.basal, isMeasured, fit.shown.contains(.basal) {
                 WatchBasalText(basal: basal)
@@ -178,16 +177,10 @@ private struct WorkoutStatusLine: View {
             widths.line = width
         }
         .background {
-            // the parts at their full widths, and the lead with its name cut to the ellipsis
+            // the parts at their full widths
             ZStack {
-                if hasLead {
-                    lead(adjustment, name: adjustment?.name ?? "", now: now)
-                        .fixedSize()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths.lead = $0 }
-                    lead(adjustment, name: "…", now: now)
-                        .fixedSize()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths.leadMinimum = $0 }
-                }
+                lead
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths.lead = $0 }
                 iob
                     .fixedSize()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths.iob = $0 }
@@ -219,7 +212,7 @@ private struct WorkoutStatusLine: View {
         return parts
     }
 
-    @ViewBuilder private func lead(_ adjustment: WatchActiveAdjustment?, name: String, now: Date) -> some View {
+    @ViewBuilder private var lead: some View {
         switch workout.phase {
         case .paused:
             Label("Paused", systemImage: "pause.fill")
@@ -231,9 +224,7 @@ private struct WorkoutStatusLine: View {
                 .foregroundStyle(Color.secondary)
                 .fixedSize()
         default:
-            if let adjustment {
-                WorkoutAdjustmentLabel(adjustment: adjustment, name: name, now: now)
-            }
+            EmptyView()
         }
     }
 
@@ -245,41 +236,6 @@ private struct WorkoutStatusLine: View {
     private func cobText(_ cob: String) -> some View {
         Text(cob + " g")
             .foregroundStyle(Color.loopYellow)
-    }
-}
-
-/// A temp target or override as the status line shows it: the icon, the name, which truncates, and the time left.
-private struct WorkoutAdjustmentLabel: View {
-    let adjustment: WatchActiveAdjustment
-    let name: String
-    let now: Date
-
-    @ScaledMetric(relativeTo: .footnote) private var iconSize: CGFloat = 11
-
-    var body: some View {
-        HStack(spacing: 3) {
-            icon
-                .frame(width: iconSize, height: iconSize)
-            Text(name)
-                .lineLimit(1)
-            Text("· " + WatchActiveAdjustment.remainingText(until: adjustment.until, now: now))
-                .fixedSize()
-        }
-        .foregroundStyle(adjustment.kind == .tempTarget ? Color.loopGreen : Color.purple)
-    }
-
-    @ViewBuilder private var icon: some View {
-        switch adjustment.kind {
-        case .tempTarget:
-            Image("target", bundle: nil)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-        case .override:
-            Image(systemName: "person.fill")
-                .resizable()
-                .scaledToFit()
-        }
     }
 }
 

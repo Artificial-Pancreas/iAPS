@@ -909,29 +909,11 @@ final class WatchWorkoutModelTests: XCTestCase {
         XCTAssertEqual(WorkoutMetricsPage.scale(screenWidth: 400), 1.2)
     }
 
-    func testStatusLineTruncatesTheNameFirstThenDropsCOB() {
-        // IOB 60 wide, COB 20, the chip 40 with its name cut to the ellipsis and 80 in full
-        func fit(_ width: CGFloat, chip: ClosedRange<CGFloat>? = 40 ... 80, cob: CGFloat? = 20) -> WorkoutStatusLineFit {
-            WorkoutStatusLineFit(width: width, chip: chip, fixed: 60, parts: cob.map { [.cob: $0] } ?? [:], spacing: 6)
-        }
-        XCTAssertEqual(fit(200), WorkoutStatusLineFit(chipWidth: 80, shown: [.cob]))
-        XCTAssertEqual(fit(150), WorkoutStatusLineFit(chipWidth: 58, shown: [.cob]))
-        XCTAssertEqual(fit(132), WorkoutStatusLineFit(chipWidth: 40, shown: [.cob]))
-        XCTAssertEqual(fit(131), WorkoutStatusLineFit(chipWidth: 65, shown: []))
-        XCTAssertEqual(fit(120), WorkoutStatusLineFit(chipWidth: 54, shown: []))
-        // IOB stays; the chip keeps its ellipsis
-        XCTAssertEqual(fit(90), WorkoutStatusLineFit(chipWidth: 40, shown: []))
-        XCTAssertEqual(fit(200, cob: nil), WorkoutStatusLineFit(chipWidth: 80, shown: []))
-        XCTAssertEqual(fit(86, chip: nil), WorkoutStatusLineFit(chipWidth: 0, shown: [.cob]))
-        XCTAssertEqual(fit(85, chip: nil), WorkoutStatusLineFit(chipWidth: 0, shown: []))
-    }
-
     func testStatusLineDropsTheBolusThenTheBasalThenCOB() {
-        // IOB 40 wide, COB 20, the basal 50, the bolus 50, spacing 6; no chip
+        // IOB 40 wide, COB 20, the basal 50, the bolus 50, spacing 6
         func shown(_ width: CGFloat) -> Set<WorkoutStatusLineFit.Part> {
             WorkoutStatusLineFit(
                 width: width,
-                chip: nil,
                 fixed: 46,
                 parts: [.cob: 20, .basal: 50, .bolus: 50],
                 spacing: 6
@@ -944,11 +926,211 @@ final class WatchWorkoutModelTests: XCTestCase {
         XCTAssertEqual(shown(72), [.cob])
         XCTAssertEqual(shown(71), [])
         // a part that is not there takes no room
-        let withoutBasal = WorkoutStatusLineFit(width: 132, chip: nil, fixed: 46, parts: [.cob: 20, .bolus: 50], spacing: 6)
+        let withoutBasal = WorkoutStatusLineFit(width: 132, fixed: 46, parts: [.cob: 20, .bolus: 50], spacing: 6)
         XCTAssertEqual(withoutBasal.shown, [.cob, .bolus])
-        // with a chip the name truncates first
-        let chip = WorkoutStatusLineFit(width: 180, chip: 40 ... 80, fixed: 46, parts: [.cob: 20, .basal: 50], spacing: 6)
-        XCTAssertEqual(chip, WorkoutStatusLineFit(chipWidth: 46, shown: [.cob, .basal]))
+        // the pause, 50 wide, takes its room from the parts
+        let paused = WorkoutStatusLineFit(width: 183, fixed: 102, parts: [.cob: 20, .basal: 50, .bolus: 50], spacing: 6)
+        XCTAssertEqual(paused.shown, [.cob])
+        // IOB alone wherever nothing else fits
+        XCTAssertEqual(WorkoutStatusLineFit(width: 30, fixed: 46, parts: [.cob: 20], spacing: 6).shown, [])
+    }
+
+    // MARK: Chips
+
+    private let chipNow = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    /// the text, its shortest form and the time at every step
+    private func chipTexts(_ adjustment: WatchActiveAdjustment) -> [[String?]] {
+        WatchChipStep.allCases.map { step in
+            let content = WatchChipContent(adjustment, step: step, now: chipNow)
+            return [content.text, content.shortestText, content.time]
+        }
+    }
+
+    private func overrideChip(_ name: String, minutes: Double? = 48, unnamedPercentage: Int? = nil) -> [[String?]] {
+        chipTexts(WatchActiveAdjustment(
+            kind: .override,
+            name: name,
+            until: minutes.map { chipNow.addingTimeInterval($0 * 60) } ?? .distantFuture,
+            unnamedPercentage: unnamedPercentage
+        ))
+    }
+
+    private let timeThenIcon: [[String?]] = [
+        [nil, nil, "48m"],
+        [nil, nil, "48m"],
+        [nil, nil, "48m"],
+        [nil, nil, "48m"],
+        [nil, nil, "48m"],
+        [nil, nil, nil]
+    ]
+
+    func testNamedOverrideChipGivesUpTheRemainingTimeThenTheName() {
+        XCTAssertEqual(WatchChipStep.allCases, [.full, .shortTime, .emojiTime, .single, .shortName, .icon])
+        XCTAssertEqual(
+            overrideChip("Exercise"),
+            [
+                ["Exercise", nil, "48m"],
+                ["Exercise", nil, "48m"],
+                ["Exercise", nil, nil],
+                ["Exercise", nil, nil],
+                ["Exercise", "Exe…", nil],
+                [nil, nil, nil]
+            ]
+        )
+        // an ellipsis would save nothing
+        XCTAssertEqual(overrideChip("Test")[4], ["Test", "Test", nil])
+        // more than two days left is still an end
+        XCTAssertEqual(overrideChip("Exercise", minutes: 72 * 60)[0], ["Exercise", nil, "> 48h"])
+        XCTAssertEqual(overrideChip("Exercise", minutes: 72 * 60)[1], ["Exercise", nil, "> 48h"])
+        // from an hour on the short time is in whole hours
+        XCTAssertEqual(overrideChip("Exercise", minutes: 191)[0], ["Exercise", nil, "3h 11m"])
+        XCTAssertEqual(overrideChip("Exercise", minutes: 191)[1], ["Exercise", nil, "~3h"])
+        XCTAssertEqual(overrideChip("Exercise", minutes: 60)[1], ["Exercise", nil, "~1h"])
+        XCTAssertEqual(overrideChip("Exercise", minutes: 89)[1], ["Exercise", nil, "~1h"])
+        XCTAssertEqual(overrideChip("Exercise", minutes: 90)[1], ["Exercise", nil, "~2h"])
+        XCTAssertEqual(overrideChip("Exercise", minutes: 59)[1], ["Exercise", nil, "59m"])
+        // alone it is short at every later step
+        XCTAssertEqual(overrideChip("", minutes: 191).map { $0[2] }, ["3h 11m", "~3h", "~3h", "~3h", "~3h", nil])
+        // without an end the name alone from the start
+        XCTAssertEqual(
+            overrideChip("Exercise", minutes: nil),
+            [
+                ["Exercise", nil, nil],
+                ["Exercise", nil, nil],
+                ["Exercise", nil, nil],
+                ["Exercise", nil, nil],
+                ["Exercise", "Exe…", nil],
+                [nil, nil, nil]
+            ]
+        )
+        // the date the phone sends for no end survives its encoding
+        let sent = OverridePresets_(name: "Exercise", id: "a", until: .distantFuture, description: "")
+        let received = (try? JSONEncoder().encode(sent)).flatMap { try? JSONDecoder().decode(OverridePresets_.self, from: $0) }
+        XCTAssertEqual(received?.until, .distantFuture)
+    }
+
+    func testOverrideNameKeepsItsLeadingEmojiLongest() {
+        XCTAssertEqual(
+            overrideChip(" 🏃 Running"),
+            [
+                ["🏃 Running", nil, "48m"],
+                ["🏃 Running", nil, "48m"],
+                ["🏃", nil, "48m"],
+                ["🏃 Running", nil, nil],
+                ["🏃", nil, nil],
+                [nil, nil, nil]
+            ]
+        )
+        XCTAssertEqual(overrideChip("🏃", minutes: nil)[4], ["🏃", nil, nil])
+        XCTAssertEqual(overrideChip("🍔 Meal", minutes: 191)[2], ["🍔", nil, "~3h"])
+
+        let emojis = [
+            "🏃 Run": "🏃",
+            "🏃": "🏃",
+            "🏃Run": "🏃",
+            "🏃‍♀️ Run": "🏃‍♀️",
+            "🏃🏽 Run": "🏃🏽",
+            "☝🏽 One": "☝🏽",
+            "🇩🇪 Trip": "🇩🇪",
+            "1\u{FE0F}\u{20E3} First": "1\u{FE0F}\u{20E3}",
+            "❤\u{FE0F} Heart": "❤\u{FE0F}"
+        ]
+        for (name, emoji) in emojis {
+            XCTAssertEqual(WatchChipContent.leadingEmoji(name), emoji, name)
+        }
+        for name in ["1 Test", "# Test", "*", "Run 🏃", "Run", "", "❤\u{FE0E} Heart"] {
+            XCTAssertNil(WatchChipContent.leadingEmoji(name), name)
+        }
+    }
+
+    func testUnnamedOverrideChipShowsThePercentageUnlessItIs100() {
+        XCTAssertEqual(
+            overrideChip("custom", unnamedPercentage: 80),
+            [
+                ["80%", nil, "· 48m"],
+                ["80%", nil, "· 48m"],
+                ["80%", nil, nil],
+                ["80%", nil, nil],
+                ["80%", nil, nil],
+                [nil, nil, nil]
+            ]
+        )
+        XCTAssertEqual(
+            overrideChip("custom", minutes: nil, unnamedPercentage: 120),
+            [["120%", nil, nil], ["120%", nil, nil], ["120%", nil, nil], ["120%", nil, nil], ["120%", nil, nil], [nil, nil, nil]]
+        )
+        XCTAssertEqual(overrideChip("custom", unnamedPercentage: 100), timeThenIcon)
+        // no name and no percentage
+        XCTAssertEqual(overrideChip(""), timeThenIcon)
+        XCTAssertEqual(overrideChip(" "), timeThenIcon)
+    }
+
+    func testTempTargetChipShowsTheTargetWithoutItsUnitAndNeverTheName() {
+        func chip(_ detail: String?) -> [[String?]] {
+            chipTexts(WatchActiveAdjustment(
+                kind: .tempTarget,
+                name: "Exercise",
+                until: chipNow.addingTimeInterval(48 * 60),
+                detail: detail
+            ))
+        }
+        let targets = [
+            "7.0 mmol/L": "7.0",
+            "5.6–6.7 mmol/L": "5.6–6.7",
+            "140 mg/dL": "140",
+            "100–120 mg/dL": "100–120",
+            "7,0mmol/L": "7,0"
+        ]
+        for (target, value) in targets {
+            XCTAssertEqual(
+                chip(target),
+                [
+                    [value, nil, "· 48m"],
+                    [value, nil, "· 48m"],
+                    [value, nil, nil],
+                    [value, nil, nil],
+                    [value, nil, nil],
+                    [nil, nil, nil]
+                ],
+                target
+            )
+        }
+        XCTAssertEqual(chip(nil), timeThenIcon)
+        XCTAssertEqual(chip(""), timeThenIcon)
+        XCTAssertEqual(chip("mmol/L"), timeThenIcon)
+    }
+
+    func testPhoneSendsThePercentageOnlyWithoutAName() {
+        XCTAssertNil(OverridePresets_.unnamedPercentage(80, presetName: "Exercise"))
+        for name in [nil, "", " ", "EMPTY", "\"\""] {
+            XCTAssertEqual(OverridePresets_.unnamedPercentage(80, presetName: name), 80)
+        }
+        XCTAssertEqual(OverridePresets_.unnamedPercentage(100, presetName: nil), 100)
+        XCTAssertNil(OverridePresets_.unnamedPercentage(.nan, presetName: nil))
+    }
+
+    func testOverridePercentageReachesTheChipAndIsOptional() throws {
+        let until = chipNow.addingTimeInterval(48 * 60)
+        func active(_ json: Data) throws -> [WatchActiveAdjustment] {
+            let state = try JSONDecoder().decode(WatchState.self, from: json)
+            return WatchActiveAdjustment.active(tempTargets: [], overrides: state.overrides, now: chipNow)
+        }
+        var state = WatchState()
+        state.overrides = [OverridePresets_(name: "custom", id: "a", until: until, description: "80%", unnamedPercentage: 80)]
+        XCTAssertEqual(
+            try active(JSONEncoder().encode(state)),
+            [WatchActiveAdjustment(kind: .override, name: "custom", until: until, unnamedPercentage: 80)]
+        )
+        // an older phone app sends the name alone; a bad field reads as none
+        for field in ["", #","unnamedPercentage":"x""#] {
+            let override =
+                #"{"name":"Sport","id":"a","description":"","until":\#(until.timeIntervalSinceReferenceDate)\#(field)}"#
+            XCTAssertEqual(
+                try active(Data(#"{"tempTargets":[],"overrides":[\#(override)]}"#.utf8)),
+                [WatchActiveAdjustment(kind: .override, name: "Sport", until: until)]
+            )
+        }
     }
 
     // MARK: Metrics screens' type sizes
@@ -1115,6 +1297,35 @@ final class WatchWorkoutModelTests: XCTestCase {
                 XCTAssertLessThanOrEqual(used, room.height + 0.001, label)
                 XCTAssertLessThanOrEqual(fit.size * (widths.max() ?? 0), room.width + 0.001, label)
             }
+        }
+    }
+
+    func testMetricsScreensFitEveryWatchAboveTheChips() {
+        for room in metricsRooms {
+            // the largest text size the screens allow: a chip, the gap over it and the header's growth
+            let height = room.height - 28
+            let now = WorkoutNowFit(
+                width: room.width,
+                height: height,
+                time: shortTime,
+                heartRate: heartRate,
+                heartRateUnit: heartRateUnit,
+                primary: distance
+            )
+            XCTAssertLessThanOrEqual(now.timeSize + now.spacing + now.primarySize, height + 0.001, room.name)
+            XCTAssertGreaterThan(now.primarySize, 27, room.name)
+            let more = WorkoutMetricLinesFit(
+                width: room.width,
+                height: height,
+                widths: [pace, steps, energy],
+                captions: 2,
+                captionHeight: room.captionHeight
+            )
+            XCTAssertLessThanOrEqual(3 * more.size + 2 * more.spacing, height + 0.001, room.name)
+            // 19.6 on 40 mm
+            XCTAssertGreaterThan(more.size, 19, room.name)
+            // the chart's screen has no divider: more than this
+            XCTAssertGreaterThan(height, 58, room.name)
         }
     }
 

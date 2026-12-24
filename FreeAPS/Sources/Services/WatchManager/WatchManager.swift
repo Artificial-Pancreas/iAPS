@@ -245,6 +245,34 @@ extension WatchRunningTempTarget {
     }
 }
 
+extension OverridePresets_ {
+    /// The whole percentage of a running override without a name of its own; nil with one. The placeholders are those
+    /// the Home screen takes for no name.
+    static func unnamedPercentage(_ percentage: Double, presetName: String?) -> Int? {
+        let name = presetName?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard ["", "EMPTY", "\"\""].contains(name) else { return nil }
+        return Int(exactly: percentage.rounded())
+    }
+
+    /// The entry of a running override that is not a stored preset.
+    static func custom(id: String, until: Date, description: String, percentage: Double) -> OverridePresets_ {
+        OverridePresets_(
+            name: "custom",
+            id: id,
+            until: until,
+            description: description,
+            unnamedPercentage: unnamedPercentage(percentage, presetName: nil),
+            isCustom: true
+        )
+    }
+
+    /// The presets, then the running override unless it is one of them.
+    static func list(presets: [OverridePresets_], running: OverridePresets_?) -> [OverridePresets_] {
+        guard let running, !presets.contains(where: { $0.id == running.id }) else { return presets }
+        return presets + [running]
+    }
+}
+
 // TODO: integrating WatchConnectivity with async is tricky
 // maybe worth converting to something like this eventually?
 // https://github.com/ts95/WatchConnectivitySwift
@@ -356,6 +384,10 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
         observe(appCoordinator.tempTargetPresetsChanged.dropFirst()) { me, _ in
             await me.configureState()
         }
+        // an override started, cancelled or ended, from the phone or the watch, and changed presets
+        observe(appCoordinator.overridesChanged.dropFirst()) { me, _ in
+            await me.configureState()
+        }
 //        observe(appCoordinator.carbHistoryUpdates) { me, carbs in
 //            // TODO:
 //        }
@@ -441,40 +473,39 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
                 )
             }
 
-        var overrides: [OverridePresets_] = []
         let currentOverride = await overrideStorage.fetchCurrentActiveOverride()
-        for preset in await overrideStorage.fetchOverridePresets() {
-            let untilDate = currentOverride.flatMap { currentOverride -> Date? in
-                guard currentOverride.id == preset.id else { return nil }
+        let currentOverrideUntil = currentOverride.flatMap { currentOverride -> Date? in
+            let duration = Double(currentOverride.duration ?? 0)
+            let overrideDate: Date = currentOverride.date ?? Date.now
 
-                let duration = Double(currentOverride.duration ?? 0)
-                let overrideDate: Date = currentOverride.date ?? Date.now
-
-                let date = duration == 0 ? Date.distantFuture : overrideDate.addingTimeInterval(duration * 60)
-                return date > Date.now ? date : nil
-            }
-
-            overrides.append(
-                OverridePresets_(
-                    name: preset.name ?? "",
-                    id: preset.id,
-                    until: untilDate,
-                    description: self.description(preset)
-                )
+            let date = duration == 0 ? Date.distantFuture : overrideDate.addingTimeInterval(duration * 60)
+            return date > Date.now ? date : nil
+        }
+        let overridePresets = await overrideStorage.fetchOverridePresets().map { preset -> OverridePresets_ in
+            let running = currentOverride?.id == preset.id && currentOverrideUntil != nil ? currentOverride : nil
+            return OverridePresets_(
+                name: preset.name ?? "",
+                id: preset.id,
+                until: running == nil ? nil : currentOverrideUntil,
+                description: self.description(preset),
+                unnamedPercentage: running.flatMap {
+                    OverridePresets_.unnamedPercentage($0.percentage, presetName: preset.name)
+                }
             )
         }
-        self.state.overrides = overrides
-        // Is there an active override but no preset?
-        let currentButNoOverrideNotPreset = self.state.overrides.filter({ $0.until != nil }).first
-        if let last = await overrideStorage.fetchCurrentActiveOverride(), currentButNoOverrideNotPreset == nil {
-            let duration = Double(last.duration ?? 0)
-            let overrideDate: Date = last.date ?? Date.now
-            let date_ = duration == 0 ? Date.distantFuture : overrideDate.addingTimeInterval(duration * 60)
-            let date = date_ > Date.now ? date_ : nil
-
-            self.state.overrides
-                .append(OverridePresets_(name: "custom", id: last.id, until: date, description: self.description(last)))
-        }
+        self.state.overrides = OverridePresets_.list(
+            presets: overridePresets,
+            running: currentOverride.flatMap { currentOverride in
+                currentOverrideUntil.map { until in
+                    OverridePresets_.custom(
+                        id: currentOverride.id,
+                        until: until,
+                        description: self.description(currentOverride),
+                        percentage: currentOverride.percentage
+                    )
+                }
+            }
+        )
 
         self.state.dosing = await self.currentDosing(now: Date.now)
         self.state.glucoseMmol = settings.units == .mmolL
@@ -484,6 +515,7 @@ actor BaseWatchManager: WatchManager, LifetimeOwner, AppService {
             now: Date.now
         )
 
+        self.state.extendedOverrides = settings.extended_overrides
         self.state.bolusAfterCarbs = !settings.skipBolusScreenAfterCarbs
         self.state.displayOnWatch = settings.displayOnWatch
         self.state.displayFatAndProteinOnWatch = settings.displayFatAndProteinOnWatch
@@ -984,6 +1016,20 @@ extension BaseWatchManager {
 }
 
 private extension BaseWatchManager {
+    /// as the override form's; its Auto ISF settings only apply to an override that changes them, which the watch's
+    /// does not
+    func overrideFormContext(settings: FreeAPSSettings) async -> OverrideProfilesConfig.OverrideForm.Context {
+        let preferences = await settingsManager.preferences
+        return OverrideProfilesConfig.OverrideForm.Context(
+            units: settings.units,
+            extendedOverrides: settings.extended_overrides,
+            defaultSmbMinutes: preferences.maxSMBBasalMinutes,
+            defaultUamMinutes: preferences.maxUAMSMBBasalMinutes,
+            defaultMaxIOB: preferences.maxIOB,
+            currentAutoIsfSettings: AutoISFsettings()
+        )
+    }
+
     func handleMessage(_ message: WatchMessage) async -> WatchReply {
         debug(.service, "WCSession got message: \(message)")
 
@@ -1048,19 +1094,23 @@ private extension BaseWatchManager {
             }
         }
 
+        if let custom = message.customOverride {
+            // checked again here, against the phone's current settings
+            guard let preset = await custom.preset(
+                id: UUID().uuidString,
+                context: overrideFormContext(settings: settings)
+            ), await overrideManager.activateOverride(preset: preset, fromSavedPreset: false) != nil
+            else { return WatchReply(confirmation: false, customOverride: true) }
+            return WatchReply(confirmation: true, customOverride: true)
+        }
+
         if let overrideID = message.override {
             if let preset = await overrideStorage.fetchOverridePreset(id: overrideID) {
                 guard await overrideManager.activateOverride(preset: preset, fromSavedPreset: true) != nil
                 else { return .denied }
-                await configureState()
                 return .confirmed
             } else if overrideID == "cancel" {
-                if await overrideManager.cancelActiveOverride() {
-                    await configureState()
-                    return .confirmed
-                } else {
-                    return .denied
-                }
+                return await overrideManager.cancelActiveOverride() ? .confirmed : .denied
             }
         }
 

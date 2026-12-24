@@ -41,6 +41,8 @@ class WatchStateModel: NSObject, ObservableObject {
     @Published var glucoseMmol: Bool?
     /// nil without one or from an older phone app
     @Published var runningTempTarget: WatchRunningTempTarget?
+    /// overrides go up to 400 % instead of 200 %, as set on the phone
+    @Published var extendedOverrides = false
     @Published var isBolusViewActive = false
     @Published var displayOnWatch: AwConfig = .BGTarget
     @Published var displayFatAndProteinOnWatch = false
@@ -133,12 +135,13 @@ class WatchStateModel: NSObject, ObservableObject {
         WatchDisplayItem.chartItems(first: displayOnWatch, second: secondDisplay)
     }
 
+    /// what the treatments page and the action buttons offer; the quick-action button does not depend on it
     var availableEntryScreens: [WatchEntryScreen] {
         WatchEntryScreen.available(usesTempTargets: profilesOrTempTargets)
     }
 
     var quickButton: WatchQuickButton? {
-        WatchQuickButton(action: quickAction, trigger: quickActionTrigger, available: availableEntryScreens)
+        WatchQuickButton(action: quickAction, trigger: quickActionTrigger)
     }
 
     /// the app root presents it as a sheet
@@ -213,6 +216,27 @@ class WatchStateModel: NSObject, ObservableObject {
         isConfirmationViewActive = true
         isOverridesViewActive = false
         session.sendMessage(["override": id], replyHandler: completionHandler) { error in
+            print(error.localizedDescription)
+            DispatchQueue.main.async {
+                self.confirmation(false)
+            }
+        }
+    }
+
+    /// Sends an override entered on the watch; an older phone app answers without knowing it, which the user is told.
+    func enactCustomOverride(_ entry: WatchCustomOverride) {
+        confirmationSuccess = nil
+        isConfirmationViewActive = true
+        isOverridesViewActive = false
+        session.sendMessage(entry.message, replyHandler: { reply in
+            let outcome = WatchCustomTempTarget.Outcome(reply: reply, key: WatchCustomOverride.messageKey)
+            DispatchQueue.main.async {
+                self.confirmation(outcome == .confirmed)
+                if outcome == .phoneTooOld {
+                    self.treatmentNotice = "Update iAPS on the iPhone to set an override from the watch."
+                }
+            }
+        }) { error in
             print(error.localizedDescription)
             DispatchQueue.main.async {
                 self.confirmation(false)
@@ -328,6 +352,7 @@ class WatchStateModel: NSObject, ObservableObject {
         dosing = state.dosing
         glucoseMmol = state.glucoseMmol
         runningTempTarget = state.runningTempTarget
+        extendedOverrides = state.extendedOverrides ?? false
         if chartTreatments != state.chartTreatments {
             chartTreatments = state.chartTreatments
         }

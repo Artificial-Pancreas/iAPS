@@ -70,24 +70,21 @@ struct MainView: View {
         }
     }
 
-    /// The chips, with the first display item beside them where it fits; without chips the display items,
-    /// the second one only where it fits.
+    /// The chips with the display items after them: the chips give way to the items, then the second item goes and the
+    /// first always shows. Without chips the display items, the second one only where it fits.
     @ViewBuilder private var chartFooter: some View {
         let adjustments = state.activeAdjustments(at: state.timerDate)
         let items = state.chartItems.filter(\.isFooterItem)
-        if let first = items.first, !adjustments.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
-                    Spacer(minLength: 2)
-                    displayItem(first)
+        if !items.isEmpty, !adjustments.isEmpty {
+            WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate) { short in
+                // smaller type rather than an ellipsis where even the chips' icons leave too little
+                HStack(spacing: 10) {
+                    ForEach(items.prefix(short ? 1 : items.count)) { displayItem($0) }
                 }
-                WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
+                .minimumScaleFactor(0.6)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         } else if !adjustments.isEmpty {
             WatchAdjustmentChips(adjustments: adjustments, now: state.timerDate)
-                .frame(maxWidth: .infinity, alignment: .leading)
         } else if !items.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
@@ -97,6 +94,7 @@ struct MainView: View {
                     ForEach(items.prefix(1)) { displayItem($0) }
                 }
             }
+            .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -111,6 +109,7 @@ struct MainView: View {
                     WatchIOBCOB(iob: state.iobText, cob: state.cobText)
                     Spacer(minLength: 4)
                     classicItem
+                        .minimumScaleFactor(0.8)
                 }
                 dosingLine
                 WatchAdjustmentChips(adjustments: state.activeAdjustments(at: state.timerDate), now: state.timerDate)
@@ -201,7 +200,7 @@ struct MainView: View {
         itemLabel(state.override ?? WatchGlucoseGlance.placeholder, systemImage: "person.fill", tint: .purple)
     }
 
-    /// a symbol and a value
+    /// a symbol and a value; how far it scales down is the row's
     private func itemLabel(_ value: String, systemImage: String, tint: Color, font: Font = .subheadline) -> some View {
         HStack(spacing: 3) {
             Image(systemName: systemImage)
@@ -212,7 +211,6 @@ struct MainView: View {
         }
         .font(font)
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
     }
 
     /// the long-press layout: glucose alone, large, with its delta and age

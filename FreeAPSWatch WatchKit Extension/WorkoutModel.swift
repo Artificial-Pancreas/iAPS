@@ -684,8 +684,8 @@ struct WorkoutMetricLinesFit: Equatable, Sendable {
     }
 }
 
-/// How the session's status line shares its width: the temp target's or override's name truncates first, then the
-/// optional parts drop, the latest automatic bolus first, then the basal, then COB; IOB always shows.
+/// What the session's status line shows in its width: the optional parts drop, the latest automatic bolus first, then
+/// the basal, then COB; IOB always shows.
 struct WorkoutStatusLineFit: Equatable, Sendable {
     /// The parts that drop where the line is too narrow, in the order they stay: the last one drops first.
     enum Part: CaseIterable, Hashable, Sendable {
@@ -694,38 +694,17 @@ struct WorkoutStatusLineFit: Equatable, Sendable {
         case bolus
     }
 
-    /// zero without a temp target or override
-    let chipWidth: CGFloat
     let shown: Set<Part>
 
-    init(chipWidth: CGFloat, shown: Set<Part>) {
-        self.chipWidth = chipWidth
-        self.shown = shown
-    }
-
     /// - Parameters:
-    ///   - chip: from the width with the name truncated to an ellipsis to the full width; nil without one
-    ///   - fixed: IOB with the spacing before it
+    ///   - fixed: what always shows, each with one spacing: IOB, and the pause or the saving
     ///   - parts: the widths of the parts there are; each also takes one spacing
-    init(width: CGFloat, chip: ClosedRange<CGFloat>?, fixed: CGFloat, parts: [Part: CGFloat], spacing: CGFloat) {
-        let chipSpacing: CGFloat = chip == nil ? 0 : spacing
-        func fitted(_ room: CGFloat) -> CGFloat {
-            guard let chip else { return 0 }
-            return min(chip.upperBound, max(chip.lowerBound, room))
-        }
-        let present = Part.allCases.filter { parts[$0] != nil }
-        for count in stride(from: present.count, to: 0, by: -1) {
-            let kept = present.prefix(count)
-            let used = kept.reduce(CGFloat(0)) { $0 + (parts[$1] ?? 0) + spacing }
-            let room = width - fixed - chipSpacing - used
-            if room >= (chip?.lowerBound ?? 0) {
-                chipWidth = fitted(room)
-                shown = Set(kept)
-                return
-            }
-        }
-        chipWidth = fitted(width - fixed - chipSpacing)
-        shown = []
+    init(width: CGFloat, fixed: CGFloat, parts: [Part: CGFloat], spacing: CGFloat) {
+        var room = width - fixed
+        shown = Set(Part.allCases.filter { parts[$0] != nil }.prefix { part in
+            room -= (parts[part] ?? 0) + spacing
+            return room >= 0
+        })
     }
 }
 
@@ -902,7 +881,8 @@ enum WatchEntryScreen: String, Identifiable, Sendable {
         }
     }
 
-    /// The treatments on offer, in the treatments page's order: temp targets or overrides, as chosen on the phone.
+    /// The treatments on offer, in the treatments page's order: temp targets or overrides, as chosen on the phone. The
+    /// quick-action button opens the other one too.
     static func available(usesTempTargets: Bool) -> [WatchEntryScreen] {
         [.carbs, usesTempTargets ? .tempTargets : .overrides, .bolus]
     }
@@ -920,7 +900,7 @@ extension WatchQuickAction {
     }
 }
 
-/// The main page's quick-action button; nil without an action or with one that is not on offer.
+/// The main page's quick-action button; nil without an action. It shows whatever the treatments page offers.
 struct WatchQuickButton: Equatable, Sendable {
     static let diameter: Double = 36
     /// between the page's bottom line and the button
@@ -930,8 +910,8 @@ struct WatchQuickButton: Equatable, Sendable {
     let screen: WatchEntryScreen
     let trigger: WatchQuickActionTrigger
 
-    init?(action: WatchQuickAction, trigger: WatchQuickActionTrigger, available: [WatchEntryScreen]) {
-        guard let screen = action.entryScreen, available.contains(screen) else { return nil }
+    init?(action: WatchQuickAction, trigger: WatchQuickActionTrigger) {
+        guard let screen = action.entryScreen else { return nil }
         self.screen = screen
         self.trigger = trigger
     }

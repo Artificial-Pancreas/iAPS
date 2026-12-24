@@ -21,6 +21,8 @@ struct TreatmentsPage: View {
     private func rows(showsStatus: Bool) -> some View {
         let now = state.timerDate
         let adjustments = state.activeAdjustments(at: now)
+        let tempTarget = adjustments.first { $0.kind == .tempTarget }
+        let override = adjustments.first { $0.kind == .override }
         return VStack(spacing: 6) {
             TreatmentRow(title: "Carbs", status: showsStatus ? carbsStatus : nil) {
                 TreatmentIcon(screen: .carbs)
@@ -30,7 +32,8 @@ struct TreatmentsPage: View {
             if state.availableEntryScreens.contains(.tempTargets) {
                 TreatmentRow(
                     title: "Temp target",
-                    status: showsStatus ? Self.status(adjustments.first { $0.kind == .tempTarget }, now: now) : nil,
+                    status: showsStatus ? tempTarget?.name ?? "None active" : nil,
+                    remaining: Self.remaining(tempTarget, now: now),
                     statusColor: .loopGreen
                 ) {
                     TreatmentIcon(screen: .tempTargets)
@@ -40,7 +43,8 @@ struct TreatmentsPage: View {
             } else {
                 TreatmentRow(
                     title: "Override",
-                    status: showsStatus ? Self.status(adjustments.first { $0.kind == .override }, now: now) : nil,
+                    status: showsStatus ? override?.name ?? "None active" : nil,
+                    remaining: Self.remaining(override, now: now),
                     statusColor: .purple
                 ) {
                     TreatmentIcon(screen: .overrides)
@@ -66,16 +70,16 @@ struct TreatmentsPage: View {
         return iob == WatchGlucoseGlance.placeholder ? nil : iob + " U on board"
     }
 
-    private static func status(_ adjustment: WatchActiveAdjustment?, now: Date) -> String {
-        guard let adjustment else { return "None active" }
-        return adjustment.name + " · " + WatchActiveAdjustment.remainingText(until: adjustment.until, now: now)
+    private static func remaining(_ adjustment: WatchActiveAdjustment?, now: Date) -> String? {
+        adjustment.map { WatchActiveAdjustment.remainingText(until: $0.until, now: now) }
     }
 }
 
-/// An icon, a title and the current status.
+/// An icon, a title and the current status; the status truncates, the remaining time after it does not.
 private struct TreatmentRow<Icon: View>: View {
     let title: String
     let status: String?
+    var remaining: String?
     var statusColor: Color = .secondary
     @ViewBuilder let icon: Icon
     let action: () -> Void
@@ -91,10 +95,18 @@ private struct TreatmentRow<Icon: View>: View {
                     Text(title)
                         .font(.body.weight(.medium))
                     if let status {
-                        Text(status)
-                            .font(.footnote)
-                            .foregroundStyle(statusColor)
-                            .monospacedDigit()
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            // a name cut short keeps the remaining time's size
+                            Text(status)
+                                .minimumScaleFactor(remaining == nil ? 0.8 : 1)
+                            if let remaining {
+                                Text(" · " + remaining)
+                                    .layoutPriority(1)
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(statusColor)
+                        .monospacedDigit()
                     }
                 }
                 .lineLimit(1)
@@ -161,7 +173,7 @@ struct WatchQuickActionButton: View {
     private var label: some View {
         let diameter = CGFloat(WatchQuickButton.diameter)
         return TreatmentIcon(screen: button.screen)
-            .frame(width: diameter * 0.55, height: diameter * 0.55)
+            .frame(width: diameter * 0.46, height: diameter * 0.46)
             .frame(width: diameter, height: diameter)
             // opaque: the chart's lower corner is behind it
             .background(Color(white: 0.17), in: Circle())

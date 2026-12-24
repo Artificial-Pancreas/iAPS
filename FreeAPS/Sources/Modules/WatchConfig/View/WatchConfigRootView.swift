@@ -55,9 +55,7 @@ extension WatchConfig {
                             }
                         }
                     } footer: {
-                        Text(
-                            "A button in the corner of the watch app's main page. Temp target and Override show only when chosen as the adjustment button."
-                        )
+                        Text("A button in the corner of the watch app's main page.")
                     }
                 }
 

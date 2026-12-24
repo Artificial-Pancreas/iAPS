@@ -7,8 +7,10 @@ import UIKit
 /// Glucose and its trend leading; the delta over the reading's age (the age alone with the delta setting off) at
 /// the trailing edge, so the arrow never points at the age. A stale reading is grey with an orange age, and an old
 /// one loses its trend; the placeholder has neither delta nor age. The main screen and the session's metrics screens
-/// share it; the latter add a bar in the range's colour before the value. The row rises into its own empty band above
-/// the digits, up to the first ink of any of its items (`WatchRowHeadroom`), so it sits close under the top bar.
+/// share it; the latter add a bar in the range's colour before the value. On a narrow screen the delta and age take
+/// smaller type first, then the value and the trend shrink together, never truncated. The row rises into its own empty
+/// band above the digits, up to the first ink of any of its items (`WatchRowHeadroom`), so it sits close under the top
+/// bar.
 struct WatchGlucoseRow: View {
     let glance: WatchGlucoseGlance
     let now: Date
@@ -39,31 +41,66 @@ struct WatchGlucoseRow: View {
         _trendSize = ScaledMetric(wrappedValue: (size * 0.7).rounded(), relativeTo: .largeTitle)
     }
 
+    private struct Fit: Hashable {
+        /// of the value and the trend
+        let scale: CGFloat
+        let hasSmallDetail: Bool
+    }
+
+    /// widest first; in the last one the detail also scales down
+    private static let fits = [
+        Fit(scale: 1, hasSmallDetail: false),
+        Fit(scale: 1, hasSmallDetail: true),
+        Fit(scale: 0.9, hasSmallDetail: true),
+        Fit(scale: 0.8, hasSmallDetail: true),
+        Fit(scale: 0.7, hasSmallDetail: true)
+    ]
+
     var body: some View {
+        let valueHeight = CGFloat(Self.line(valueFont).height)
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.fits, id: \.self) { row($0, valueHeight: valueHeight) }
+        }
+        .monospacedDigit()
+        .padding(.top, -pull)
+    }
+
+    /// - Parameter valueHeight: the full-size value's, so the row keeps its height at every scale
+    private func row(_ fit: Fit, valueHeight: CGFloat) -> some View {
         let freshness = glance.freshness(at: now)
-        HStack(alignment: .center, spacing: 6) {
+        return HStack(alignment: .center, spacing: 6) {
             if showsRangeBar {
                 // the digits' height; the stack's spacing and the digit's side bearing keep it 7-8 pt from them
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(barColor(freshness))
-                    .frame(width: 3, height: valueSize * 0.72)
+                    .frame(width: 3, height: valueSize * fit.scale * 0.72)
             }
             Text(glance.value)
-                .font(.system(size: valueSize, weight: .semibold, design: .rounded))
+                .font(.system(size: valueSize * fit.scale, weight: .semibold, design: .rounded))
                 .foregroundStyle(freshness.valueColor)
                 .fixedSize()
+                .frame(minHeight: valueHeight)
                 .layoutPriority(1)
             if let trend = glance.visibleTrend(at: now) {
                 Text(trend)
-                    .font(.system(size: trendSize, weight: .semibold))
+                    .font(.system(size: trendSize * fit.scale, weight: .semibold))
                     .foregroundStyle(freshness.valueColor)
                     .fixedSize()
             }
             Spacer(minLength: 4)
-            WatchGlucoseDetail(glance: glance, now: now, showsDelta: showsDelta)
+            WatchGlucoseDetail(
+                glance: glance,
+                now: now,
+                showsDelta: showsDelta,
+                deltaFont: (fit.hasSmallDetail ? Font.footnote : .callout).weight(.medium),
+                ageFont: (fit.hasSmallDetail ? Font.caption2 : .footnote).weight(.medium)
+            )
         }
-        .monospacedDigit()
-        .padding(.top, -pull)
+    }
+
+    private var valueFont: UIFont {
+        let font = UIFont.systemFont(ofSize: valueSize, weight: .semibold)
+        return font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: valueSize) } ?? font
     }
 
     /// From the fonts' metrics, with every item the row can hold (the trend, the delta whenever the setting shows it),
@@ -71,14 +108,12 @@ struct WatchGlucoseRow: View {
     /// page's capped one, which can only make the rise smaller.
     private var pull: CGFloat {
         typealias Item = WatchRowHeadroom.Item
-        let roundedValue = UIFont.systemFont(ofSize: valueSize, weight: .semibold).fontDescriptor.withDesign(.rounded)
-            .map { UIFont(descriptor: $0, size: valueSize) } ?? .systemFont(ofSize: valueSize, weight: .semibold)
         var detail = [Self.line(.preferredFont(forTextStyle: .footnote))]
         if showsDelta {
             detail.insert(Self.line(.preferredFont(forTextStyle: .callout)), at: 0)
         }
         var items = [
-            Self.line(roundedValue),
+            Self.line(valueFont),
             Self.line(.systemFont(ofSize: trendSize, weight: .semibold)),
             Item.stack(detail)
         ]
@@ -211,9 +246,10 @@ private extension WatchLoopStatus {
     }
 }
 
-/// An active temp target or override with its remaining time; the name truncates, the time does not.
+/// An active temp target or override: its icon, with the texts of `WatchChipContent` at the step.
 struct WatchAdjustmentChip: View {
     let adjustment: WatchActiveAdjustment
+    let step: WatchChipStep
     let now: Date
 
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
@@ -221,18 +257,37 @@ struct WatchAdjustmentChip: View {
 
     var body: some View {
         let color = adjustment.kind == .tempTarget ? Color.loopGreen : Color.purple
+        let content = WatchChipContent(adjustment, step: step, now: now)
+        let isIconAlone = content.text == nil && content.time == nil
         HStack(spacing: 4) {
-            icon
-                .frame(width: iconSize, height: iconSize)
-            Text(adjustment.name)
-                .lineLimit(1)
-            Text("· " + WatchActiveAdjustment.remainingText(until: adjustment.until, now: now))
-                .fixedSize()
+            // the icon only where no name, emoji, target or percentage tells what the chip is
+            if content.text == nil {
+                ZStack {
+                    // the chip keeps a text line's height without a text
+                    Text("0").hidden()
+                    icon
+                        .frame(width: iconSize, height: iconSize)
+                }
+            }
+            if let text = content.text {
+                if let shortestText = content.shortestText {
+                    TruncatingTextLayout {
+                        Text(text)
+                        Text(shortestText).hidden()
+                    }
+                } else {
+                    Text(text).fixedSize()
+                }
+            }
+            if let time = content.time {
+                Text(time).fixedSize()
+            }
         }
+        .lineLimit(1)
         .font(.footnote.weight(.medium))
         .monospacedDigit()
         .foregroundStyle(color)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, isIconAlone ? 4 : 8)
         .padding(.vertical, 2)
         // an outline in Always On
         .background(isLuminanceReduced ? Color.clear : color.opacity(0.22), in: Capsule())
@@ -254,21 +309,69 @@ struct WatchAdjustmentChip: View {
     }
 }
 
-/// The active temp target and override side by side, or one under the other where they do not fit.
-struct WatchAdjustmentChips: View {
-    let adjustments: [WatchActiveAdjustment]
-    let now: Date
+/// A line of text as wide as the room it gets, from its shortest form's width to its own. Its ideal width is the
+/// shortest one, so `ViewThatFits` takes it while that fits. The subviews: the text, then its shortest form.
+private struct TruncatingTextLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let full = subviews[0].sizeThatFits(.unspecified)
+        let shortest = min(full.width, subviews[1].sizeThatFits(.unspecified).width)
+        return CGSize(width: min(full.width, max(shortest, proposal.width ?? shortest)), height: full.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        subviews[1].place(at: bounds.origin, proposal: .unspecified)
+    }
+}
+
+/// The active temp target and override side by side, followed by an optional item in its full or its short form. The
+/// item always shows; the chips take the first `WatchChipStep` at which the line fits with the full item, then with
+/// the short one.
+struct WatchAdjustmentChips<Item: View>: View {
+    private let adjustments: [WatchActiveAdjustment]
+    private let now: Date
+    private let item: ((_ short: Bool) -> Item)?
+
+    init(adjustments: [WatchActiveAdjustment], now: Date, @ViewBuilder item: @escaping (_ short: Bool) -> Item) {
+        self.adjustments = adjustments
+        self.now = now
+        self.item = item
+    }
 
     var body: some View {
         if !adjustments.isEmpty {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) { chips }
-                VStack(alignment: .leading, spacing: 2) { chips }
+                // one list: the container wants an identity of its own for every line
+                ForEach(Array(lines.enumerated()), id: \.offset) { line($0.element.step, short: $0.element.short) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var chips: some View {
-        ForEach(adjustments) { WatchAdjustmentChip(adjustment: $0, now: now) }
+    /// every step with the full item, then, with an item, every step with the short one
+    private var lines: [(step: WatchChipStep, short: Bool)] {
+        WatchChipStep.allCases.map { ($0, false) } + (item == nil ? [] : WatchChipStep.allCases.map { ($0, true) })
+    }
+
+    /// The priorities give the item its width first, then the chips all of the rest.
+    private func line(_ step: WatchChipStep, short: Bool) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(adjustments) { WatchAdjustmentChip(adjustment: $0, step: step, now: now) }
+            }
+            .layoutPriority(1)
+            if let item {
+                item(short)
+                    .layoutPriority(2)
+            }
+        }
+    }
+}
+
+extension WatchAdjustmentChips where Item == EmptyView {
+    init(adjustments: [WatchActiveAdjustment], now: Date) {
+        self.adjustments = adjustments
+        self.now = now
+        item = nil
     }
 }

@@ -16,9 +16,10 @@ struct CarbsView: View {
     @State var proteinAmount = 0.0
     @State var colorOfselection: Color = .darkerGray
 
-    /// −/+ at least the watch's default control height
-    @ScaledMetric(relativeTo: .body) private var stepWidth: CGFloat = 40
-    @ScaledMetric(relativeTo: .body) private var stepHeight: CGFloat = 44
+    /// −/+ grow with the text size up to the watch's default control height, and give way to the amount on a
+    /// narrow screen
+    @ScaledMetric(relativeTo: .body) private var stepSize: CGFloat = 36
+    private let stepLimits: ClosedRange<CGFloat> = 26 ... 44
 
     var numberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
@@ -59,9 +60,11 @@ struct CarbsView: View {
             }
             Spacer(minLength: 0)
             Text(emoji)
+                .layoutPriority(1)
             Text(numberFormatter.string(from: amount.wrappedValue as NSNumber)! + " g")
-                .font(isSelected ? .title : .title3)
+                .font(isSelected ? .title2 : .title3)
                 .foregroundStyle(color)
+                .layoutPriority(1)
                 .focusable(isSelected)
                 .digitalCrownRotation(
                     amount,
@@ -78,7 +81,7 @@ struct CarbsView: View {
             }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
+        .minimumScaleFactor(0.6)
         .contentShape(Rectangle())
         .onTapGesture {
             select(entry: entry)
@@ -94,8 +97,13 @@ struct CarbsView: View {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Color.blue)
-                .frame(width: stepWidth, height: stepHeight)
-                .background(Color.blue.opacity(0.2), in: Circle())
+                .frame(
+                    minWidth: stepLimits.lowerBound,
+                    maxWidth: min(stepSize, stepLimits.upperBound),
+                    minHeight: stepLimits.lowerBound,
+                    maxHeight: min(stepSize, stepLimits.upperBound)
+                )
+                .background(Color.blue.opacity(0.2), in: Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

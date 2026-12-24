@@ -84,9 +84,6 @@ private struct CustomTempTargetView: View {
     @State private var minutes: Double
     @State private var isConfirming = false
 
-    @ScaledMetric(relativeTo: .body) private var stepWidth: CGFloat = 36
-    @ScaledMetric(relativeTo: .body) private var stepHeight: CGFloat = 40
-
     init(mmol: Bool) {
         self.mmol = mmol
         let defaults = UserDefaults.standard
@@ -127,38 +124,26 @@ private struct CustomTempTargetView: View {
 
     private func content(showsQuickDurations: Bool) -> some View {
         VStack(spacing: 4) {
-            row(
-                .target,
+            WatchCrownRow(
                 text: entry.targetText,
                 value: $target,
                 range: WatchCustomTempTarget.targetRange(mmol: mmol),
                 step: WatchCustomTempTarget.targetStep(mmol: mmol),
-                buttonStep: mmol ? 0.5 : 5
-            )
-            row(
-                .duration,
+                buttonStep: mmol ? 0.5 : 5,
+                isSelected: field == .target
+            ) { field = .target }
+            WatchCrownRow(
                 text: WatchCustomTempTarget.durationText(minutes),
                 value: $minutes,
                 range: WatchCustomTempTarget.durationRange(),
                 step: WatchCustomTempTarget.durationStep,
-                buttonStep: 15
-            )
+                buttonStep: 15,
+                isSelected: field == .duration
+            ) { field = .duration }
             if showsQuickDurations {
-                HStack(spacing: 4) {
-                    ForEach(WatchCustomTempTarget.quickDurations, id: \.self) { duration in
-                        Button {
-                            WKInterfaceDevice.current().play(.click)
-                            minutes = duration
-                            field = .duration
-                        } label: {
-                            Text(WatchCustomTempTarget.durationText(duration))
-                                .font(.caption2)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                    }
+                WatchQuickDurations { duration in
+                    minutes = duration
+                    field = .duration
                 }
             }
             Button {
@@ -171,19 +156,47 @@ private struct CustomTempTargetView: View {
             .disabled(!entry.isValid)
         }
     }
+}
 
-    private func row(
-        _ row: Field,
+/// A value on the crown, in the custom temp target's and override's screens: selected it has −/+ and takes the crown,
+/// a tap selects it.
+struct WatchCrownRow: View {
+    let text: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let buttonStep: Double
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    /// −/+ grow with the text size up to the watch's default control height, and give way to the value on a
+    /// narrow screen
+    @ScaledMetric(relativeTo: .body) private var stepWidth: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var stepHeight: CGFloat = 40
+    private let stepLimits: ClosedRange<CGFloat> = 26 ... 44
+
+    init(
         text: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
         step: Double,
-        buttonStep: Double
-    ) -> some View {
-        let isSelected = field == row
-        return HStack(spacing: 2) {
+        buttonStep: Double,
+        isSelected: Bool,
+        onSelect: @escaping () -> Void
+    ) {
+        self.text = text
+        _value = value
+        self.range = range
+        self.step = step
+        self.buttonStep = buttonStep
+        self.isSelected = isSelected
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
             if isSelected {
-                stepButton("minus") { value.wrappedValue = max(value.wrappedValue - buttonStep, range.lowerBound) }
+                stepButton("minus") { value = max(value - buttonStep, range.lowerBound) }
             }
             Spacer(minLength: 0)
             Text(text)
@@ -192,7 +205,7 @@ private struct CustomTempTargetView: View {
                 .monospacedDigit()
                 .focusable(isSelected)
                 .digitalCrownRotation(
-                    value,
+                    $value,
                     from: range.lowerBound,
                     through: range.upperBound,
                     by: step,
@@ -200,30 +213,64 @@ private struct CustomTempTargetView: View {
                     isContinuous: false,
                     isHapticFeedbackEnabled: true
                 )
+                .layoutPriority(1)
             Spacer(minLength: 0)
             if isSelected {
-                stepButton("plus") { value.wrappedValue = min(value.wrappedValue + buttonStep, range.upperBound) }
+                stepButton("plus") { value = min(value + buttonStep, range.upperBound) }
             }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
+        .minimumScaleFactor(0.5)
         .contentShape(Rectangle())
-        .onTapGesture { field = row }
+        .onTapGesture(perform: onSelect)
     }
 
     private func stepButton(_ systemImage: String, action: @escaping () -> Void) -> some View {
-        Button {
+        let width = min(stepWidth, stepLimits.upperBound)
+        let height = min(stepHeight, stepLimits.upperBound)
+        return Button {
             WKInterfaceDevice.current().play(.click)
             action()
         } label: {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Color.blue)
-                .frame(width: stepWidth, height: stepHeight)
-                .background(Color.blue.opacity(0.2), in: Circle())
+                // the ideal height keeps the quick durations from squeezing the buttons
+                .frame(
+                    minWidth: stepLimits.lowerBound,
+                    idealWidth: width,
+                    maxWidth: width,
+                    minHeight: stepLimits.lowerBound,
+                    idealHeight: height,
+                    maxHeight: height
+                )
+                .background(Color.blue.opacity(0.2), in: Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// The quick durations of the custom temp target's and override's screens.
+struct WatchQuickDurations: View {
+    let onSelect: (Double) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(WatchCustomTempTarget.quickDurations, id: \.self) { duration in
+                Button {
+                    WKInterfaceDevice.current().play(.click)
+                    onSelect(duration)
+                } label: {
+                    Text(WatchCustomTempTarget.durationText(duration))
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
     }
 }
 

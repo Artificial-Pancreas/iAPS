@@ -54,6 +54,8 @@ struct WatchState: Codable {
     var glucoseMmol: Bool?
     /// the temp target running on the phone, preset or not; nil without one or from an older phone app
     var runningTempTarget: WatchRunningTempTarget?
+    /// overrides go up to 400 % instead of 200 %; nil (an older phone app) means no
+    var extendedOverrides: Bool?
     /// the last `GlucoseChartTreatments.lookBack` of boluses and temp basals for the watch app's charts; only to the
     /// watch, not to Garmin. Nil from an older phone app
     var chartTreatments: GlucoseChartTreatments?
@@ -421,7 +423,7 @@ struct WatchActiveAdjustment: Equatable, Identifiable, Sendable {
         case override
     }
 
-    /// past this the remaining time reads as open-ended
+    /// past this the remaining time reads "> 48h"
     static let longRemaining: TimeInterval = 48 * 60 * 60
 
     let kind: Kind
@@ -429,6 +431,8 @@ struct WatchActiveAdjustment: Equatable, Identifiable, Sendable {
     let until: Date
     /// the temp target's target, "7.0 mmol/L"; nil when not known
     var detail: String? = nil
+    /// the percentage of an override without a name of its own; nil for a named one and from an older phone app
+    var unnamedPercentage: Int? = nil
 
     var id: Kind { kind }
 
@@ -454,7 +458,12 @@ struct WatchActiveAdjustment: Equatable, Identifiable, Sendable {
             active.append(WatchActiveAdjustment(kind: .tempTarget, name: target.name, until: until))
         }
         if let override = overrides.first(where: { ($0.until ?? .distantPast) > now }), let until = override.until {
-            active.append(WatchActiveAdjustment(kind: .override, name: override.name, until: until))
+            active.append(WatchActiveAdjustment(
+                kind: .override,
+                name: override.name,
+                until: until,
+                unnamedPercentage: override.unnamedPercentage
+            ))
         }
         return active
     }
@@ -466,6 +475,139 @@ struct WatchActiveAdjustment: Equatable, Identifiable, Sendable {
         let minutes = max(0, Int((remaining / 60).rounded(.up)))
         guard minutes >= 60 else { return "\(minutes)m" }
         return String(format: "%dh %02dm", minutes / 60, minutes % 60)
+    }
+
+    /// From an hour on the whole hours, "~3h"; below that and past `longRemaining` as `remainingText`.
+    static func shortRemainingText(until: Date, now: Date) -> String {
+        let remaining = until.timeIntervalSince(now)
+        let minutes = Int((remaining / 60).rounded(.up))
+        guard remaining <= longRemaining, minutes >= 60 else { return remainingText(until: until, now: now) }
+        return "~\(Int((Double(minutes) / 60).rounded()))h"
+    }
+
+    /// the remaining time, `short` as `shortRemainingText`; nil for one without an end, which the phone sends as
+    /// `distantFuture`
+    func chipTime(at now: Date, short: Bool = false) -> String? {
+        guard until != .distantFuture else { return nil }
+        return short ? Self.shortRemainingText(until: until, now: now) : Self.remainingText(until: until, now: now)
+    }
+}
+
+/// How much of a temp target or override its chip shows, the most first. The chips of a line take the first step
+/// at which all of them fit; the icon shows where a chip has no name, emoji, target or percentage.
+enum WatchChipStep: CaseIterable, Hashable, Sendable {
+    case full
+    /// as `full` with the remaining time in whole hours
+    case shortTime
+    /// the emoji an override's name starts with and the short time; otherwise as `single`
+    case emojiTime
+    /// one text beside the icon: a target, a percentage or an override's name, otherwise the remaining time
+    case single
+    /// the emoji an override's name starts with, or without one the name truncated, down to
+    /// `WatchChipContent.shortestText`; otherwise as `single`
+    case shortName
+    case icon
+}
+
+/// The texts beside a chip's icon at one step.
+struct WatchChipContent: Equatable, Sendable {
+    /// the temp target's target without its unit, the override's name or its leading emoji, or the percentage of an
+    /// override without a name
+    let text: String?
+    /// the least a name truncates to; nil where the text shows whole
+    let shortestText: String?
+    /// after a text; with a separator after a target or percentage
+    let time: String?
+
+    init(_ adjustment: WatchActiveAdjustment, step: WatchChipStep, now: Date) {
+        let label = Label(adjustment)
+        let remaining = adjustment.chipTime(at: now, short: step != .full)
+        switch (step, label) {
+        case (.icon, _):
+            text = nil
+            shortestText = nil
+            time = nil
+        case (_, .absent):
+            text = nil
+            shortestText = nil
+            time = remaining
+        case let (.full, .value(label)),
+             let (.shortTime, .value(label)):
+            text = label
+            shortestText = nil
+            // two numbers side by side want a separator
+            time = remaining.map { "· " + $0 }
+        case let (.full, .name(label)),
+             let (.shortTime, .name(label)):
+            text = label
+            shortestText = nil
+            time = remaining
+        case let (.emojiTime, .name(name)):
+            let emoji = Self.leadingEmoji(name)
+            text = emoji ?? name
+            shortestText = nil
+            time = emoji == nil ? nil : remaining
+        case let (_, .value(label)),
+             let (.single, .name(label)):
+            text = label
+            shortestText = nil
+            time = nil
+        case let (_, .name(name)):
+            // a name with an emoji is not truncated: the emoji stands for it
+            let emoji = Self.leadingEmoji(name)
+            text = emoji ?? name
+            shortestText = emoji == nil ? Self.shortest(name) : nil
+            time = nil
+        }
+    }
+
+    /// what tells the temp target or override apart
+    private enum Label {
+        /// outlasts the remaining time, then truncates
+        case name(String)
+        /// outlasts the remaining time, never truncated
+        case value(String)
+        case absent
+
+        init(_ adjustment: WatchActiveAdjustment) {
+            switch adjustment.kind {
+            case .tempTarget:
+                self = adjustment.detail.flatMap(WatchChipContent.withoutUnit).map(Label.value) ?? .absent
+            case .override:
+                if let percentage = adjustment.unnamedPercentage {
+                    self = percentage == 100 ? .absent : .value("\(percentage)%")
+                } else {
+                    let name = adjustment.name.trimmingCharacters(in: .whitespaces)
+                    self = name.isEmpty ? .absent : .name(name)
+                }
+            }
+        }
+    }
+
+    /// "7.0" of "7.0 mmol/L", "100–120" of "100–120 mg/dL": what stands before the first letter; nil without a digit
+    private static func withoutUnit(_ target: String) -> String? {
+        let value = target.prefix { !$0.isLetter }.trimmingCharacters(in: .whitespaces)
+        return value.contains(where: \.isNumber) ? value : nil
+    }
+
+    /// The first character of the name where it shows as an emoji, with its skin tone, joined parts or flag. Digits,
+    /// "#", "*" and symbols such as "❤" count only with the emoji variation selector or a keycap.
+    static func leadingEmoji(_ name: String) -> String? {
+        guard let first = name.trimmingCharacters(in: .whitespaces).first else { return nil }
+        let scalars = first.unicodeScalars
+        guard let base = scalars.first?.properties, base.isEmoji else { return nil }
+        let textSelector: Unicode.Scalar = "\u{FE0E}"
+        guard !scalars.contains(textSelector) else { return nil }
+        let isEmoji = base.isEmojiPresentation || scalars.dropFirst().contains { scalar in
+            // the emoji variation selector, the keycap, a skin tone
+            scalar == "\u{FE0F}" || scalar == "\u{20E3}" || scalar.properties.isEmojiModifier
+        }
+        return isEmoji ? String(first) : nil
+    }
+
+    /// three letters and an ellipsis; a name of up to four letters stays whole
+    private static func shortest(_ name: String) -> String {
+        name.count > 4 ? name.prefix(3) + "…" : name
     }
 }
 
@@ -574,13 +716,94 @@ struct WatchCustomTempTarget: Equatable, Sendable {
         /// an older phone app that does not know the entry
         case phoneTooOld
 
-        init(reply: [String: Any]) {
-            guard reply[WatchCustomTempTarget.messageKey] != nil else {
+        /// `key`: the entry's key in the message and in the answer
+        init(reply: [String: Any], key: String = WatchCustomTempTarget.messageKey) {
+            guard reply[key] != nil else {
                 self = .phoneTooOld
                 return
             }
             self = (reply["confirmation"] as? Bool) == true ? .confirmed : .denied
         }
+    }
+}
+
+/// An override entered on the watch: a percentage, a duration or none, and whether SMBs are off. The phone checks it
+/// again with the same rules; everything else of the override is what its override form starts with.
+struct WatchCustomOverride: Equatable, Sendable {
+    /// the step of the phone's slider
+    static let percentageStep: Double = 1
+    /// what the phone's form starts with
+    static let defaultPercentage: Double = 100
+    /// key of the entry in the watch's message, and of the phone's acknowledgement in its answer: an older phone
+    /// answers without it
+    static let messageKey = "overrideCustom"
+
+    let percentage: Double
+    /// nil without an end
+    let minutes: Double?
+    let smbIsOff: Bool
+
+    init(percentage: Double, minutes: Double?, smbIsOff: Bool) {
+        self.percentage = percentage.rounded()
+        self.minutes = minutes?.rounded()
+        self.smbIsOff = smbIsOff
+    }
+
+    /// From the duration's crown: on the step, 0 is no end.
+    init(percentage: Double, crownMinutes: Double, smbIsOff: Bool) {
+        let step = WatchCustomTempTarget.durationStep
+        let minutes = (crownMinutes / step).rounded() * step
+        self.init(percentage: percentage, minutes: minutes > 0 ? minutes : nil, smbIsOff: smbIsOff)
+    }
+
+    /// nil without the entry or with a field missing; no end is always explicit
+    init?(message: [String: Any]) {
+        guard let entry = message[Self.messageKey] as? [String: Any],
+              let percentage = (entry["percentage"] as? NSNumber)?.doubleValue,
+              let indefinite = entry["indefinite"] as? Bool,
+              let smbIsOff = entry["smbIsOff"] as? Bool
+        else { return nil }
+        let minutes = (entry["minutes"] as? NSNumber)?.doubleValue
+        guard indefinite || minutes != nil else { return nil }
+        self.init(percentage: percentage, minutes: indefinite ? nil : minutes, smbIsOff: smbIsOff)
+    }
+
+    var message: [String: Any] {
+        var entry: [String: Any] = ["percentage": percentage, "indefinite": minutes == nil, "smbIsOff": smbIsOff]
+        entry["minutes"] = minutes
+        return [Self.messageKey: entry]
+    }
+
+    /// the phone's slider; `extended` is its "Max Override 400%" setting
+    static func percentageRange(extended: Bool) -> ClosedRange<Double> {
+        10 ... (extended ? 400 : 200)
+    }
+
+    /// the crown's: 0 is no end
+    static func durationRange() -> ClosedRange<Double> {
+        0 ... WatchCustomTempTarget.maxDuration
+    }
+
+    /// As the phone's form allows a start: something differs from the profile, and an end is after the start. A day
+    /// bounds the duration as it does the crown.
+    func isValid(extended: Bool) -> Bool {
+        guard Self.percentageRange(extended: extended).contains(percentage) else { return false }
+        guard percentage != Self.defaultPercentage || smbIsOff else { return false }
+        guard let minutes else { return true }
+        return minutes > 0 && minutes <= WatchCustomTempTarget.maxDuration
+    }
+
+    /// "130 %"
+    var percentageText: String { "\(Int(percentage)) %" }
+
+    /// "1 h 30 min", "Indefinite"
+    var durationText: String {
+        minutes.map(WatchCustomTempTarget.durationText) ?? "Indefinite"
+    }
+
+    /// "130 % for 1 h, SMBs off", "130 % indefinitely"
+    var summary: String {
+        percentageText + (minutes == nil ? " indefinitely" : " for " + durationText) + (smbIsOff ? ", SMBs off" : "")
     }
 }
 
@@ -625,6 +848,54 @@ struct OverridePresets_: Codable, Identifiable {
     let id: String
     let until: Date?
     let description: String
+    /// the percentage of a running override without a name of its own, where `name` is a placeholder or empty; nil for
+    /// a named one, one not running, and from an older phone app
+    var unnamedPercentage: Int? = nil
+    /// a running override that is not a stored preset, so it cannot be started by its id; nil otherwise and from an
+    /// older phone app
+    var isCustom: Bool? = nil
+}
+
+extension OverridePresets_ {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        id = try container.decode(String.self, forKey: .id)
+        until = try container.decodeIfPresent(Date.self, forKey: .until)
+        description = try container.decode(String.self, forKey: .description)
+        unnamedPercentage = try? container.decode(Int.self, forKey: .unnamedPercentage)
+        isCustom = try? container.decode(Bool.self, forKey: .isCustom)
+    }
+
+    /// the row's title in the overrides list
+    var title: String {
+        guard isCustom == true else { return name }
+        return percentageText.map { "Custom · " + $0 } ?? "Custom"
+    }
+
+    /// the row's second line; nil for a custom override with nothing but the percentage of the title
+    var detail: String? {
+        guard isCustom == true else { return description }
+        return description.isEmpty || description == percentageText ? nil : description
+    }
+
+    private var percentageText: String? {
+        unnamedPercentage.map { "\($0)%" }
+    }
+
+    func isRunning(at now: Date) -> Bool {
+        (until ?? .distantPast) > now
+    }
+
+    /// A tap on the running override's row asks to cancel it; on any other row it starts that preset.
+    func cancelsOnTap(at now: Date) -> Bool {
+        isCustom == true || isRunning(at: now)
+    }
+
+    /// The running override first, the others in their order.
+    static func runningFirst(_ overrides: [OverridePresets_], now: Date) -> [OverridePresets_] {
+        overrides.filter { $0.isRunning(at: now) } + overrides.filter { !$0.isRunning(at: now) }
+    }
 }
 
 /// Heart rate and steps of the watch at one moment, sent to the phone also outside workouts; display only.
