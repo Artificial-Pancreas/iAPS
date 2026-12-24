@@ -15,8 +15,8 @@ extension DataTable {
                 request.predicate = NSPredicate(format: "date >= %@", cutoff as NSDate)
                 var records = try context.fetch(request)
 
-                // A stop in this window can belong to an earlier activation.
-                if records.first?.enabled == false {
+                // An override can span the entire window without a single new record.
+                if records.first?.enabled != true {
                     let earlier = Override.fetchRequest()
                     earlier.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
                     earlier.predicate = NSPredicate(format: "date < %@", cutoff as NSDate)
@@ -35,43 +35,23 @@ extension DataTable {
                     presets = (try? context.fetch(names)) ?? []
                 }
 
-                // A recorded stop replaces its activation in the list. Keep the start's
-                // identity and details, and never infer a stop from a planned duration.
-                var active: Override?
+                // Keep the activation and its recorded stop together. A disabled
+                // record has its own ID, so pair adjacent records in time order.
                 var events: [OverrideEvent] = []
-                for (index, record) in records.enumerated() {
+                for record in records {
                     guard let date = record.date else { continue }
-                    let start: Override? = record.enabled ? record : active
-                    active = record.enabled ? record : nil
-                    guard date >= cutoff else { continue }
-                    if record.enabled, index + 1 < records.count, !records[index + 1].enabled {
+                    if !record.enabled, let last = events.last, last.recordedEnd == nil {
+                        events[events.count - 1].recordedEnd = date
                         continue
                     }
-
-                    var duration: Decimal?
-                    if record.enabled {
-                        if !record.indefinite { duration = record.duration?.decimalValue }
-                    } else if let start, let startDate = start.date {
-                        // A later loop can record expiry after the planned end. Keep its
-                        // timestamp, but limit the displayed minutes for a timed override.
-                        let elapsed = max(0, (date.timeIntervalSince(startDate) / 60).rounded())
-                        if !start.indefinite, let planned = start.duration?.doubleValue,
-                           planned.isFinite, planned >= 0
-                        {
-                            duration = Decimal(min(elapsed, planned.rounded(.down)))
-                        } else {
-                            duration = Decimal(elapsed)
-                        }
-                    }
-
+                    let start = record.enabled ? record : nil
                     events.append(OverrideEvent(
-                        id: "override-history-" + (start ?? record).objectID.uriRepresentation().absoluteString,
-                        date: date,
+                        id: "override-history-" + record.objectID.uriRepresentation().absoluteString,
                         startDate: start?.date,
-                        enabled: record.enabled,
+                        recordedEnd: record.enabled ? nil : date,
                         presetName: Self.presetName(for: start, in: presets),
                         percentage: start.flatMap { $0.percentage.isFinite ? Decimal($0.percentage) : nil },
-                        duration: duration,
+                        plannedMinutes: start?.duration?.decimalValue,
                         indefinite: record.enabled && record.indefinite
                     ))
                 }

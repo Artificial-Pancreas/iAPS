@@ -19,7 +19,7 @@ extension DataTable {
         let uiBindings = UIBindings()
 
         @Published var mode: Mode = .treatments
-        @Published var treatments: [Treatment] = []
+        @Published private(set) var treatmentRows: [TreatmentRow] = []
         @Published private(set) var overrideHistoryUnavailable = false
         @Published var glucose: [Glucose] = []
         /// the readings interleaved with the periods of missed readings
@@ -202,14 +202,12 @@ extension DataTable {
                     Treatment(units: units, type: .resume, date: $0.timestamp, creationDate: $0.timestamp)
                 }
 
-            let cutoff = DateFilter.day.startDate as Date
-            let overrides = overrideEvents
-                .filter { $0.date >= cutoff }
-                .map { $0.treatment(units: units) }
-
-            treatments = [carbs, boluses, tempBasals, tempTargets, overrides, suspend, resume]
-                .flatMap { $0 }
-                .sorted { $0.date > $1.date }
+            treatmentRows = TreatmentRow.timeline(
+                [carbs, boluses, tempBasals, tempTargets, suspend, resume].flatMap { $0 },
+                overrides: overrideEvents,
+                units: units,
+                since: DateFilter.day.startDate as Date
+            )
 
             let increments = preferences.bolusIncrement
             tdd = totalDailyDose.totalDailyDose(pumpHistory, increment: Double(increments))

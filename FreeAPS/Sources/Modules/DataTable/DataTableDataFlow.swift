@@ -59,7 +59,7 @@ enum DataTable {
             case .overrideStarted:
                 return NSLocalizedString("Override", comment: "Treatment type; override activation")
             case .overrideEnded:
-                return NSLocalizedString("Override Ended", comment: "Treatment type; recorded end of an override")
+                return NSLocalizedString("Override (ended)", comment: "Treatment type; recorded end of an override")
             case .suspend:
                 return NSLocalizedString("Suspend", comment: "Treatment type")
             case .resume:
@@ -68,30 +68,107 @@ enum DataTable {
         }
     }
 
-    /// One History row per override. A recorded stop updates the row's sort date.
-    /// No managed objects cross the background Core Data context's queue.
+    /// A value snapshot in chronological order. Neither boundary is invented
+    /// when only one record is available.
     struct OverrideEvent: Sendable {
         let id: String
-        let date: Date
         let startDate: Date?
-        let enabled: Bool
+        var recordedEnd: Date?
         let presetName: String?
         let percentage: Decimal?
-        let duration: Decimal?
+        let plannedMinutes: Decimal?
         let indefinite: Bool
 
-        func treatment(units: GlucoseUnits) -> Treatment {
-            Treatment(
+        /// Use one endpoint for ordering, the guide, the clock and elapsed time.
+        /// Only cap a confirmed stop. Keep the actual recording time for display.
+        var endDate: Date? {
+            guard let recordedEnd, let startDate, !indefinite, let plannedMinutes,
+                  plannedMinutes >= 0 else { return recordedEnd }
+            let seconds = NSDecimalNumber(decimal: plannedMinutes).doubleValue * 60
+            guard seconds.isFinite else { return recordedEnd }
+            return min(recordedEnd, startDate.addingTimeInterval(seconds))
+        }
+
+        func treatment(units: GlucoseUnits) -> Treatment? {
+            let end = endDate
+            guard let date = end ?? startDate else { return nil }
+            var duration = indefinite ? nil : plannedMinutes
+            if let end {
+                duration = startDate.map { Decimal(max(0, end.timeIntervalSince($0) / 60).rounded()) }
+            }
+            return Treatment(
                 units: units,
-                type: enabled ? .overrideStarted : .overrideEnded,
+                type: end == nil ? .overrideStarted : .overrideEnded,
                 date: date,
                 creationDate: startDate ?? date,
                 amount: percentage,
                 duration: duration,
                 id: id,
                 note: presetName,
-                overrideIndefinite: indefinite
+                overrideIndefinite: end == nil && indefinite
             )
+        }
+    }
+
+    struct TreatmentRow: Identifiable {
+        enum Guide: Equatable {
+            case none, heading
+            case child(name: String?, last: Bool)
+        }
+
+        let item: Treatment
+        var guide: Guide = .none
+        var active = false
+        var recordedEnd: Date?
+        var id: String { item.id }
+
+        var isChild: Bool {
+            if case .child = guide { return true }
+            return false
+        }
+
+        var title: String {
+            active ? NSLocalizedString("Override (active)", comment: "History heading for an ongoing override") : item.type.name
+        }
+
+        /// OverrideStorage ends the previous override before starting another.
+        /// Walk newest-first, keeping each treatment in its own original list row.
+        static func timeline(
+            _ treatments: [Treatment],
+            overrides: [OverrideEvent],
+            units: GlucoseUnits,
+            since cutoff: Date,
+            now: Date = Date()
+        ) -> [TreatmentRow] {
+            var remaining = treatments.sorted { $0.date > $1.date }[...]
+            var rows: [TreatmentRow] = []
+
+            for (index, event) in overrides.enumerated().reversed() {
+                guard let item = event.treatment(units: units) else { continue }
+                let active = event.recordedEnd == nil && index == overrides.count - 1
+                guard active || item.date >= cutoff else { continue }
+
+                // A treatment exactly at the stop is outside. Future entries are
+                // also outside the open interval of a still-active override.
+                while let next = remaining.first, active ? next.date > now : next.date >= item.date {
+                    rows.append(TreatmentRow(item: remaining.removeFirst()))
+                }
+                let heading = rows.count
+                rows.append(TreatmentRow(item: item, active: active, recordedEnd: event.recordedEnd))
+
+                // An unmatched stop or older orphaned start cannot define a span.
+                guard let start = event.startDate, active || event.recordedEnd != nil else { continue }
+                while let next = remaining.first, next.date >= start {
+                    let child = remaining.removeFirst()
+                    let last = remaining.first.map { $0.date < start } ?? true
+                    rows.append(TreatmentRow(item: child, guide: .child(name: event.presetName, last: last)))
+                }
+                if rows.count > heading + 1 {
+                    rows[heading].guide = .heading
+                }
+            }
+            rows.append(contentsOf: remaining.map { TreatmentRow(item: $0) })
+            return rows
         }
     }
 
