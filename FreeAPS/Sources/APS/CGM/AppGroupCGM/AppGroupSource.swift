@@ -111,7 +111,7 @@ final class AppGroupSource {
             results.append(
                 NewGlucoseSample(
                     date: date,
-                    quantity: HKQuantity(unit: .milligramsPerDeciliter, doubleValue: Double(glucose)),
+                    quantity: LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: Double(glucose)),
                     condition: nil,
                     trend: nil, // TODO: add trend?
                     trendRate: nil, // TODO: add trend rate?

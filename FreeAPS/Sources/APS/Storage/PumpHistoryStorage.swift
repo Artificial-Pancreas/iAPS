@@ -57,10 +57,11 @@ actor BasePumpHistoryStorage: PumpHistoryStorage, LifetimeOwner, AppService {
         }
     }
 
-    /// store events received from the pump manager
-    func storePumpEvents(_ events: [NewPumpEvent], replacePendingEvents: Bool) async {
+    /// store events received from the pump manager. A failed write throws: the pump manager keeps the events and
+    /// offers them again.
+    func storePumpEvents(_ events: [NewPumpEvent], replacePendingEvents: Bool) async throws {
         // ensure no race conditions
-        await serializer.run {
+        try await serializer.run {
             guard !events.isEmpty else { return }
 
             let insulinConcentration = await concentration
@@ -197,7 +198,14 @@ actor BasePumpHistoryStorage: PumpHistoryStorage, LifetimeOwner, AppService {
             }
 
             // do NOT call storeEvents from here - it will deadlock
-            await self.doStoreEvents(eventsToStore, replacePendingEvents: replacePendingEvents)
+            let uniqEvents = try await self.storage.modifyOrThrow(
+                file: OpenAPS.Monitor.pumpHistory,
+                as: PumpHistoryEvent.self
+            ) { values in
+                Self.merging(eventsToStore, into: values, replacePendingEvents: replacePendingEvents)
+            }
+            // newest -> oldest
+            self.appCoordinator.setPumpHistory(uniqEvents)
         }
     }
 
@@ -210,17 +218,25 @@ actor BasePumpHistoryStorage: PumpHistoryStorage, LifetimeOwner, AppService {
 
     private func doStoreEvents(_ events: [PumpHistoryEvent], replacePendingEvents: Bool) async {
         let uniqEvents = await self.storage.modify(file: OpenAPS.Monitor.pumpHistory, as: PumpHistoryEvent.self) { values in
-            let base = replacePendingEvents ? values.filter { $0.isMutable != true } : values
-            let alreadyFinalized = Set(base.filter({ $0.isMutable != true }).map(\.identity))
-            let newEvents = events.filter { !alreadyFinalized.contains($0.identity) }
-            let appended = BaseFileStorage.doAppend(newEvents, existingValues: base, uniqBy: \.identity)
-            let now = Date.now
-            return appended
-                .filter { $0.timestamp.addingTimeInterval(.hours(24)) >= now }
-                .sorted { $0.timestamp > $1.timestamp }
+            Self.merging(events, into: values, replacePendingEvents: replacePendingEvents)
         }
         // newest -> oldest
         self.appCoordinator.setPumpHistory(uniqEvents)
+    }
+
+    private static func merging(
+        _ events: [PumpHistoryEvent],
+        into values: [PumpHistoryEvent],
+        replacePendingEvents: Bool
+    ) -> [PumpHistoryEvent] {
+        let base = replacePendingEvents ? values.filter { $0.isMutable != true } : values
+        let alreadyFinalized = Set(base.filter({ $0.isMutable != true }).map(\.identity))
+        let newEvents = events.filter { !alreadyFinalized.contains($0.identity) }
+        let appended = BaseFileStorage.doAppend(newEvents, existingValues: base, uniqBy: \.identity)
+        let now = Date.now
+        return appended
+            .filter { $0.timestamp.addingTimeInterval(.hours(24)) >= now }
+            .sorted { $0.timestamp > $1.timestamp }
     }
 
     func deleteInsulin(at date: Date) async {

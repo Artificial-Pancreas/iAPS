@@ -3,6 +3,7 @@ import UIKit
 
 struct PumpDisplayInfo: Equatable, @unchecked Sendable {
     let identifier: String
+    let kind: HeaderPump
     let name: String
     let isOnboarded: Bool
     let image: UIImage?
@@ -27,6 +28,10 @@ struct PumpDisplayStatus: Equatable, Sendable {
     let battery: Battery?
     let deliveryIsUncertain: Bool
     let isSuspended: Bool
+    /// the pump can't deliver (a fault, an occlusion, an expired patch): no command may go to it
+    let isInoperable: Bool
+    /// why, in the pump manager's words; nil without
+    let inoperableDescription: String?
     /// the temp basal the pump reports as running, nil when it reports none.
     /// Its rate is in DEVICE units, not adjusted for the insulin concentration: see `adjustedForConcentration`
     let tempBasal: TempBasalDisplay?
@@ -71,34 +76,10 @@ enum ReservoirReading: Sendable, Equatable {
 }
 
 extension ReservoirReading {
-    typealias RawValue = [String: Any]
-
-    var rawValue: RawValue {
-        switch self {
-        case .aboveThreshold: return ["aboveThreshold": true]
-        case let .units(units): return ["units": units.description]
-        }
-    }
-
     var knownValue: Decimal? {
         switch self {
         case .aboveThreshold: return nil
         case let .units(units): return units
-        }
-    }
-
-    init?(from: RawValue?) {
-        guard let from else { return nil }
-        if from["aboveThreshold"] as? Bool == true {
-            self = .aboveThreshold
-        } else if let unitsString = from["units"] as? String {
-            if let units = unitsString.toDecimal {
-                self = .units(units)
-            } else {
-                return nil
-            }
-        } else {
-            return nil
         }
     }
 }
