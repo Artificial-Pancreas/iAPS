@@ -36,7 +36,8 @@ struct NetworkService {
                     if let body = body {
                         debug(
                             .service,
-                            "network client error response for \(request.httpMethod!) \(request.url?.path ?? "--") - status: \(code), body: \(body)"
+                            "network client error response for \(request.httpMethod!) \(request.url?.path ?? "--") - " +
+                                "status: \(code), body: \(Self.logExcerpt(body))"
                         )
                     }
                     throw NetworkError.badStatusCode(.init(statusCode: code), body)
@@ -68,11 +69,43 @@ struct NetworkService {
             if let body = body {
                 debug(
                     .service,
-                    "network client error response for \(request.httpMethod!) \(request.url?.path ?? "--") - status: \(code), body: \(body)"
+                    "network client error response for \(request.httpMethod!) \(request.url?.path ?? "--") - " +
+                        "status: \(code), body: \(Self.logExcerpt(body))"
                 )
             }
             throw NetworkError.badStatusCode(.init(statusCode: code), body)
         }
         return data
+    }
+
+    /// Longest part of a failed response's body that goes into the log.
+    static let logExcerptLength = 500
+
+    /// What the log keeps of a failed response's body. The thrown error still carries the whole body.
+    ///
+    /// A server that is down, unpaid or misconfigured answers every request with the same HTML error page,
+    /// and writing it out in full on each retry fills the log (hundreds of MB on some days). An HTML page
+    /// is reduced to its title; any other body (JSON, plain text) is cut to its first `logExcerptLength`
+    /// characters, on one line.
+    static func logExcerpt(_ body: String) -> String {
+        let top = String(body.prefix(4000))
+        let lowered = top.lowercased()
+        if lowered.contains("<html") || lowered.contains("<!doctype") {
+            var title = ""
+            if let open = top.range(of: "<title", options: .caseInsensitive),
+               let start = top.range(of: ">", range: open.upperBound ..< top.endIndex),
+               let end = top.range(of: "</title", options: .caseInsensitive, range: start.upperBound ..< top.endIndex)
+            {
+                title = oneLine(String(top[start.upperBound ..< end.lowerBound].prefix(150)))
+            }
+            return "HTML page" + (title.isEmpty ? "" : " \"\(title)\"") + " (\(body.utf8.count) bytes not logged)"
+        }
+        let excerpt = oneLine(String(body.prefix(logExcerptLength)))
+        let rest = body.count - logExcerptLength
+        return rest > 0 ? excerpt + " … (\(rest) more characters not logged)" : excerpt
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
