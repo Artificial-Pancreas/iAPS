@@ -17,6 +17,22 @@
 /* History View */
 "No data." = "No data.";
 
+/* History → Treatments: override headings. %@ is the start time or date and time. */
+"Override (active)" = "Override (active)";
+"Since %@" = "Since %@";
+/* %@ is a localized time. A later loop recorded the stop after the planned end. */
+"Stop recorded at %@" = "Stop recorded at %@";
+/* VoiceOver context for treatments inside an override */
+"During Override" = "During Override";
+"During Override: %@" = "During Override: %@";
+"Override (ended)" = "Override (ended)";
+"Indefinite" = "Indefinite";
+/* %@ is a localized duration including the unit, e.g. 15 min */
+"%@ planned" = "%@ planned";
+"%@ elapsed" = "%@ elapsed";
+/* History → Treatments: the override records could not be loaded */
+"Override history unavailable. Reopen History to retry." = "Override history unavailable. Reopen History to retry.";
+
 /* Bolus View */
 "No Predictions. Failed loop suggestion." = "No Predictions. Failed loop suggestion.";
 
