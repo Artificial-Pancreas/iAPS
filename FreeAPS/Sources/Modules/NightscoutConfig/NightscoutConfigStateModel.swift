@@ -108,6 +108,8 @@ extension NightscoutConfig {
                 saveError("Can't access nightscoutAPI")
                 return
             }
+            // Read here, not in the network callback: the read needs the main queue, which waits on the group below.
+            let concentration = CoreDataStorage().insulinConcentration().concentration
             let group = DispatchGroup()
             group.enter()
             var error = ""
@@ -263,14 +265,39 @@ extension NightscoutConfig {
                             group.leave()
                             return
                         }
-                        let syncValues = basals.map {
-                            RepeatingScheduleValue(startTime: TimeInterval($0.minutes * 60), value: Double($0.rate))
+                        // The pump delivers volume: its rates are scaled to the insulin concentration, as in the basal
+                        // editor, and the imported rates are moved to the nearest ones the pump can deliver.
+                        guard concentration > 0 else {
+                            error = "\nInvalid insulin concentration. Import aborted."
+                            debug(.service, "Basals couldn't be saved to pump: invalid insulin concentration")
+                            group.leave()
+                            return
+                        }
+                        let pumpBasals = basals.roundedForPump(
+                            supportedBasalRates: pump.supportedBasalRates,
+                            concentration: concentration
+                        )
+                        // Rounding can bring a small rate down to 0: the checks above are repeated on what the pump gets.
+                        guard pumpName == "Omnipod DASH"
+                            ? pumpBasals.map(\.rate).reduce(0, +) > 0
+                            : pumpBasals.allSatisfy({ $0.rate > 0 })
+                        else {
+                            error =
+                                "\nInvalid Nightcsout Basal Settings. Some or all of your basal settings are 0 U/h.\n\nImport aborted. Please check your Nightscout Profile Basal Settings before trying to import again. Import has been aborted.)"
+                            group.leave()
+                            return
+                        }
+                        let syncValues = pumpBasals.map {
+                            RepeatingScheduleValue(
+                                startTime: TimeInterval($0.minutes * 60),
+                                value: Double($0.rate) / concentration
+                            )
                         }
                         // SSAVE TO STORAGE. SAVE TO PUMP (LoopKit)
                         pump.syncBasalRateSchedule(items: syncValues) { result in
                             switch result {
                             case .success:
-                                self.storage.save(basals, as: OpenAPS.Settings.basalProfile)
+                                self.storage.save(pumpBasals, as: OpenAPS.Settings.basalProfile)
                                 self.storage.save(carbratiosProfile, as: OpenAPS.Settings.carbRatios)
                                 self.storage.save(sensitivitiesProfile, as: OpenAPS.Settings.insulinSensitivities)
                                 self.storage.save(targetsProfile, as: OpenAPS.Settings.bgTargets)
