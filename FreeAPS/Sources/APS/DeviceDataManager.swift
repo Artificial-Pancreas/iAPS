@@ -1698,8 +1698,10 @@ private extension BaseDeviceDataManager {
         updatePumpManagerBLEHeartbeatPreference()
 
         if let cgmManager {
-            cgmManager.cgmManagerDelegate = self
+            // Queue first: a driver that notifies between the two assignments would otherwise deliver
+            // the callback on its default (main) queue, and the delegate methods trap off processQueue.
             cgmManager.delegateQueue = processQueue
+            cgmManager.cgmManagerDelegate = self
 
             if let cgmManagerUI = cgmManager as? CGMManagerUI {
                 addDisplayGlucoseUnitObserver(cgmManagerUI)
@@ -1716,8 +1718,9 @@ private extension BaseDeviceDataManager {
         updatePumpManagerBLEHeartbeatPreference()
 
         if let pumpManager {
-            pumpManager.pumpManagerDelegate = self
+            // Queue first, for the same reason as in setupCGM().
             pumpManager.delegateQueue = processQueue
+            pumpManager.pumpManagerDelegate = self
         }
         dispatchPumpInfo()
         dispatchPumpStatus()
