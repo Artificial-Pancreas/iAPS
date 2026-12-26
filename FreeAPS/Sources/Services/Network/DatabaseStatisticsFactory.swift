@@ -10,6 +10,7 @@ actor DatabaseStatisticsFactory {
     private let deviceDataManager: DeviceDataManager
     private let appCoordinator: AppCoordinator
     private let statistics: GlucoseStatistics
+    private let boostSettingsStore: BoostSettingsStore
 
     private let coreDataStorage = CoreDataStorage()
 
@@ -18,13 +19,15 @@ actor DatabaseStatisticsFactory {
         settingsManager: SettingsManager,
         deviceDataManager: DeviceDataManager,
         appCoordinator: AppCoordinator,
-        statistics: GlucoseStatistics
+        statistics: GlucoseStatistics,
+        boostSettingsStore: BoostSettingsStore
     ) {
         self.storage = storage
         self.settingsManager = settingsManager
         self.deviceDataManager = deviceDataManager
         self.appCoordinator = appCoordinator
         self.statistics = statistics
+        self.boostSettingsStore = boostSettingsStore
     }
 }
 
@@ -74,6 +77,10 @@ extension DatabaseStatisticsFactory {
             algo_ = "Dynamic ISF + CR: Logarithmic"
         } else if preferences.useNewFormula, !preferences.sigmoid,!preferences.enableDynamicCR {
             algo_ = "Dynamic ISF: Logarithmic"
+        }
+        // Boost doses in place of the above when it is enabled, except while Auto ISF is on (it stands down).
+        if await boostSettingsStore.settings().enabled, !settings.autoisf {
+            algo_ = "Boost"
         }
 
         let af = preferences.adjustmentFactor
