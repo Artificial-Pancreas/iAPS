@@ -1134,6 +1134,7 @@ extension Home {
                         state.startTimer()
                         checkBuildExpiration()
                         state.refreshVersionNotice()
+                        state.refreshNightscoutNotice()
                     case .background,
                          .inactive:
                         state.stopTimer()
@@ -1146,6 +1147,7 @@ extension Home {
                 checkBuildExpiration()
                 // After the expiration check, so the chained alert binding below sees it first.
                 state.refreshVersionNotice()
+                state.refreshNightscoutNotice()
             }
             .alert(
                 BuildExpirationManager.shared.alertTitle,
@@ -1192,6 +1194,24 @@ extension Home {
                     ),
                     state.newerVersion ?? "", state.versionNumber
                 ))
+            }
+            .alert(
+                NSLocalizedString("Nightscout is not accepting data", comment: "Title of the Nightscout failure notice on Home"),
+                // Queued behind the expiration and version alerts, for the same reason as above.
+                isPresented: Binding(
+                    get: { state.nightscoutNotice != nil && !showExpirationAlert && !state.showVersionAlert },
+                    // Acknowledged only by the buttons, as above.
+                    set: { _ in }
+                )
+            ) {
+                Button(NSLocalizedString("Later", comment: "Dismiss the Nightscout failure notice"), role: .cancel) {
+                    state.acknowledgeNightscoutNotice(openSettings: false)
+                }
+                Button(NSLocalizedString("Open Nightscout Settings", comment: "Nightscout failure notice button")) {
+                    state.acknowledgeNightscoutNotice(openSettings: true)
+                }
+            } message: {
+                Text(state.nightscoutNoticeMessage)
             }
             .navigationTitle("Home")
             .navigationBarHidden(true)
