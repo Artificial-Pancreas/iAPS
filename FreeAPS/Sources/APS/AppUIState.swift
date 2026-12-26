@@ -31,6 +31,12 @@ import Observation
     private(set) var latestCOB: Decimal?
     private(set) var glucoseAlarm: GlucoseAlarm?
     private(set) var suggestion: Suggestion?
+    /// the latest; whether the workout is still active depends on the time (`WorkoutFeedState`)
+    private(set) var watchWorkout: WorkoutSample?
+    /// what is fresh depends on the time (`WatchActivityGlance`)
+    private(set) var watchActivity = WatchActivityHistory()
+    /// whether the watch is in touch depends on the time (`WatchHeaderGlance`)
+    private(set) var watchContact = WatchContact()
 
     private(set) var lightMode = LightMode.auto
     private(set) var liveActivitiesSystemEnabled: Bool = false
@@ -77,5 +83,8 @@ import Observation
         observeUI(appCoordinator.iobTicks, map: { $0?.first?.iob }) { me, value in me.latestIOB = value }
         observeUI(appCoordinator.suggested, map: { $0?.cob }) { me, value in me.latestCOB = value }
         observeUI(appCoordinator.suggested) { me, value in me.suggestion = value }
+        observeUI(appCoordinator.watchWorkout) { me, value in me.watchWorkout = value }
+        observeUI(appCoordinator.watchActivity) { me, value in me.watchActivity = value }
+        observeUI(appCoordinator.watchContact) { me, value in me.watchContact = value }
     }
 }

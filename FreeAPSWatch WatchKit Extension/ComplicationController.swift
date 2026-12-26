@@ -1,13 +1,15 @@
 import ClockKit
 import SwiftUI
 
-class ComplicationController: NSObject, CLKComplicationDataSource {
+class ComplicationController: NSObject, CLKComplicationDataSource, CLKComplicationWidgetMigrator {
+    private static let launcherIdentifier = "complication"
+
     // MARK: - Complication Configuration
 
     func getComplicationDescriptors(handler: @escaping ([CLKComplicationDescriptor]) -> Void) {
         let descriptors = [
             CLKComplicationDescriptor(
-                identifier: "complication",
+                identifier: Self.launcherIdentifier,
                 displayName: "iAPS",
                 supportedFamilies: [
                     .graphicCorner,
@@ -25,6 +27,33 @@ class ComplicationController: NSObject, CLKComplicationDataSource {
 
     func handleSharedComplicationDescriptors(_: [CLKComplicationDescriptor]) {
         // Do any necessary work to support these newly shared complication descriptors
+    }
+
+    // MARK: - WidgetKit Migration
+
+    var widgetMigrator: CLKComplicationWidgetMigrator {
+        self
+    }
+
+    /// Faces holding the ClockKit launcher get the launcher widget. The system picks the accessory family per slot:
+    /// graphicCorner → accessoryCorner, graphicCircular → accessoryCircular; the small modular, circular and
+    /// utilitarian families have no WidgetKit counterpart and are not migrated.
+    func getWidgetConfiguration(
+        from complicationDescriptor: CLKComplicationDescriptor,
+        completionHandler: @escaping @Sendable(CLKComplicationWidgetMigrationConfiguration?) -> Void
+    ) {
+        guard complicationDescriptor.identifier == Self.launcherIdentifier,
+              let appBundleID = Bundle.main.bundleIdentifier
+        else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(
+            CLKComplicationStaticWidgetMigrationConfiguration(
+                kind: ComplicationStore.launcherKind,
+                extensionBundleIdentifier: appBundleID + ".widget"
+            )
+        )
     }
 
     // MARK: - Timeline Configuration
