@@ -17,4 +17,4 @@
 "NSHealthUpdateUsageDescription" = "Health App is used to store blood glucose, insulin and carbohydrates";
 
 /* Privacy - Health Share Usage Description */
-"NSHealthShareUsageDescription" = "Health App is used to store blood glucose, insulin and carbohydrates";
+"NSHealthShareUsageDescription" = "Health App is used to store blood glucose, carbs and insulin, and, if you turn it on, to read sleep and workouts for the app log";
