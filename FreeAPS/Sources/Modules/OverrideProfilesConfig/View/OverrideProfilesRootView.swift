@@ -753,9 +753,8 @@ extension OverrideProfilesConfig {
                 dash2 + basalString + "]" : "[None]"
             let autoisfSettings = fetchedSettings.first(where: { $0.id == preset.id })
 
-            let hasConsecutivePreset = preset.succeeding != nil
-            let succeedingName = hasConsecutivePreset ? consecutiveProfiles.first(where: { $0.id == preset.succeeding })?
-                .name : nil
+            let hasConsecutivePreset = preset.succeedingPreset != nil
+            let succeedingName = preset.succeedingPreset?.name
 
             if name != "" {
                 VStack(alignment: .leading, spacing: 1) {
@@ -1024,7 +1023,8 @@ extension OverrideProfilesConfig {
                 saveOverride.glucoseOverrideThresholdDown = state.glucoseOverrideThresholdDown as NSDecimalNumber
             }
 
-            saveOverride.succeeding = state.consecutivePresetID == saveOverride.id ? nil : state.consecutivePresetID
+            saveOverride.succeedingPreset = state.consecutivePresetID == saveOverride.id ? nil :
+                consecutiveProfiles.first(where: { $0.id == state.consecutivePresetID })
 
             saveOverride.date = Date.now
 

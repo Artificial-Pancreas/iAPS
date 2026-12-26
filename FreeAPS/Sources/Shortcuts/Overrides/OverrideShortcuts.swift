@@ -202,7 +202,7 @@ final class OverrideIntentRequest: BaseIntentsRequest {
     func cancelOverride() throws {
         // Is there even a saved Override?
         if let activeOveride = overrideStorage.fetchLatestOverride().first {
-            let presetName = overrideStorage.isPresetName()
+            let presetName = activeOveride.preset?.name
             // Is the Override a Preset?
             if let preset = presetName {
                 if let duration = overrideStorage.cancelProfile().duration {

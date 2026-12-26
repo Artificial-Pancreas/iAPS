@@ -257,7 +257,7 @@ extension AddCarbs {
 
             // Cancel any eventual Other Override already active
             if let activeOveride = os.fetchLatestOverride().first {
-                let presetName = os.isPresetName()
+                let presetName = activeOveride.preset?.name
                 // Is the Override a Preset?
                 if let preset = presetName {
                     if let duration = os.cancelProfile().duration {
