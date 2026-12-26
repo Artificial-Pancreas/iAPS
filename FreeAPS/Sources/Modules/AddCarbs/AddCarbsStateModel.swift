@@ -136,6 +136,12 @@ extension AddCarbs {
             let empty = carbs <= 0 && fat <= 0 && protein <= 0 && fiber <= 0 && !hasMicronutrients
 
             if (skipBolus && !continue_ && !fetch) || hypoTreatment {
+                // Carbs entered with the Hypo Treatment button are a treatment, not a meal. Nothing else
+                // in the log tells the two apart, so say it once here (same time and grams as the entry).
+                if hypoTreatment, carbs > 0, let entry = carbsToStore.last {
+                    let when = Formatter.iso8601withFractionalSeconds.string(from: entry.actualDate ?? entry.createdAt)
+                    debug(.default, "Hypo treatment carbs stored \(when), carbs: \(entry.carbs)")
+                }
                 saveToCoreData(carbsToStore, savedToFile: true)
                 carbsStorage.storeCarbs(carbsToStore)
                 apsManager.determineBasalSync()
