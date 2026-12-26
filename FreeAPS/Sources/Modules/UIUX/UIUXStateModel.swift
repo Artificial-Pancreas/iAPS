@@ -32,6 +32,7 @@ extension UIUX {
         @Published var useCarbBars: Bool = false
         @Published var ai: Bool = true
         @Published var mealViewMicronutrients: Bool = true
+        @Published var mealViewNote: Bool = false
         @Published var animatedBackground: Bool = false
         @Published var dontHideButtons: Bool = false
 
@@ -67,6 +68,7 @@ extension UIUX {
             subscribeSetting(\.useCarbBars, on: $useCarbBars) { useCarbBars = $0 }
             subscribeSetting(\.ai, on: $ai) { ai = $0 }
             subscribeSetting(\.mealViewMicronutrients, on: $mealViewMicronutrients) { mealViewMicronutrients = $0 }
+            subscribeSetting(\.mealViewNote, on: $mealViewNote) { mealViewNote = $0 }
             subscribeSetting(\.animatedBackground, on: $animatedBackground) { animatedBackground = $0 }
             subscribeSetting(\.dontHideButtons, on: $dontHideButtons) { dontHideButtons = $0 }
 
