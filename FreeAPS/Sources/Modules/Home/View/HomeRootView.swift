@@ -1,3 +1,4 @@
+import BoostIAPS
 import SpriteKit
 import SwiftDate
 import SwiftUI
@@ -19,6 +20,10 @@ extension Home {
         @State var showBolusActiveAlert = false
         @State var displayAutoHistory = false
         @State var displayDynamicHistory = false
+        @State var displayBoostHistory = false
+        @State var boostHistoryFocus: String?
+        @State var boostDecision: BoostDecisionRecord?
+        @State var displayBoostLegend = false
         @State private var bottomActionBarHeight: CGFloat = 0
         @State private var isBottomBarHidden = false
         @State private var homeScrollOffset: CGFloat = 0
@@ -272,7 +277,7 @@ extension Home {
                     mainChart
                 }
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: availableHeight / (fontSize < .extraExtraLarge ? ratio : ratio2))
+                .frame(minHeight: availableHeight / (fontSize < .extraExtraLarge ? ratio : ratio2) - boostRowHeight)
         }
 
         var carbsAndInsulinView: some View {
@@ -368,12 +373,19 @@ extension Home {
             }
         }
 
+        /// With Boost dosing, Boost's strip is its second row.
         var infoPanelView: some View {
             addBackground()
-                .frame(height: 30)
+                .frame(height: 30 + boostRowHeight)
                 .overlay {
-                    HStack {
-                        info
+                    VStack(spacing: 0) {
+                        HStack {
+                            info
+                        }
+                        .frame(height: 30)
+                        if state.boostHome.enabled {
+                            boostRow
+                        }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 15))
@@ -521,8 +533,31 @@ extension Home {
             }
         }
 
+        /// The info panel's second row while Boost doses. The header grows by it and the chart gives it up, so the
+        /// first screenful ends where it does without Boost.
+        private var boostRowHeight: CGFloat {
+            state.boostHome.enabled ? BoostHourStripView.height : 0
+        }
+
+        /// Boost now and its last hour. A tap opens the latest decision.
+        private var boostRow: some View {
+            ForegroundTimelineView(interval: 30) { date in
+                if let strip = BoostHourStrip.make(state.boostHome, pumpHistory: state.boostSMBs, now: date) {
+                    BoostHourStripView(
+                        strip: strip,
+                        openDecision: { boostDecision = $0 },
+                        openHistory: { id in
+                            boostHistoryFocus = id
+                            displayBoostHistory = true
+                        }
+                    )
+                }
+            }
+            .frame(height: BoostHourStripView.height)
+        }
+
         @ViewBuilder private func headerView(_ geo: GeometryProxy) -> some View {
-            let height: CGFloat = 210
+            let height: CGFloat = 210 + boostRowHeight
             addHeaderBackground()
                 .frame(
                     height: fontSize < .extraExtraLarge ? height + geo.safeAreaInsets.top : height + 10 + geo
@@ -578,6 +613,10 @@ extension Home {
                 Button("UI/UX Settings", action: {
                     state.showModal(for: .uiConfig)
                 })
+
+                if state.boostHome.enabled {
+                    Button("Boost legend") { displayBoostLegend = true }
+                }
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.primary)
@@ -611,6 +650,23 @@ extension Home {
             .offset(x: 130)
         }
 
+        /// Boost's history, on the left of the hours menu as the ISF ratio is on its right; only while Boost doses.
+        @ViewBuilder private var boostHistoryButton: some View {
+            if state.boostHome.enabled {
+                Image(systemName: "bolt.badge.clock")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.primary)
+                    .frame(width: 35, height: 25)
+                    .background(TimeEllipse(characters: 5))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        boostHistoryFocus = nil
+                        displayBoostHistory = true
+                    }
+                    .offset(x: -130)
+            }
+        }
+
         private func enabled() -> Bool {
             state.overrideAutoISF == true
         }
@@ -639,6 +695,7 @@ extension Home {
                         // Adjust hours visible (X-Axis) and ratio display
                         timeSetting
                             .overlay { isfView }
+                            .overlay { boostHistoryButton }
                             // Reserve toolbar clearance at the top, then consume it as the user scrolls.
                             .padding(.bottom, usesBottomBar ? max(0, bottomActionBarHeight + min(0, homeScrollOffset)) : 0)
 
@@ -764,6 +821,35 @@ extension Home {
             .sheet(isPresented: $displayDynamicHistory) {
                 DynamicHistoryView(units: state.data.units)
                     .environment(\.colorScheme, colorScheme)
+            }
+            .sheet(isPresented: $displayBoostHistory) {
+                BoostHistorySheet(
+                    store: state.boostHistory,
+                    units: state.data.units,
+                    style: BoostHistoryStyle(boostEnabled: state.boostHome.enabled),
+                    focus: boostHistoryFocus
+                )
+                .environment(\.colorScheme, colorScheme)
+            }
+            .sheet(isPresented: $displayBoostLegend) {
+                NavigationStack {
+                    BoostLegendView(insulin: Color.insulin, insulinBars: state.data.useInsulinBars)
+                        .toolbar {
+                            ToolbarItem(placement: .navigationBarLeading) {
+                                Button("Close") { displayBoostLegend = false }
+                            }
+                        }
+                }
+                .environment(\.colorScheme, colorScheme)
+            }
+            .sheet(item: $boostDecision) { record in
+                BoostDecisionSheet(
+                    record: record,
+                    store: state.boostHistory,
+                    units: state.data.units,
+                    style: BoostHistoryStyle(boostEnabled: state.boostHome.enabled)
+                )
+                .environment(\.colorScheme, colorScheme)
             }
             .popup(isPresented: state.isStatusPopupPresented, alignment: .bottom, direction: .bottom) {
                 popup

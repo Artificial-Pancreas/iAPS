@@ -135,3 +135,24 @@ We welcome your contributions to improve iAPS\!
   * **Code contributions** via Pull Requests are highly encouraged.
   * **Translators** can join our Crowdin project by clicking the link above.
   * For **questions or other contributions**, please email jon.m@live.se.
+
+-----
+
+## Boost
+
+iAPS includes Boost. Boost is the work of **Tim Street** ([Diabettech](https://www.diabettech.com)), who wrote it for AndroidAPS and ported it to Swift for Trio. The iAPS version is built on his Swift port. See [`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md) and [`Packages/Boost/README.md`](Packages/Boost/README.md).
+
+-----
+
+## Licence
+
+iAPS is licensed under the MIT licence (see [`LICENSE.txt`](LICENSE.txt)), with one exception: the Boost package in `Packages/Boost` is licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)** (see [`Packages/Boost/LICENSE`](Packages/Boost/LICENSE)), because it is ported from AndroidAPS code released under that licence.
+
+What this means, without replacing the licences themselves:
+
+- Every file outside `Packages/Boost` stays under the MIT licence and can be reused on those terms.
+- The app is built with Boost inside it, so the app as a whole, in source or built form, is distributed under the AGPL-3.0-or-later.
+- If you distribute iAPS or a modified version, you must make the complete source of your version available under the AGPL and keep the copyright and licence notices intact.
+- There is no warranty.
+
+Details, copyright notices and third-party terms are in [`NOTICE.md`](NOTICE.md) and [`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md).

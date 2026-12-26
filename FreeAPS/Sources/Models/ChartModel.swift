@@ -1,3 +1,4 @@
+import BoostIAPS
 import Foundation
 
 class ChartModel: ObservableObject {
@@ -55,6 +56,10 @@ class ChartModel: ObservableObject {
     @Published var showPredictionsLegend: Bool
     @Published var hidePredictions: Bool
     @Published var useCarbBars: Bool
+    /// nil unless Boost doses
+    @Published var boostTimeline: BoostChartTimeline? = nil
+    /// Boost events the lane draws, newest -> oldest; empty unless Boost doses. Derived, never in `loopEvents`.
+    @Published var boostEvents: [LoopEvent] = []
 
     init(
         suggestion: Suggestion?,

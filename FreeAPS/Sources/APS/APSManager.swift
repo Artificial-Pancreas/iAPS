@@ -10,9 +10,17 @@ protocol APSManager: Sendable {
     func enactBolus(amount: Double, isSMB: Bool) async
     func enactTempBasal(rate: Double, duration: TimeInterval) async
     func makeProfiles() async throws -> (profile: Profile, pumpProfile: Profile)
-    func determineBasal(temporaryCarbs: CarbsEntry?) async throws -> Suggestion
+    /// `loopCycle`: the loop's own cycle, the only call that advances Boost's state.
+    func determineBasal(temporaryCarbs: CarbsEntry?, loopCycle: Bool) async throws -> Suggestion
     func cancelBolus() async
     func enactAnnouncement(_ announcement: Announcement) async
+}
+
+extension APSManager {
+    /// A determine-basal run outside the loop's cycle: Boost's state stays as it is.
+    func determineBasal(temporaryCarbs: CarbsEntry?) async throws -> Suggestion {
+        try await determineBasal(temporaryCarbs: temporaryCarbs, loopCycle: false)
+    }
 }
 
 enum APSError: LocalizedError {
@@ -233,7 +241,7 @@ actor BaseAPSManager: APSManager, LifetimeOwner, AppService {
 
             let loopOutcome: LoopOutcome
             do {
-                let suggestion = try await determineBasal(temporaryCarbs: nil)
+                let suggestion = try await determineBasal(temporaryCarbs: nil, loopCycle: true)
                 loopOutcome = await enactSuggestion(suggestion, closedLoop: settings.closedLoop)
             } catch {
                 let now = Date.now
@@ -361,7 +369,8 @@ actor BaseAPSManager: APSManager, LifetimeOwner, AppService {
     }
 
     func determineBasal(
-        temporaryCarbs: CarbsEntry?
+        temporaryCarbs: CarbsEntry?,
+        loopCycle: Bool
     ) async throws -> Suggestion {
         debug(.apsManager, "Start determine basal")
         do {
@@ -412,6 +421,7 @@ actor BaseAPSManager: APSManager, LifetimeOwner, AppService {
                 currentTemp: temp,
                 clock: now,
                 temporaryCarbs: temporaryCarbs,
+                loopCycle: loopCycle,
                 override: override,
                 tdd: tdd // TODO: this one is only used to pass through into "reasons"
             )

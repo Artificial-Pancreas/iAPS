@@ -96,6 +96,8 @@
 	<string>$(COPYRIGHT_NOTICE)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>iAPS uses the microphone to record your meal description for AI nutrition analysis.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>iAPS reads your step count to adjust Boost dosing for activity and sleep, when you turn on Use steps in the Boost settings.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>iAPS will save food photos to your photo library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

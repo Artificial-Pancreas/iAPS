@@ -1,3 +1,4 @@
+import BoostIAPS
 import CoreData
 import SwiftUI
 
@@ -13,6 +14,7 @@ extension DataTable {
         @Injected() private var glucoseStorage: GlucoseStorage!
         @Injected() private var overrideStorage: OverrideStorage!
         @Injected() private var loopEventsStorage: LoopEventsStorage!
+        @Injected() var boostHistory: BoostDecisionHistoryStore!
 
         private let totalDailyDose = TotalDailyDose()
         let uiBindings = UIBindings()
@@ -77,6 +79,9 @@ extension DataTable {
                 me.setupLoopEvents()
             }
             observeUI(appCoordinator.loopGaps, dropInitial: true) { me, _ in
+                me.setupLoopEvents()
+            }
+            observeUI(appCoordinator.boostHome, map: { $0.shownEvents }, dropInitial: true) { me, _ in
                 me.setupLoopEvents()
             }
         }
@@ -209,8 +214,10 @@ extension DataTable {
         private func setupLoopEvents() {
             let cutoff = Date.now.subtractingTimeInterval(.hours(24))
             let gaps = appCoordinator.loopGaps.value.map(\.loopEvent)
+            // derived for display only, never stored
+            let boost = appCoordinator.boostHome.value.shownEvents.map(LoopEvent.init(boost:))
 
-            loopEvents = (appCoordinator.loopEvents.value + gaps)
+            loopEvents = (appCoordinator.loopEvents.value + gaps + boost)
                 .filter { $0.timestamp > cutoff }
                 .sorted { $0.timestamp > $1.timestamp }
         }
