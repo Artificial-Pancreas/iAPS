@@ -24,6 +24,10 @@ struct Statistics: JSON, Equatable {
     var dob: Date
     var sex: Int
     var Memory: MemoryStats?
+    /// Commit of each driver submodule the build was made from (Bundle.gitSubmodules). Omitted when unknown.
+    var submodules: [String: String]?
+    /// Submodules not at the commit the app pins; omitted when there are none.
+    var submodules_modified: [String]?
 
     init(
         created_at: Date,
@@ -46,7 +50,9 @@ struct Statistics: JSON, Equatable {
         id: String,
         dob: Date,
         sex: Int,
-        Memory: MemoryStats? = nil
+        Memory: MemoryStats? = nil,
+        submodules: [String: String]? = nil,
+        submodules_modified: [String]? = nil
     ) {
         self.created_at = created_at
         self.iPhone = iPhone
@@ -69,6 +75,8 @@ struct Statistics: JSON, Equatable {
         self.dob = dob
         self.sex = sex
         self.Memory = Memory
+        self.submodules = submodules
+        self.submodules_modified = submodules_modified
     }
 
     static func == (lhs: Statistics, rhs: Statistics) -> Bool {
@@ -103,6 +111,8 @@ extension Statistics {
         case dob
         case sex
         case Memory
+        case submodules
+        case submodules_modified
     }
 }
 

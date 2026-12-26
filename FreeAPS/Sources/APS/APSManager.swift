@@ -1318,7 +1318,9 @@ final class BaseAPSManager: APSManager, Injectable {
                 id: getIdentifier(),
                 dob: settings.birthDate,
                 sex: settings.sexSetting,
-                Memory: MemoryMetricsService.shared.snapshot(full: true)
+                Memory: MemoryMetricsService.shared.snapshot(full: true),
+                submodules: Bundle.main.gitSubmodules,
+                submodules_modified: Bundle.main.gitSubmodulesModified
             )
             storage.save(dailystat, as: file)
             nightscout.uploadStatistics(dailystat: dailystat)
@@ -1327,7 +1329,9 @@ final class BaseAPSManager: APSManager, Injectable {
                 id: getIdentifier(),
                 created_at: Date.now,
                 Build_Version: Bundle.main.releaseVersionNumber ?? "UnKnown", Branch: branch(),
-                Memory: MemoryMetricsService.shared.snapshot(full: false)
+                Memory: MemoryMetricsService.shared.snapshot(full: false),
+                submodules: Bundle.main.gitSubmodules,
+                submodules_modified: Bundle.main.gitSubmodulesModified
             )
             nightscout.uploadVersion(json: json)
         }
