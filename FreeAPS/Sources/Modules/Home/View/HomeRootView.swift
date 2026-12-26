@@ -1134,6 +1134,7 @@ extension Home {
                         state.startTimer()
                         checkBuildExpiration()
                         state.refreshVersionNotice()
+                        if !showExpirationAlert { state.presentPodChangeSheetIfDue() }
                     case .background,
                          .inactive:
                         state.stopTimer()
@@ -1146,6 +1147,7 @@ extension Home {
                 checkBuildExpiration()
                 // After the expiration check, so the chained alert binding below sees it first.
                 state.refreshVersionNotice()
+                if !showExpirationAlert { state.presentPodChangeSheetIfDue() }
             }
             .alert(
                 BuildExpirationManager.shared.alertTitle,
@@ -1203,6 +1205,15 @@ extension Home {
             .sheet(isPresented: $displayDynamicHistory) {
                 DynamicHistoryView(units: state.data.units)
                     .environment(\.colorScheme, colorScheme)
+            }
+            .sheet(isPresented: $state.showPodChangeSheet, onDismiss: { state.podChangeSheetDismissed() }) {
+                PodChangeSheet(
+                    askReason: state.podChangeRequest?.earlyRemoval != nil,
+                    lastSite: state.lastPodSite,
+                    onSave: { site, reason in state.savePodChange(site: site, reason: reason) },
+                    onSkip: { state.skipPodChange() }
+                )
+                .environment(\.colorScheme, colorScheme)
             }
             .popup(isPresented: state.isStatusPopupPresented, alignment: .bottom, direction: .bottom) {
                 popup

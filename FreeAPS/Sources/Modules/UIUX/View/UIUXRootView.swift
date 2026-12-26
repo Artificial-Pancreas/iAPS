@@ -99,6 +99,7 @@ extension UIUX {
 
                 Section {
                     Toggle("Animate backbround", isOn: $state.animatedBackground)
+                    Toggle("Ask for site after pod change", isOn: $state.askPodSite)
                 } header: { Text("Other") }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
