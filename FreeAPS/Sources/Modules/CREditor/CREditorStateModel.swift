@@ -44,14 +44,20 @@ extension CREditor {
             items.append(newItem)
         }
 
+        /// Puts the rows in order and returns them as the schedule to save
+        func orderedSchedule() -> [CarbRatioEntry] {
+            validate()
+            return items.map { item in
+                let date = Date(timeIntervalSince1970: timeValues[item.timeIndex])
+                let minutes = Int(date.timeIntervalSince1970 / 60)
+                let rate = rateValues[item.rateIndex]
+                return CarbRatioEntry(start: Self.dateFormatter.string(from: date), offset: minutes, ratio: rate)
+            }
+        }
+
         func save() {
+            let schedule = orderedSchedule()
             Task {
-                let schedule = items.map { item -> CarbRatioEntry in
-                    let date = Date(timeIntervalSince1970: self.timeValues[item.timeIndex])
-                    let minutes = Int(date.timeIntervalSince1970 / 60)
-                    let rate = self.rateValues[item.rateIndex]
-                    return CarbRatioEntry(start: Self.dateFormatter.string(from: date), offset: minutes, ratio: rate)
-                }
                 let profile = CarbRatios(units: .grams, schedule: schedule)
                 await saveProfile(profile)
             }
