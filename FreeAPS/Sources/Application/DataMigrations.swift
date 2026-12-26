@@ -234,6 +234,31 @@ enum DataMigrationPlan {
             debug(.service, "glucose smoothing settings not normalized: \(error.localizedDescription)")
         }
         await Self.migrateDemographicsSharing(storage: BaseFileStorage())
+        await Self.migrateCarbRatiosFromExchangesToGrams(storage: BaseFileStorage())
+        await Self.normalizeMiddlewareEnabled(storage: BaseFileStorage(), defaults: defaults)
+    }
+
+    /// The middleware on/off choice (`OpenAPS.Middleware.enabledKey`), set once when there is none: on only for a
+    /// saved script that is not empty and is not the one the app ships, whitespace aside; off otherwise.
+    nonisolated static func normalizeMiddlewareEnabled(
+        storage: FileStorage,
+        defaults: UserDefaults,
+        bundledScript: String? = OrefMiddleware.bundledScript
+    ) async {
+        let key = OpenAPS.Middleware.enabledKey
+        guard defaults.object(forKey: key) == nil else { return }
+        let saved = await storage.retrieveRaw(OpenAPS.Middleware.determineBasal)
+        let enabled = isCustomMiddleware(saved, bundledScript: bundledScript)
+        defaults.set(enabled, forKey: key)
+        debug(.service, "middleware turned \(enabled ? "on: a script of the user's is saved" : "off: no script of the user's")")
+    }
+
+    /// Whether `saved` is a script of the user's: not missing or empty, and not the shipped one, whitespace aside.
+    nonisolated static func isCustomMiddleware(_ saved: String?, bundledScript: String?) -> Bool {
+        guard let saved else { return false }
+        let script = saved.filter { !$0.isWhitespace }
+        guard !script.isEmpty else { return false }
+        return script != bundledScript?.filter { !$0.isWhitespace }
     }
 
     // -------------
@@ -318,6 +343,25 @@ enum DataMigrationPlan {
             return
         }
         debug(.service, "demographics sharing migrated: \(summary)")
+    }
+
+    /// Converts a carb ratio file in exchanges to grams (`CarbRatios.convertedFromExchangesToGrams`). Runs before
+    /// the carb ratio storage reads the file. A zero or negative ratio leaves the file as it is.
+    nonisolated static func migrateCarbRatiosFromExchangesToGrams(storage: FileStorage) async {
+        let file = OpenAPS.Settings.carbRatios
+        guard let stored = await storage.retrieve(file, as: CarbRatios.self), stored.units == .exchanges else { return }
+        guard let converted = stored.convertedFromExchangesToGrams() else {
+            debug(.service, "file \(file): carb ratios in exchanges not converted to grams: a ratio is zero or negative")
+            return
+        }
+        await storage.save(converted, as: file)
+        // the save doesn't throw: read back (if not written, the next start tries again)
+        guard let written = await storage.retrieve(file, as: CarbRatios.self), written.units == .grams else {
+            debug(.service, "file \(file) was not written, carb ratios in exchanges not converted to grams")
+            return
+        }
+        let ratios = zip(stored.schedule, converted.schedule).map { "\($0.ratio) -> \($1.ratio)" }.joined(separator: ", ")
+        debug(.service, "carb ratios converted from exchanges to grams: \(ratios)")
     }
 
     // -------------

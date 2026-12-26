@@ -1,8 +1,6 @@
 import Foundation
+import OrefModels
 
-struct TempBasal: JSON {
-    let duration: Int
-    var rate: Decimal
-    let temp: TempType
-    let timestamp: Date
-}
+typealias TempBasal = OrefModels.TempBasal
+
+extension TempBasal: JSON {}

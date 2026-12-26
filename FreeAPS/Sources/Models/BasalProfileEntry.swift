@@ -1,17 +1,17 @@
 import Foundation
 import LoopKit
+import OrefCore
+import OrefModels
 
-struct BasalProfileEntry: JSON, Equatable {
-    let start: String
-    let minutes: Int
-    let rate: Decimal
-}
+typealias BasalProfileEntry = OrefModels.BasalProfileEntry
+
+extension BasalProfileEntry: JSON {}
 
 extension [BasalProfileEntry] {
     static let initial: [BasalProfileEntry] = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 1)]
 
     /// A schedule that can be saved and given to a pump: starts at midnight, times ascending within the day, and
-    /// every rate above 0 (the algorithm does not work with a 0 U/hr basal rate, whatever the pump accepts).
+    /// no rate under `ProfileLookup.minimumBasalRate` (the algorithm does not work with one, whatever the pump accepts).
     var isValidSchedule: Bool {
         (try? checkSchedule()) != nil
     }
@@ -21,7 +21,7 @@ extension [BasalProfileEntry] {
               zip(self, dropFirst()).allSatisfy({ $0.minutes < $1.minutes }),
               allSatisfy({ $0.minutes < 24 * 60 && $0.rate >= 0 && $0.rate.isFinite })
         else { throw BasalScheduleError.invalidProfile }
-        guard allSatisfy({ $0.rate > 0 }) else { throw BasalScheduleError.zeroRate }
+        guard !ProfileLookup.hasBasalRateBelowMinimum(self) else { throw BasalScheduleError.zeroRate }
     }
 
     /// The pump's rates above 0, lowest first, each with what it delivers in real units at this concentration.
@@ -33,10 +33,11 @@ extension [BasalProfileEntry] {
         guard concentration > 0, concentration.isFinite else { return [] }
         return supportedBasalRates.filter { $0 > 0 }.sorted()
             .map { (pump: $0, real: (Decimal($0) * Decimal(concentration)).roundedBasalRate) }
+            .filter { ProfileLookup.isSupportedBasalRate($0.real) }
     }
 
     /// The profile with every rate moved to the nearest one the pump can deliver at this insulin concentration
-    /// (the lower of two equally near). Never 0: a small rate goes to the pump's lowest one above 0.
+    /// (the lower of two equally near). Never under the minimum: a small rate goes to the pump's lowest allowed one.
     /// A rate above the pump's highest one is left as it is: lowering it is not rounding, `checkedForPump` refuses it.
     func roundedForPump(supportedBasalRates: [Double], concentration: Double) -> [BasalProfileEntry] {
         let rates = Self.deliverableRates(supportedBasalRates, concentration: concentration)
@@ -116,6 +117,7 @@ extension [BasalProfileEntry] {
 
 enum BasalScheduleError: LocalizedError, Equatable {
     case invalidProfile
+    /// a rate under `ProfileLookup.minimumBasalRate` (0 U/hr among them)
     case zeroRate
     case invalidConcentration
     case rateTooHigh(rate: Decimal, maximum: Decimal)
@@ -130,7 +132,13 @@ enum BasalScheduleError: LocalizedError, Equatable {
                 comment: "Basal schedule error"
             )
         case .zeroRate:
-            return NSLocalizedString("A basal rate of 0 U/hr can't be saved.", comment: "Basal schedule error")
+            return String(
+                format: NSLocalizedString(
+                    "A basal rate below %@ U/hr can't be saved.",
+                    comment: "Basal schedule error. %@: the minimum basal rate in U/h"
+                ),
+                "\(Decimal(ProfileLookup.minimumBasalRate).roundedBasalRate)"
+            )
         case .invalidConcentration:
             return NSLocalizedString("The insulin concentration is not valid.", comment: "Basal schedule error")
         case let .tooManyEntries(maximum):
@@ -170,23 +178,6 @@ extension Decimal {
         var rounded = Decimal()
         NSDecimalRound(&rounded, &value, 6, .plain)
         return rounded
-    }
-}
-
-extension BasalProfileEntry {
-    private enum CodingKeys: String, CodingKey {
-        case start
-        case minutes
-        case rate
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let start = try container.decode(String.self, forKey: .start)
-        let minutes = try container.decode(Int.self, forKey: .minutes)
-        let rate = try Decimal(floatLiteral: container.decode(Double.self, forKey: .rate))
-
-        self = BasalProfileEntry(start: start, minutes: minutes, rate: rate)
     }
 }
 

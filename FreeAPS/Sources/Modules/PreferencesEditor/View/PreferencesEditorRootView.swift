@@ -36,6 +36,9 @@ extension PreferencesEditor {
                 ForEach(state.sections.indexed(), id: \.1.id) { sectionIndex, section in
                     Section(header: Text(section.displayName)) {
                         ForEach(section.fields.indexed(), id: \.1.id) { fieldIndex, field in
+                            if field.startsGroup {
+                                Divider()
+                            }
                             HStack {
                                 switch field.type {
                                 case .boolean:

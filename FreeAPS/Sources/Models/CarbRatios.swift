@@ -1,38 +1,37 @@
 import Foundation
+import OrefModels
 
-struct CarbRatios: JSON {
-    let units: CarbUnit
-    let schedule: [CarbRatioEntry]
-}
+typealias CarbRatios = OrefModels.CarbRatios
+typealias CarbRatioEntry = OrefModels.CarbRatioEntry
+typealias CarbUnit = OrefModels.CarbUnit
+
+extension CarbRatios: JSON {}
+extension CarbRatioEntry: JSON {}
+extension CarbUnit: JSON {}
 
 extension CarbRatios {
     static let initial = CarbRatios(units: .grams, schedule: [CarbRatioEntry(start: "00:00:00", offset: 0, ratio: 10)])
 }
 
-struct CarbRatioEntry: JSON {
-    let start: String
-    let offset: Int
-    let ratio: Decimal
-}
-
-enum CarbUnit: String, JSON {
-    case grams
-    case exchanges
-}
-
-extension CarbRatioEntry {
-    private enum CodingKeys: String, CodingKey {
-        case start
-        case offset
-        case ratio
+extension CarbRatios {
+    /// The schedule in grams: each ratio becomes `12 / ratio` (as oref0 computes it), rounded half-up to 0.1 g/U
+    /// (the editor's step), not clamped to the editor's range.
+    /// nil if already in grams, or if a ratio is zero, negative or NaN.
+    func convertedFromExchangesToGrams() -> CarbRatios? {
+        guard units == .exchanges else { return nil }
+        guard schedule.allSatisfy({ !$0.ratio.isNaN && $0.ratio > 0 }) else { return nil }
+        return CarbRatios(
+            units: .grams,
+            schedule: schedule.map {
+                CarbRatioEntry(start: $0.start, offset: $0.offset, ratio: Self.roundedToTenth(12 / $0.ratio))
+            }
+        )
     }
 
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let start = try container.decode(String.self, forKey: .start)
-        let offset = try container.decode(Int.self, forKey: .offset)
-        let ratio = try container.decode(Decimal.self, forKey: .ratio)
-
-        self = CarbRatioEntry(start: start, offset: offset, ratio: ratio)
+    private static func roundedToTenth(_ value: Decimal) -> Decimal {
+        var value = value
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &value, 1, .plain)
+        return rounded
     }
 }

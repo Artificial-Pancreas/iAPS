@@ -1,6 +1,7 @@
 import CoreData
 import Foundation
 import JavaScriptCore
+import OrefIAPS
 import Swinject
 
 actor OpenAPS: Sendable {
@@ -10,7 +11,7 @@ actor OpenAPS: Sendable {
     private let settingsManager: SettingsManager
     private let appCoordinator: AppCoordinator
 
-    private let scriptExecutor = WebViewScriptExecutor()
+    private let orefEngine: OrefEngine = OrefEngineRouter()
 
     init(
         storage: FileStorage,
@@ -57,19 +58,19 @@ actor OpenAPS: Sendable {
 
         now = Date.now
         let meal = try await self.meal(
-            pumphistory: pumpHistory,
             profile: profile,
+            pumpHistory: pumpHistory,
             basalProfile: basalProfile,
-            clock: clock,
             carbs: carbs,
             glucose: glucose,
-            temporaryCarbs: temporaryCarbs
+            temporaryCarbs: temporaryCarbs,
+            clock: clock,
         )
         let iob = try await self.iob(
-            pumpHistory: pumpHistory,
             profile: profile,
+            pumpHistory: pumpHistory,
+            autosens: autosens,
             clock: clock,
-            autosens: autosens
         )
 
         await storage.save(meal, as: Monitor.meal)
@@ -89,7 +90,8 @@ actor OpenAPS: Sendable {
             autosens: autosens,
             meal: meal,
             microBolusAllowed: true,
-            reservoir: reservoir
+            reservoir: reservoir,
+            clock: clock
         )
 
         // Auto ISF Layer
@@ -97,7 +99,7 @@ actor OpenAPS: Sendable {
         var aisfDisabledByNightTime = false
         var aisfActive = ((settings.autoisf && aisfOverride ?? true) || (aisfOverride ?? false))
         if aisfActive {
-            if settings.isNighttime {
+            if settings.nightTime.isNight(at: clock, timeZone: .current) {
                 aisfDisabledByNightTime = true
                 aisfActive = false
             }
@@ -106,10 +108,10 @@ actor OpenAPS: Sendable {
         if aisfActive {
             now = Date.now
             profile = try await autosisf(
+                profile: alteredProfile,
                 glucose: glucose,
                 glucoseFast: glucoseFast,
                 iob: iob,
-                profile: alteredProfile,
                 autosens: autosens,
                 pumpHistory: pumpHistory,
                 clock: clock
@@ -122,15 +124,15 @@ actor OpenAPS: Sendable {
         now = Date.now
         // The OpenAPS layer
         var suggestion = try await determineBasal(
+            profile: profile,
             glucose: glucose,
+            pumpHistory: pumpHistory, // TODO: not used
             currentTemp: currentTemp,
             iob: iob,
-            profile: profile,
             autosens: autosens,
             meal: meal,
             microBolusAllowed: true,
             reservoir: reservoir,
-            pumpHistory: pumpHistory, // TODO: not used
             clock: clock
         )
         print(
@@ -191,6 +193,7 @@ actor OpenAPS: Sendable {
         profile: Profile
     ) async throws -> Autosens {
         debug(.openAPS, "Start autosens")
+        let clock = Date.now
         let pumpHistory = appCoordinator.pumpHistory.value
         let carbs = appCoordinator.carbHistory.value
         let glucose = readGlucoseHistory()
@@ -198,12 +201,13 @@ actor OpenAPS: Sendable {
         let tempTargets = appCoordinator.tempTargets.value
 
         let autosensResult = try await autosens(
+            profile: profile,
             glucose: glucose,
             pumpHistory: pumpHistory,
-            basalprofile: basalProfile,
-            profile: profile,
+            basalProfile: basalProfile,
             carbs: carbs,
-            temptargets: tempTargets
+            tempTargets: tempTargets,
+            clock: clock
         )
 
         debug(.openAPS, "AUTOSENS: \(autosensResult)")
@@ -225,10 +229,10 @@ actor OpenAPS: Sendable {
         let glucose = readGlucoseHistory()
 
         var autotuneResult = try await self.autotuneFull(
-            pumphistory: pumpHistory,
             profile: profile,
+            pumpProfile: pumpProfile,
+            pumpHistory: pumpHistory,
             glucose: glucose,
-            pumpprofile: pumpProfile,
             carbs: carbs,
             categorizeUamAsBasal: categorizeUamAsBasal,
             tuneInsulinCurve: tuneInsulinCurve,
@@ -268,6 +272,8 @@ actor OpenAPS: Sendable {
         let model = appCoordinator.pumpStatus.value?.model ?? "722"
         let autotune = getAutotune(useAutotune: useAutotune)
 
+        let clock = Date.now
+
         let start = Date.now
         let pumpProfile = try await makeProfile(
             preferences: preferences,
@@ -281,7 +287,8 @@ actor OpenAPS: Sendable {
             autotune: nil,
             freeaps: settings,
             dynamicVariables: dynamicVariables,
-            settings: settings
+            settings: OrefSettings(settings),
+            clock: clock
         )
 
         let profile: Profile
@@ -300,7 +307,8 @@ actor OpenAPS: Sendable {
                 autotune: autotune,
                 freeaps: settings,
                 dynamicVariables: dynamicVariables,
-                settings: settings
+                settings: OrefSettings(settings),
+                clock: clock
             )
         }
 
@@ -325,7 +333,7 @@ actor OpenAPS: Sendable {
         return settings.ketoProtectSettings
     }
 
-    private func readGlucoseHistory() -> [GlucoseEntry0] {
+    private func readGlucoseHistory() -> [OrefGlucoseRecord] {
         // frequency-filtered is derived from the smoothed glucose
         // with smoothing enabled it contains smoothed values,
         // otherwise it contains raw (unsmoothed) values
@@ -342,7 +350,7 @@ actor OpenAPS: Sendable {
     /// Both come from one read of the smoothed readings. They are separate subjects, sent one after
     /// the other from the glucose storage, so reading each could pair two different updates - a
     /// `glucose_fast` newer than `glucose`, or the same reading smoothed differently.
-    private func readGlucoseHistoryWithFast(settings: FreeAPSSettings) -> ([GlucoseEntry0], [GlucoseEntry0]?) {
+    private func readGlucoseHistoryWithFast(settings: FreeAPSSettings) -> ([OrefGlucoseRecord], [OrefGlucoseRecord]?) {
         guard settings.autoisfOneMinuteReadings, appCoordinator.cgmStatus.value?.oneMinuteReadings == true else {
             return (readGlucoseHistory(), nil)
         }
@@ -364,11 +372,10 @@ actor OpenAPS: Sendable {
     }
 
     /// - Parameter glucose: newest -> oldest
-    private func glucoseEntries(from glucose: [BloodGlucose]) -> [GlucoseEntry0] {
+    private func glucoseEntries(from glucose: [BloodGlucose]) -> [OrefGlucoseRecord] {
         glucose.map { g in
-            GlucoseEntry0(
+            OrefGlucoseRecord(
                 date: Int(g.dateString.timeIntervalSince1970 * 1000),
-                displayTime: nil,
                 dateString: g.dateString.ISO8601Format(),
                 sgv: g.glucose,
                 glucose: g.glucose,
@@ -660,141 +667,105 @@ actor OpenAPS: Sendable {
             }
     }
 
-    private func iob(
+    func iob(
+        profile: Profile,
         pumpHistory: [PumpHistoryEvent],
-        profile: Profile,
-        clock: Date,
-        autosens: Autosens?
-    ) async throws -> [IOBEntry] {
-        try await scriptExecutor.invoke(
-            function: "iob",
-            with: IobInput(
-                pump_history: pumpHistory, // TODO: ensure it's newest -> oldest
-                profile: profile,
-                clock: clock,
-                autosens: autosens,
-            ),
-            as: [IOBEntry].self
-        )
-    }
-
-    func iobSync(
-        profile: Profile,
         autosens: Autosens?,
-        pumpHistory: [PumpHistoryEvent],
         clock: Date,
     ) async throws -> [IOBEntry] {
-        try await scriptExecutor.invoke(
-            function: "iob",
-            with: IobInput(
-                pump_history: pumpHistory, // TODO: ensure it's newest -> oldest
-                profile: profile,
-                clock: clock,
-                autosens: autosens
-            ),
-            as: [IOBEntry].self
+        try await orefEngine.iob(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            autosens: autosens,
+            clock: clock
         )
     }
 
     private func meal(
-        pumphistory: [PumpHistoryEvent],
         profile: Profile,
+        pumpHistory: [PumpHistoryEvent],
         basalProfile: [BasalProfileEntry],
-        clock: Date,
         carbs: [CarbsEntry],
-        glucose: [GlucoseEntry0],
-        temporaryCarbs: CarbsEntry? // TODO: is this CarbsEntry ?
+        glucose: [OrefGlucoseRecord],
+        temporaryCarbs: CarbsEntry?,
+        clock: Date
     ) async throws -> RecentCarbs {
-        try await scriptExecutor.invoke(
-            function: "meal",
-            with: MealInput(
-                pump_history: pumphistory,
-                profile: profile,
-                basal_profile: basalProfile,
-                clock: clock,
-                carbs: carbs,
-                glucose: glucose,
-                temporaryCarbs: temporaryCarbs
-            ),
-            as: RecentCarbs.self
+        try await orefEngine.meal(
+            profile: profile,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            glucose: glucose,
+            temporaryCarbs: temporaryCarbs,
+            clock: clock,
         )
     }
 
     private func autotuneFull(
-        pumphistory: [PumpHistoryEvent],
         profile: Profile,
-        glucose: [GlucoseEntry0],
-        pumpprofile: Profile,
+        pumpProfile: Profile,
+        pumpHistory: [PumpHistoryEvent],
+        glucose: [OrefGlucoseRecord],
         carbs: [CarbsEntry],
         categorizeUamAsBasal: Bool,
         tuneInsulinCurve: Bool,
         previousAutotuneResult: Profile
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "autotune",
-            with: AutotuneInput(
-                pump_history: pumphistory,
-                profile: profile,
-                glucose: glucose,
-                pump_profile: pumpprofile,
-                carbs: carbs,
-                categorize_uam_as_basal: categorizeUamAsBasal,
-                tune_insulin_curve: tuneInsulinCurve,
-                previous_autotune_result: previousAutotuneResult
-            ),
-            as: Profile.self
+        try await orefEngine.autotune(
+            profile: profile,
+            pumpProfile: pumpProfile,
+            pumpHistory: pumpHistory,
+            glucose: glucose,
+            carbs: carbs,
+            categorizeUamAsBasal: categorizeUamAsBasal,
+            tuneInsulinCurve: tuneInsulinCurve,
+            previousAutotuneResult: previousAutotuneResult
         )
     }
 
     private func determineBasal(
-        glucose: [GlucoseEntry0],
+        profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        pumpHistory: [PumpHistoryEvent], // TODO: pumpHistory not used in prepare
         currentTemp: TempBasal,
         iob: [IOBEntry],
-        profile: Profile,
         autosens: Autosens?,
         meal: RecentCarbs,
         microBolusAllowed: Bool,
         reservoir: Decimal,
-        pumpHistory: [PumpHistoryEvent], // TODO: pumpHistory not used in prepare
         clock: Date
     ) async throws -> Suggestion {
-        try await scriptExecutor.invoke(
-            function: "determine_basal",
-            with: DetermineBasalInput(
-                glucose: glucose,
-                current_temp: currentTemp,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                meal: meal,
-                microbolus_allowed: microBolusAllowed,
-                reservoir: reservoir,
-                pump_history: pumpHistory,
-                clock: clock
-            ),
-            as: Suggestion.self
+        try await orefEngine.determineBasal(
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            currentTemp: currentTemp,
+            iob: iob,
+            autosens: autosens,
+            meal: meal,
+            microBolusAllowed: microBolusAllowed,
+            reservoir: reservoir,
+            clock: clock
         )
     }
 
     private func autosens(
-        glucose: [GlucoseEntry0],
-        pumpHistory: [PumpHistoryEvent],
-        basalprofile: [BasalProfileEntry],
         profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        pumpHistory: [PumpHistoryEvent],
+        basalProfile: [BasalProfileEntry],
         carbs: [CarbsEntry],
-        temptargets: [TempTarget]
+        tempTargets: [TempTarget],
+        clock: Date
     ) async throws -> Autosens {
-        try await scriptExecutor.invoke(
-            function: "autosens",
-            with: AutosensInput(
-                glucose: glucose,
-                pump_history: pumpHistory,
-                basal_profile: basalprofile,
-                profile: profile,
-                carbs: carbs,
-                temp_targets: temptargets
-            ),
-            as: Autosens.self
+        try await orefEngine.autosens(
+            profile: profile,
+            glucose: glucose,
+            pumpHistory: pumpHistory,
+            basalProfile: basalProfile,
+            carbs: carbs,
+            tempTargets: tempTargets,
+            clock: clock
         )
     }
 
@@ -810,94 +781,219 @@ actor OpenAPS: Sendable {
         autotune: Profile?,
         freeaps: FreeAPSSettings,
         dynamicVariables: DynamicVariables,
-        settings: FreeAPSSettings // TODO: two FreeAPSSettings
+        settings: OrefSettings,
+        clock: Date
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "profile",
-            with: PrepareProfileInput(
-                preferences: preferences,
-                pump_settings: pumpSettings,
-                bg_targets: bgTargets,
-                basal_profile: basalProfile,
-                isf: isf,
-                carb_ratio: carbRatio,
-                temp_targets: tempTargets,
-                model: model,
-                autotune: autotune,
-                freeaps: freeaps,
-                dynamic_variables: dynamicVariables,
-                settings: settings,
-                clock: Date.now
-            ),
-            as: Profile.self
+        try await orefEngine.makeProfile(
+            preferences: preferences,
+            pumpSettings: pumpSettings,
+            bgTargets: bgTargets,
+            basalProfile: basalProfile,
+            isf: isf,
+            carbRatio: carbRatio,
+            tempTargets: tempTargets,
+            model: model,
+            autotune: autotune,
+            freeaps: freeaps,
+            dynamicVariables: dynamicVariables,
+            settings: settings,
+            clock: clock
         )
     }
 
+    /// The middleware stage (`OrefMiddleware`), for every engine path alike.
     private func middleware(
-        glucose: [GlucoseEntry0],
+        glucose: [OrefGlucoseRecord],
         currentTemp: TempBasal,
         iob: [IOBEntry],
         profile: Profile,
         autosens: Autosens?,
         meal: RecentCarbs,
         microBolusAllowed: Bool, // not passed to the middleware function
-        reservoir: Decimal
+        reservoir: Decimal,
+        clock: Date
     ) async throws -> Profile {
-        guard let script = try await middlewareScript(name: OpenAPS.Middleware.determineBasal)?.body else {
-            return profile
-        }
-
-        return try await scriptExecutor.invoke(
-            function: "middleware",
-            with: MiddlewareInput(
-                middleware_fn: script,
-                glucose: glucose,
-                current_temp: currentTemp,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                meal: meal,
-                microbolus_allowed: microBolusAllowed,
-                reservoir: reservoir,
-                clock: Date.now
-            ),
-            as: Profile.self
+        try await OrefMiddleware.shared.apply(
+            profile: profile,
+            script: { [storage] in await Self.middlewareScript(storage: storage) },
+            input: { profile in
+                try MiddlewareInput(
+                    glucose: glucose,
+                    current_temp: currentTemp,
+                    iob: iob,
+                    profile: profile,
+                    autosens: autosens,
+                    meal: meal,
+                    microbolus_allowed: microBolusAllowed,
+                    reservoir: reservoir,
+                    clock: clock
+                ).jsonText()
+            },
+            stuck: { [appCoordinator] in
+                info(.openAPS, OrefMiddleware.stuckMessage, type: .warning)
+                appCoordinator.sendMiddlewareStuck()
+            }
         )
     }
 
     private func autosisf(
-        glucose: [GlucoseEntry0],
-        glucoseFast: [GlucoseEntry0]?,
-        iob: [IOBEntry],
         profile: Profile,
+        glucose: [OrefGlucoseRecord],
+        glucoseFast: [OrefGlucoseRecord]?,
+        iob: [IOBEntry],
         autosens: Autosens?,
         pumpHistory: [PumpHistoryEvent],
         clock: Date
     ) async throws -> Profile {
-        try await scriptExecutor.invoke(
-            function: "autoisf",
-            with: AutoIsfInput(
-                glucose: glucose,
-                glucose_fast: glucoseFast,
-                iob: iob,
-                profile: profile,
-                autosens: autosens,
-                pump_history: pumpHistory,
-                clock: clock,
-            ),
-            as: Profile.self
+        try await orefEngine.autosISF(
+            profile: profile,
+            glucose: glucose,
+            glucoseFast: glucoseFast,
+            iob: iob,
+            autosens: autosens,
+            pumpHistory: pumpHistory,
+            clock: clock
         )
     }
 
-    private func middlewareScript(name: String) async throws -> Script? {
-        if let body = await storage.retrieveRaw(name) {
-            return Script(name: "Middleware", body: body)
+    /// The user's saved middleware, else the one the app ships (which changes nothing).
+    private static func middlewareScript(storage: FileStorage) async -> String? {
+        if let body = await storage.retrieveRaw(OpenAPS.Middleware.determineBasal) {
+            return body
+        }
+        return OrefMiddleware.bundledScript
+    }
+}
+
+/// The middleware stage (`prepare/middleware.js`): the built-in steps (`IAPSAlgorithm.middlewareBefore` /
+/// `middlewareAfter`) always, and between them the user's middleware function in JavaScriptCore
+/// (`MiddlewareScriptRunner`) when it is on (`OpenAPS.Middleware.enabledKey`, missing: on).
+///
+/// Off, the script is not read and no runner or virtual machine is made; the profile goes through a JSON round
+/// trip as it does through JavaScript, so the stages after it get the same values either way.
+///
+/// A function that throws gives its error as the reason, as in the bundle. A call that times out, fails outside
+/// the function, or leaves a profile the app cannot read throws: the loop fails this cycle. A timeout also turns
+/// middleware off (`stuck` is called once, by the call that turned it off), and the stuck runner is dropped.
+final class OrefMiddleware: @unchecked Sendable {
+    static let shared = OrefMiddleware()
+
+    static let defaultTimeLimit: Duration = .seconds(10)
+
+    static let stuckMessage = NSLocalizedString(
+        "Your middleware script got stuck and has been turned off. Restart iAPS: the script may keep running in the background until then. You can turn it on again in the middleware editor.",
+        comment: "Alert when the middleware script timed out"
+    )
+
+    /// The middleware the app ships (`javascript/middleware/determine_basal.js`), which changes nothing.
+    static let bundledScript: String? = Foundation.Bundle.main
+        .url(forResource: "javascript/\(OpenAPS.Middleware.determineBasal)", withExtension: "")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+
+    private let lock = NSLock()
+    private let defaults: UserDefaults
+    private let timeLimit: Duration
+    private let makeRunner: @Sendable() -> MiddlewareScriptRunner
+    private var runner: MiddlewareScriptRunner?
+
+    init(
+        defaults: UserDefaults = .standard,
+        timeLimit: Duration = OrefMiddleware.defaultTimeLimit,
+        makeRunner: @escaping @Sendable() -> MiddlewareScriptRunner = {
+            MiddlewareScriptRunner(log: { line in
+                if line.count > 3 { debug(.openAPS, "JavaScript log: \(line)") }
+            })
+        }
+    ) {
+        self.defaults = defaults
+        self.timeLimit = timeLimit
+        self.makeRunner = makeRunner
+    }
+
+    var isEnabled: Bool {
+        defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool ?? true
+    }
+
+    /// Whether a runner is held (and with it, possibly, a virtual machine).
+    var hasRunner: Bool {
+        lock.withLock { runner != nil }
+    }
+
+    /// Drops the runner; the next call that needs one makes a new one.
+    func discard() {
+        lock.withLock { runner = nil }
+    }
+
+    /// - Parameters:
+    ///   - script: the user's function's source; read only when middleware is on
+    ///   - input: the `MiddlewareInput` JSON for the profile the step before gave
+    ///   - stuck: tells the user middleware was turned off for a timeout
+    func apply(
+        profile: Profile,
+        script: @Sendable() async -> String?,
+        input: @Sendable(Profile) throws -> String,
+        stuck: @Sendable() -> Void
+    ) async throws -> Profile {
+        let (before, beforeLog) = IAPSAlgorithm.middlewareBefore(profile)
+        beforeLog.forEach { debug(.openAPS, $0) }
+
+        guard isEnabled, let source = await script() else {
+            discard()
+            return try finish(Self.asReadFromJavaScript(before), reason: nil, dynamicVariablesUseNewFormula: false)
         }
 
-        if let url = Foundation.Bundle.main.url(forResource: "javascript/\(name)", withExtension: "") {
-            return Script(name: "Middleware", body: try! String(contentsOf: url))
+        let runner = currentRunner()
+        let output: MiddlewareScriptRunner.Output
+        do {
+            output = try await runner.run(source: source, inputJSON: input(before), timeLimit: timeLimit)
+        } catch {
+            warning(.openAPS, "middleware failed: \(error)")
+            if case MiddlewareScriptRunner.Failure.timedOut = error, turnOffAfterTimeout(runner) {
+                stuck()
+            }
+            throw error
         }
+        let changed = try Profile.decodeFrom(jsonData: Data(output.profileJSON.utf8))
+        return finish(changed, reason: output.reason, dynamicVariablesUseNewFormula: output.dynamicVariablesUseNewFormula)
+    }
 
-        return nil
+    private func finish(_ profile: Profile, reason: String?, dynamicVariablesUseNewFormula: Bool) -> Profile {
+        let (after, afterLog) = IAPSAlgorithm.middlewareAfter(
+            profile,
+            reason: reason,
+            dynamicVariablesUseNewFormula: dynamicVariablesUseNewFormula
+        )
+        afterLog.forEach { debug(.openAPS, $0) }
+        return after
+    }
+
+    /// The profile as the app reads it back from JavaScript's `JSON.stringify`.
+    static func asReadFromJavaScript(_ profile: Profile) throws -> Profile {
+        let text = String(decoding: try JSONCoding.encoder.encode(profile), as: UTF8.self)
+        return try JSONCoding.decoder.decode(
+            Profile.self,
+            from: Data(IAPSAlgorithm.jsonWithJavaScriptNumbers(text).utf8)
+        )
+    }
+
+    private func currentRunner() -> MiddlewareScriptRunner {
+        lock.withLock {
+            if let runner { return runner }
+            let made = makeRunner()
+            runner = made
+            return made
+        }
+    }
+
+    /// Turns middleware off and drops `stuck`, which may still be running the script. True when this call
+    /// turned it off: only the first of the calls stuck behind the same script tells the user.
+    private func turnOffAfterTimeout(_ stuck: MiddlewareScriptRunner) -> Bool {
+        lock.withLock {
+            stuck.discard()
+            if runner === stuck { runner = nil }
+            guard defaults.object(forKey: OpenAPS.Middleware.enabledKey) as? Bool ?? true else { return false }
+            defaults.set(false, forKey: OpenAPS.Middleware.enabledKey)
+            return true
+        }
     }
 }

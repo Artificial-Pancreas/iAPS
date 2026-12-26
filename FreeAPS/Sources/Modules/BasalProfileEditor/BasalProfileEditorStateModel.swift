@@ -1,4 +1,5 @@
 import LoopKit
+import OrefCore
 import SwiftUI
 
 extension BasalProfileEditor {
@@ -22,6 +23,8 @@ extension BasalProfileEditor {
         /// Some saved rates are not ones the pump can deliver: the nearest are shown, and are not saved yet
         @Published private(set) var ratesAdjusted = false
         @Published var allowDilution = false
+        /// The stored schedule has a rate a schedule may not have; what is shown instead is not saved yet.
+        @Published private(set) var storedRateReplaced = false
 
         let timeValues = stride(from: 0.0, to: TimeInterval.hours(24), by: TimeInterval.minutes(30)).map { $0 }
 
@@ -184,6 +187,8 @@ extension BasalProfileEditor {
                 let savedProfile = pumpProfile ?? profile
                 await basalProfileStorage.updateBasalProfile(savedProfile)
                 ratesAdjusted = false
+                items.forEach { $0.rateReplaced = false }
+                storedRateReplaced = false
                 ratesMoved = newConcentration != nil && !savedProfile.sameSchedule(as: previous.profile)
                 // not edited while saving: the screen shows what was saved, also when the pump changed it
                 if currentProfile() == profile, !savedProfile.sameSchedule(as: profile) {
@@ -234,10 +239,14 @@ extension BasalProfileEditor {
         private func show(_ profile: [BasalProfileEntry]) {
             items = profile.map { value in
                 let timeIndex = timeValues.firstIndex(of: Double(value.minutes * 60)) ?? 0
-                let rateIndex = BasalProfileEditor.rateIndex(for: value.rate, in: rateValues)
-                return Item(rateIndex: rateIndex, timeIndex: timeIndex)
+                let rate = Rates.position(of: value.rate, in: rateValues)
+                return Item(rateIndex: rate.index, timeIndex: timeIndex, rateReplaced: rate.replaced)
             }
-            ratesAdjusted = profile.contains { !rateValues.contains($0.rate.roundedBasalRate) }
+            storedRateReplaced = items.contains(where: \.rateReplaced)
+            // a rate under the minimum has its own notice
+            ratesAdjusted = profile.contains {
+                ProfileLookup.isSupportedBasalRate($0.rate) && !rateValues.contains($0.rate.roundedBasalRate)
+            }
             total = Self.total(of: currentProfile())
         }
 
