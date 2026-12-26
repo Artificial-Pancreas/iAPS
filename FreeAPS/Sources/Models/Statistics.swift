@@ -15,6 +15,10 @@ struct Statistics: JSON, Equatable {
     var AdjustmentFactor: Decimal
     var Pump: String
     var CGM: String
+    /// Sensor model ("Libre 2", "Libre 3 Plus", "ONE+", …), see KnownPlugins.cgmModelForStatistics. Omitted when unknown.
+    var CGM_model: String?
+    /// How a Libre sensor is read ("direct", "miaomiao", "bubble"). Omitted for other CGMs and when unknown.
+    var CGM_transmitter: String?
     var insulinType: String
     var peakActivityTime: Decimal
     var Carbs_24h: Decimal
@@ -38,6 +42,8 @@ struct Statistics: JSON, Equatable {
         AdjustmentFactor: Decimal,
         Pump: String,
         CGM: String,
+        CGM_model: String?,
+        CGM_transmitter: String?,
         insulinType: String,
         peakActivityTime: Decimal,
         Carbs_24h: Decimal,
@@ -60,6 +66,8 @@ struct Statistics: JSON, Equatable {
         self.AdjustmentFactor = AdjustmentFactor
         self.Pump = Pump
         self.CGM = CGM
+        self.CGM_model = CGM_model
+        self.CGM_transmitter = CGM_transmitter
         self.insulinType = insulinType
         self.peakActivityTime = peakActivityTime
         self.Carbs_24h = Carbs_24h
@@ -94,6 +102,8 @@ extension Statistics {
         case AdjustmentFactor
         case Pump
         case CGM
+        case CGM_model
+        case CGM_transmitter
         case insulinType
         case peakActivityTime
         case Carbs_24h

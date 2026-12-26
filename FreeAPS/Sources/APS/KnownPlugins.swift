@@ -114,6 +114,33 @@ enum KnownPlugins {
         }
     }
 
+    /// The sensor model in use, for the statistics upload, and for Libre how it is read: "direct" (Bluetooth),
+    /// "miaomiao" or "bubble". `cgmIdForStatistics` names the driver, and one driver covers several sensors.
+    /// Nil when the driver does not know the model, or has not read the sensor since the app started.
+    static func cgmModelForStatistics(for cgmManager: CGMManager?) -> (model: String?, transmitter: String?) {
+        if let libre = cgmManager as? LibreTransmitterManagerV3 {
+            // The driver fills these in on the main thread
+            let read = { (libre.transmitterInfoObservable.sensorType, libre.transmitterInfoObservable.transmitterType) }
+            let (sensorType, transmitterType) = Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+            // "Libre" is the driver's name for a sensor it does not recognise
+            let model = ["", "Unknown", "Libre"].contains(sensorType) ? nil : sensorType
+            switch transmitterType {
+            case "",
+                 "Unknown": return (model, nil)
+            case "libre2": return (model, "direct")
+            default: return (model, transmitterType)
+            }
+        }
+        if let libre3 = cgmManager as? LibreLoopCGMManager {
+            return (libre3.state.sensorModel, nil)
+        }
+        if let g7 = cgmManager as? G7CGMManager {
+            // G7, ONE+ or Stelo, from the sensor's name; `sensorModel` would say G7 before there is a sensor
+            return (g7.sensorName.flatMap(G7SensorModel.init(advertisedName:))?.displayName, nil)
+        }
+        return (nil, nil)
+    }
+
     static func isManualTempBasalActive(_ pumpManager: PumpManager) -> Bool? {
         guard case let .tempBasal(dose) = pumpManager.status.basalDeliveryState else { return false }
         return !(dose.automatic ?? true)
