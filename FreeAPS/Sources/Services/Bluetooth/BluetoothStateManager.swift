@@ -5,8 +5,9 @@ import LoopKitUI
 protocol BluetoothStateManager: BluetoothProvider, Sendable {}
 
 // @unchecked Sendable - needed because we have mutable state here;
-// access to the mutable state is gated with a lock, so our promise to be Sendable is honest
-public final class BaseBluetoothStateManager: NSObject, BluetoothStateManager, @unchecked Sendable {
+// access to the mutable state is gated with a lock, so our promise to be Sendable is honest.
+// nonisolated: `BluetoothProvider` is a main-actor protocol, but this object is created and read off the main thread.
+nonisolated public final class BaseBluetoothStateManager: NSObject, BluetoothStateManager, @unchecked Sendable {
     private let lock = NSLock()
     private var _completion: ((BluetoothAuthorization) -> Void)?
     private var _centralManager: CBCentralManager?
@@ -59,7 +60,13 @@ extension BaseBluetoothStateManager: CBCentralManagerDelegate {
             _completion = nil
             return c }
         completion?(bluetoothAuthorization)
-        bluetoothObservers.forEach { $0.bluetoothDidUpdateState(BluetoothState(central.state)) }
+        let state = BluetoothState(central.state)
+        // observers are main-actor objects, notified on the queue they registered with (main)
+        bluetoothObservers.forEach { observer in
+            nonisolated(unsafe) let observer = observer
+            nonisolated(unsafe) let state = state
+            MainActor.assumeIsolated { observer.bluetoothDidUpdateState(state) }
+        }
     }
 }
 
