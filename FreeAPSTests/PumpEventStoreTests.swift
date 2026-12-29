@@ -161,6 +161,10 @@ private actor MemoryFileStorage: FileStorage {
         return values
     }
 
+    func modifyOrThrow<Value: JSON>(file: String, as type: Value.Type, _ modify: @Sendable([Value]) -> [Value]) -> [Value] {
+        self.modify(file: file, as: type, modify)
+    }
+
     func delete<Value: JSON>(
         file: String,
         as _: Value.Type,
@@ -303,6 +307,7 @@ final class PumpEventStoreTests: XCTestCase {
         ) -> PumpDisplayInfo {
             PumpDisplayInfo(
                 identifier: identifier,
+                kind: .other,
                 name: identifier,
                 isOnboarded: onboarded,
                 image: nil,

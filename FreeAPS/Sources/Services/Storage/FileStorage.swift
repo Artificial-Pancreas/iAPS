@@ -38,6 +38,13 @@ protocol FileStorage: Sendable {
         _ modify: @Sendable([Value]) -> [Value]
     ) async -> [Value]
 
+    /// `modify` for a write that must not be lost: a failed write throws.
+    @discardableResult func modifyOrThrow<Value: JSON>(
+        file: String,
+        as type: Value.Type,
+        _ modify: @Sendable([Value]) -> [Value]
+    ) async throws -> [Value]
+
     @discardableResult func delete<Value: JSON>(
         file: String,
         as type: Value.Type,
@@ -192,6 +199,18 @@ actor BaseFileStorage: FileStorage, Injectable {
         _ modify: @Sendable([Value]) -> [Value]
     ) async -> [Value] {
         await maybeModify(file: file, as: type, modify).1
+    }
+
+    @discardableResult func modifyOrThrow<Value: JSON>(
+        file: String,
+        as _: Value.Type,
+        _ modify: @Sendable([Value]) -> [Value]
+    ) throws -> [Value] {
+        let modified = modify(doRetrieve(from: file))
+        try Signpost.measure("file.save", file) {
+            try Disk.save(modified, to: .documents, as: file, encoder: JSONCoding.encoder)
+        }
+        return modified
     }
 
     @discardableResult func appendAndModify<Value: JSON, T: Equatable & Sendable>(
