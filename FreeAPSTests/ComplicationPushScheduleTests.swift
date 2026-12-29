@@ -671,6 +671,82 @@ final class ComplicationPushScheduleTests: XCTestCase {
         XCTAssertEqual(text.inlineText, "5.6 → +0.3")
     }
 
+    // MARK: - What a reload changes
+
+    private func reloads(
+        _ next: ComplicationSnapshot,
+        after drawn: ComplicationSnapshot,
+        on family: ComplicationSnapshot.Family
+    ) -> Bool {
+        next.changesComplication(drawn: drawn, installed: [family])
+    }
+
+    func testALoopOnlyChangeReloadsOnlyTheRectangularComplication() {
+        let drawn = snapshot(glucoseDate: at(12, 0), loopDate: at(11, 55))
+        let looped = snapshot(glucoseDate: at(12, 0), sentAt: at(12, 1), loopDate: at(12, 1), iob: "1.9", low: 80)
+        XCTAssertTrue(reloads(looped, after: drawn, on: .rectangular))
+        XCTAssertFalse(reloads(looped, after: drawn, on: .circular))
+        XCTAssertFalse(reloads(looped, after: drawn, on: .corner))
+        XCTAssertFalse(reloads(looped, after: drawn, on: .inline))
+        // one that draws it is enough
+        XCTAssertTrue(looped.changesComplication(drawn: drawn, installed: [.corner, .rectangular]))
+        XCTAssertFalse(looped.changesComplication(drawn: drawn, installed: [.corner, .circular, .inline]))
+    }
+
+    /// the loop status hides some time after sending, so sending again counts for the one that shows it
+    func testTheSameContentSentAgainReloadsOnlyTheRectangularComplication() {
+        let drawn = snapshot(glucoseDate: at(12, 0), sentAt: at(12, 0))
+        let again = snapshot(glucoseDate: at(12, 0), sentAt: at(12, 6))
+        for family in ComplicationSnapshot.Family.allCases {
+            XCTAssertEqual(reloads(again, after: drawn, on: family), family == .rectangular)
+        }
+    }
+
+    func testAGlucoseChangeReloadsEveryFamily() {
+        let drawn = snapshot(glucoseDate: at(12, 0))
+        for family in ComplicationSnapshot.Family.allCases {
+            // the same value from a new reading: its age starts again
+            XCTAssertTrue(reloads(snapshot(glucoseDate: at(12, 5)), after: drawn, on: family))
+            XCTAssertTrue(reloads(snapshot(glucoseDate: at(12, 1)), after: drawn, on: family))
+            XCTAssertTrue(reloads(snapshot(glucose: 121, glucoseDate: at(12, 0)), after: drawn, on: family))
+            XCTAssertTrue(reloads(snapshot(glucoseDate: at(12, 0), direction: "↑"), after: drawn, on: family))
+            XCTAssertFalse(reloads(drawn, after: drawn, on: family))
+        }
+    }
+
+    /// the circular complication has no delta
+    func testADeltaReloadsTheFamiliesThatShowIt() {
+        let drawn = snapshot(glucoseDate: at(12, 0))
+        let next = snapshot(glucoseDate: at(12, 0), change: "+3")
+        for family in ComplicationSnapshot.Family.allCases {
+            XCTAssertEqual(reloads(next, after: drawn, on: family), family != .circular)
+        }
+    }
+
+    /// the same reading, dated by the phone a moment after the sensor's clock
+    func testTheDateOfOneReadingMayDifferALittle() {
+        let drawn = snapshot(glucoseDate: at(12, 0))
+        let same = snapshot(glucoseDate: at(12, 0).addingTimeInterval(45))
+        let other = snapshot(glucoseDate: at(12, 0).addingTimeInterval(46))
+        for family in ComplicationSnapshot.Family.allCases {
+            XCTAssertEqual(reloads(same, after: drawn, on: family), family == .rectangular)
+            XCTAssertTrue(reloads(other, after: drawn, on: family))
+        }
+    }
+
+    func testWithoutKnowingWhatIsInstalledOrDrawnItReloads() {
+        let drawn = snapshot(glucoseDate: at(12, 0))
+        XCTAssertTrue(drawn.changesComplication(drawn: drawn, installed: nil))
+        XCTAssertTrue(drawn.changesComplication(drawn: nil, installed: nil))
+        XCTAssertTrue(drawn.changesComplication(drawn: nil, installed: [.corner]))
+    }
+
+    func testWithoutAComplicationOnAFaceNothingReloads() {
+        let next = snapshot(glucose: 130, glucoseDate: at(12, 5))
+        XCTAssertFalse(next.changesComplication(drawn: snapshot(glucoseDate: at(12, 0)), installed: []))
+        XCTAssertFalse(next.changesComplication(drawn: nil, installed: []))
+    }
+
     // MARK: - Watch app settings
 
     func testSecondDisplayItemDefaultsToNoneAndRoundTrips() throws {
@@ -2835,6 +2911,56 @@ final class WatchWorkoutModelTests: XCTestCase {
         XCTAssertTrue(WatchActivitySendSchedule.Trigger.connectivity.waitsForReadingInFlight)
     }
 
+    /// With the watch reading the sensor itself, a Bluetooth wake every 5 minutes must send a sample each time, also
+    /// when its reading comes with a second trigger, and never pull.
+    @MainActor func testSensorReadingsKeepThePhoneHearing() async {
+        let trigger = WatchActivitySendSchedule.Trigger.sensorReading
+        XCTAssertEqual(trigger.wakeKind, .bluetooth)
+        XCTAssertTrue(trigger.waitsForReadingInFlight)
+        XCTAssertFalse(WatchSnapshotPull.isDue(trigger, stored: nil, now: clock(12, 0)))
+
+        final class Log { var sent: [Date] = [] }
+        let log = Log()
+        let wakes = WatchWakeSerializer()
+        func run(at now: Date) -> Task<Void, Never>? {
+            wakes.run(waitsForInFlight: trigger.waitsForReadingInFlight) {
+                guard WatchActivitySendSchedule.isDue(trigger, now: now, lastSent: log.sent.last, isWorkoutRecording: false)
+                else { return false }
+                log.sent.append(now)
+                return true
+            } work: {
+                await Task.yield()
+            }
+        }
+        let readings = stride(from: 0, to: 60, by: 5).map { clock(12, $0) }
+        for wake in readings {
+            let sample = run(at: wake)
+            let reading = run(at: wake.addingTimeInterval(20))
+            await sample?.value
+            await reading?.value
+        }
+        XCTAssertEqual(log.sent, readings)
+
+        // the schedule's limit of one a minute holds
+        let last = clock(12, 0)
+        XCTAssertFalse(WatchActivitySendSchedule.isDue(
+            trigger, now: last.addingTimeInterval(58), lastSent: last, isWorkoutRecording: false
+        ))
+        XCTAssertTrue(WatchActivitySendSchedule.isDue(
+            trigger, now: last.addingTimeInterval(59), lastSent: last, isWorkoutRecording: false
+        ))
+        XCTAssertFalse(WatchActivitySendSchedule.isDue(trigger, now: last, lastSent: nil, isWorkoutRecording: true))
+    }
+
+    /// Frequent wakes repair a dropped refresh and never postpone a pending one.
+    func testWakesStepTheRefreshChain() {
+        XCTAssertEqual(WatchRefreshSchedule.step(on: .push), .restart)
+        XCTAssertEqual(WatchRefreshSchedule.step(on: .refresh), .advance)
+        for trigger in [WatchActivitySendSchedule.Trigger.sensorReading, .connectivity, .tick, .becameActive] {
+            XCTAssertEqual(WatchRefreshSchedule.step(on: trigger), .restartIfOverdue)
+        }
+    }
+
     /// a wake that is not the refresh restarts the chain once its refresh is 15 minutes late, at launch 60
     func testOverdueRefreshRestartsTheChain() {
         let pending = clock(12, 0)
@@ -3220,15 +3346,262 @@ final class WatchWorkoutModelTests: XCTestCase {
         let lines = csv.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         XCTAssertEqual(lines, [
             WatchFeedExport.header,
-            "arrival,2026-12-14T10:00:05Z,2026-12-14T10:00:00Z,background,message,refresh,1,2026-12-14T09:58:00Z,1,2026-12-14T10:00:00Z,1,0.5,1,4,,,",
-            "arrival,2026-12-14T11:05:05Z,2026-12-14T11:05:00Z,\"a,\"\"b\"\"\",userInfo,,,,,,,,,,,,",
-            "push,2026-12-14T10:20:00Z,,,,,,,,,,,,,gapFill,40,300.0",
+            "arrival,2026-12-14T10:00:05Z,2026-12-14T10:00:00Z,background,message,refresh,1,2026-12-14T09:58:00Z,1,2026-12-14T10:00:00Z,1,0.5,1,4,,,,,,,,",
+            "arrival,2026-12-14T11:05:05Z,2026-12-14T11:05:00Z,\"a,\"\"b\"\"\",userInfo,,,,,,,,,,,,,,,,,",
+            "push,2026-12-14T10:20:00Z,,,,,,,,,,,,,gapFill,40,300.0,,,,,",
             ""
         ])
-        XCTAssertEqual(WatchFeedExport.header.split(separator: ",").count, 17)
-        XCTAssertEqual(lines[1].split(separator: ",", omittingEmptySubsequences: false).count, 17)
-        XCTAssertEqual(lines[3].split(separator: ",", omittingEmptySubsequences: false).count, 17)
+        XCTAssertEqual(WatchFeedExport.header.split(separator: ",").count, 22)
+        XCTAssertEqual(lines[1].split(separator: ",", omittingEmptySubsequences: false).count, 22)
+        XCTAssertEqual(lines[3].split(separator: ",", omittingEmptySubsequences: false).count, 22)
         XCTAssertEqual(WatchFeedExport.csv(arrivals: [], pushes: []), WatchFeedExport.header + "\n")
+    }
+
+    // MARK: Sensor wakes and the loop
+
+    private func cycle(_ start: Date, lasting: TimeInterval? = 10, reading: Date?) -> WatchLoopCycle {
+        WatchLoopCycle(startedAt: start, endedAt: lasting.map { start.addingTimeInterval($0) }, readingAt: reading)
+    }
+
+    private func sensorWake(
+        _ date: Date,
+        arrived: Date,
+        _ transport: WatchActivityTransport,
+        route: WatchActivityRoute? = nil
+    ) -> WatchActivityArrival {
+        WatchActivityArrival(
+            arrivedAt: arrived,
+            sampleAt: date,
+            source: "background",
+            transport: transport,
+            wake: WatchWakeKind.bluetooth.rawValue,
+            route: route?.rawValue
+        )
+    }
+
+    /// A sensor reading's sample goes directly when it can and is queued otherwise, once, also after a failure.
+    func testActivityRoutes() {
+        for trigger in [WatchActivitySendSchedule.Trigger.sensorReading, .becameActive, .tick] {
+            XCTAssertEqual(WatchActivityRoute(trigger: trigger, isReachable: true), .direct)
+            XCTAssertEqual(WatchActivityRoute(trigger: trigger, isReachable: false), .queued)
+        }
+        for trigger in [WatchActivitySendSchedule.Trigger.push, .connectivity, .refresh] {
+            XCTAssertEqual(WatchActivityRoute(trigger: trigger, isReachable: true), .queued)
+        }
+        XCTAssertEqual(WatchActivityRoute.direct.fallback, .queuedAfterFailure)
+        XCTAssertNil(WatchActivityRoute.queued.fallback)
+        XCTAssertNil(WatchActivityRoute.queuedAfterFailure.fallback)
+    }
+
+    func testSampleRouteRoundTripsAndDecodesTolerantly() throws {
+        var sample = activity(3)
+        sample.route = WatchActivityRoute.direct.rawValue
+        XCTAssertEqual(try WatchActivitySample.decoded(from: XCTUnwrap(sample.encoded())), sample)
+        XCTAssertNil(WatchActivitySample.decoded(from: Data(#"{"timestamp":1}"#.utf8))?.route)
+        let odd = try XCTUnwrap(WatchActivitySample.decoded(from: Data(#"{"timestamp":1,"route":3,"steps":5}"#.utf8)))
+        XCTAssertNil(odd.route)
+        XCTAssertEqual(odd.steps, 5)
+    }
+
+    /// A message that failed on the watch and still arrived, then its queued copy: one sample, one arrival.
+    func testAFailedMessagesCopyIsNotCountedTwice() {
+        var direct = activity(3, steps: 100)
+        direct.heartRates = [WatchHeartRateSample(date: minute(2), bpm: 61), WatchHeartRateSample(date: minute(3), bpm: 70)]
+        direct.route = WatchActivityRoute.direct.rawValue
+        var copy = direct
+        copy.route = WatchActivityRoute.queuedAfterFailure.rawValue
+        let newer = activity(8, steps: 150)
+
+        for order in [[direct, copy, newer], [direct, newer, copy], [copy, newer, direct]] {
+            var history = WatchActivityHistory()
+            order.forEach { history.insert($0, now: minute(9)) }
+            XCTAssertEqual(history.samples.map(\.timestamp), [minute(3), minute(8)])
+            XCTAssertEqual(history.heartRates.map(\.date), [minute(2), minute(3), minute(8)])
+            XCTAssertEqual(history.latestStepCount?.count, 150)
+            XCTAssertEqual(history.steps(inLast: .minutes(5), now: minute(8))?.steps, 50)
+        }
+
+        var log = WatchActivityArrivalLog()
+        XCTAssertTrue(log.record(sensorWake(minute(3), arrived: minute(3.1), .message, route: .direct)))
+        XCTAssertFalse(log.record(sensorWake(minute(3), arrived: minute(4), .userInfo, route: .queuedAfterFailure)))
+        XCTAssertEqual(log.arrivals.map(\.transport), [.message])
+    }
+
+    func testArrivalAgainstACycle() {
+        let ran = cycle(clock(12, 0, 10), lasting: 20, reading: clock(12, 0))
+        func timing(_ second: Int, _ cycle: WatchLoopCycle) -> WatchLoopTiming {
+            WatchLoopTiming(arrivedAt: clock(12, 0, second), cycle: cycle)
+        }
+        XCTAssertEqual(timing(7, ran).position, .before)
+        XCTAssertEqual(timing(7, ran).lag, -3)
+        XCTAssertEqual(timing(10, ran).position, .before)
+        XCTAssertEqual(timing(11, ran).position, .during)
+        XCTAssertEqual(timing(30, ran).position, .during)
+        XCTAssertEqual(timing(31, ran).position, .after)
+        XCTAssertEqual(timing(31, ran).lag, 21)
+
+        // running, or never ended
+        let open = cycle(clock(12, 0, 10), lasting: nil, reading: clock(12, 0))
+        XCTAssertEqual(timing(50, open).position, .during)
+        XCTAssertEqual(WatchLoopTiming(arrivedAt: clock(12, 6), cycle: open).position, .after)
+    }
+
+    func testCycleForTheSameReading() {
+        let first = cycle(clock(12, 0, 10), reading: clock(12, 0))
+        let retry = cycle(clock(12, 2), reading: clock(12, 0).addingTimeInterval(0.002))
+        // the phone heard the reading 3 minutes late: nearer in time to the next reading's wake
+        let late = cycle(clock(12, 8), reading: clock(12, 5))
+        let blind = cycle(clock(12, 9), reading: nil)
+        let next = cycle(clock(12, 10, 10), reading: clock(12, 10))
+        let cycles = WatchLoopTiming.firstCycles([first, retry, late, blind, next])
+        XCTAssertEqual(cycles, [first, late, next])
+
+        XCTAssertEqual(WatchLoopTiming.cycle(forSampleAt: clock(12, 0, 3), in: cycles), first)
+        XCTAssertEqual(WatchLoopTiming.cycle(forSampleAt: clock(12, 4, 58), in: cycles), late)
+        XCTAssertEqual(WatchLoopTiming.cycle(forSampleAt: clock(12, 10, 4), in: cycles), next)
+        XCTAssertNil(WatchLoopTiming.cycle(forSampleAt: clock(12, 15), in: cycles))
+        XCTAssertNil(WatchLoopTiming.cycle(forSampleAt: clock(12, 0), in: []))
+    }
+
+    func testLoopTimingStatisticsByRoute() throws {
+        let cycles = [0, 5, 10, 15, 20, 25].map { cycle(clock(12, $0, 10), lasting: 20, reading: clock(12, $0)) }
+        let arrivals = [
+            // before the first recorded cycle: nothing to compare with
+            sensorWake(clock(11, 55), arrived: clock(11, 55, 5), .userInfo),
+            sensorWake(clock(12, 5), arrived: clock(12, 5, 7), .message, route: .direct),
+            sensorWake(clock(12, 10), arrived: clock(12, 10, 12), .message, route: .direct),
+            sensorWake(clock(12, 15), arrived: clock(12, 16), .userInfo, route: .queued),
+            sensorWake(clock(12, 20), arrived: clock(12, 20, 40), .userInfo, route: .queuedAfterFailure),
+            // a sample of another wake is no sensor wake, but counts as a fresh sample
+            wake(clock(12, 24), .foreground),
+            // no cycle for this reading
+            sensorWake(clock(12, 30), arrived: clock(12, 30, 2), .message, route: .direct)
+        ]
+        let statistics = WatchLoopTimingStatistics(arrivals: arrivals, cycles: cycles, now: clock(12, 31))
+        XCTAssertEqual(statistics.routes.map(\.route), [.direct, .queued, .queuedAfterFailure])
+
+        let direct = statistics.routes[0]
+        XCTAssertEqual(direct.count, 3)
+        XCTAssertEqual(direct.withoutCycle, 1)
+        XCTAssertEqual(direct.positions, [.before: 1, .during: 1])
+        XCTAssertEqual(direct.share(.before), 50)
+        XCTAssertEqual(direct.share(.after), 0)
+        XCTAssertEqual(direct.lag?.median, -0.5)
+        XCTAssertEqual(direct.lag?.p90, 2)
+
+        XCTAssertEqual(statistics.routes[1].count, 1)
+        XCTAssertEqual(statistics.routes[1].share(.after), 100)
+        XCTAssertEqual(statistics.routes[1].lag?.median, 50)
+        XCTAssertEqual(statistics.routes[2].share(.after), 100)
+
+        // fresh at 12:05 and, by the app in front, at 12:25
+        XCTAssertEqual(statistics.cycles, 6)
+        XCTAssertEqual(statistics.cyclesWithoutFreshSample, 4)
+
+        // a period leaves out what is older
+        let recent = WatchLoopTimingStatistics(arrivals: arrivals, cycles: cycles, now: clock(12, 31), period: .minutes(13))
+        XCTAssertEqual(recent.cycles, 2)
+        XCTAssertEqual(recent.routes.map(\.route), [.direct, .queuedAfterFailure])
+
+        let empty = WatchLoopTimingStatistics(arrivals: arrivals, cycles: [], now: clock(12, 31))
+        XCTAssertEqual(empty.routes, [])
+        XCTAssertEqual(empty.cycles, 0)
+        let unmatched = WatchLoopTimingStatistics(
+            arrivals: [sensorWake(clock(12, 30), arrived: clock(12, 30, 2), .message)], cycles: cycles, now: clock(12, 31)
+        )
+        XCTAssertNil(unmatched.routes[0].share(.before))
+        XCTAssertNil(unmatched.routes[0].lag)
+
+        // the transport decides without the watch's word, as from an older watch app
+        XCTAssertEqual(WatchLoopTimingStatistics.route(of: sensorWake(clock(12, 0), arrived: clock(12, 0), .userInfo)), .queued)
+        XCTAssertEqual(WatchLoopTimingStatistics.route(of: sensorWake(clock(12, 0), arrived: clock(12, 0), .message)), .direct)
+    }
+
+    func testCycleLogIsBoundedAndStored() throws {
+        var log = WatchLoopCycleLog()
+        XCTAssertFalse(log.ended(at: minute(0)))
+        for index in 0 ..< WatchLoopCycleLog.capacity + 10 {
+            log.started(at: minute(Double(index)), readingAt: minute(Double(index)))
+            XCTAssertTrue(log.ended(at: minute(Double(index) + 0.5)))
+        }
+        XCTAssertEqual(log.cycles.count, WatchLoopCycleLog.capacity)
+        XCTAssertEqual(log.cycles.first?.startedAt, minute(10))
+        XCTAssertEqual(log.cycles.last?.endedAt, log.cycles.last?.startedAt.addingTimeInterval(30))
+        XCTAssertFalse(log.ended(at: minute(5000)))
+
+        log.started(at: minute(6000), readingAt: nil)
+        try withDefaults("WatchLoopCycleStoreTests") { defaults in
+            XCTAssertEqual(WatchLoopCycleStore.load(from: defaults).cycles, [])
+            WatchLoopCycleStore.save(log, to: defaults)
+            var loaded = WatchLoopCycleStore.load(from: defaults)
+            XCTAssertEqual(loaded.cycles, log.cycles)
+            // left open by the earlier process
+            XCTAssertFalse(loaded.ended(at: minute(7000)))
+            XCTAssertNil(loaded.cycles.last?.endedAt)
+        }
+    }
+
+    func testExportHasTheLoopsCycles() {
+        let ran = cycle(clock(12, 0, 10), lasting: 20, reading: clock(12, 0))
+        let csv = WatchFeedExport.csv(
+            arrivals: [sensorWake(clock(12, 0, 2), arrived: clock(12, 0, 7), .message, route: .direct)],
+            pushes: [],
+            cycles: [ran]
+        )
+        let lines = csv.split(separator: "\n").map(String.init)
+        XCTAssertEqual(
+            lines[1],
+            "arrival,2026-12-14T12:00:07Z,2026-12-14T12:00:02Z,background,message,bluetooth,,,,,,,,,,,,direct,2026-12-14T12:00:10Z,before,-3.0,2026-12-14T12:00:30Z"
+        )
+        XCTAssertEqual(
+            lines[2],
+            "cycle,2026-12-14T12:00:10Z,2026-12-14T12:00:00Z,,,,,,,,,,,,,,,,2026-12-14T12:00:10Z,,,2026-12-14T12:00:30Z"
+        )
+        for line in lines {
+            XCTAssertEqual(line.split(separator: ",", omittingEmptySubsequences: false).count, 22)
+        }
+    }
+
+    /// The feed hears of the cycles from the bus alone, with the newest CGM reading of their start.
+    func testFeedRecordsTheLoopsCycles() async throws {
+        let suite = "WatchActivityFeedCycleTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = AppCoordinator()
+        let feed = WatchActivityFeed(appCoordinator: coordinator, defaults: defaults)
+        func glucose(_ date: Date, _ type: GlucoseType) -> BloodGlucose {
+            BloodGlucose(
+                glucose: 100, date: Decimal(date.timeIntervalSince1970 * 1000), dateString: date, type: type.rawValue
+            )
+        }
+        let reading = Date().addingTimeInterval(-7)
+        let readings = [glucose(reading.addingTimeInterval(3), .manual), glucose(reading, .sgv)]
+        coordinator.setGlucoseHistory(raw: readings, smoothed: readings, frequencyFiltered: readings)
+        let before = Date()
+        coordinator.setIsLooping(true)
+        coordinator.setIsLooping(false)
+        let after = Date()
+
+        var recorded: WatchLoopCycle?
+        for _ in 0 ..< 200 where recorded?.endedAt == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            recorded = WatchLoopCycleStore.load(from: defaults).cycles.last
+        }
+        let found = try XCTUnwrap(recorded)
+        XCTAssertEqual(found.readingAt, reading)
+        XCTAssertTrue((before ... after).contains(found.startedAt))
+        XCTAssertTrue(try (found.startedAt ... after).contains(XCTUnwrap(found.endedAt)))
+
+        // a sample of a sensor wake with its route, its queued copy left out
+        var sample = WatchActivitySample(timestamp: before, source: .background, wake: .bluetooth)
+        sample.route = WatchActivityRoute.direct.rawValue
+        feed.receive(sample, transport: .message, now: before.addingTimeInterval(1))
+        sample.route = WatchActivityRoute.queuedAfterFailure.rawValue
+        feed.receive(sample, transport: .userInfo, now: before.addingTimeInterval(9))
+        let arrivals = WatchActivityArrivalStore.load(from: defaults).arrivals
+        XCTAssertEqual(arrivals.map(\.route), [WatchActivityRoute.direct.rawValue])
+        XCTAssertEqual(feed.history(now: before).samples.count, 1)
     }
 
     // MARK: - Glucose row headroom

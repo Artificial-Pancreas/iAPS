@@ -12,10 +12,17 @@ import WatchConnectivity
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        DirectSensorHost.shared.onDisplay = { display in
+            DispatchQueue.main.async { Self.state.directSensor = display }
+        }
+        // a relaunch by Bluetooth hands the sensor's link to a manager made before this returns; and the phone's
+        // commands, which the state's session delivers, find it
+        DirectSensorHost.shared.launched()
         _ = Self.state
         WorkoutManager.shared.glucoseReading = { Self.state.workoutGlucoseReading }
         WatchActivityPhoneFeed.shared.complicationReceiver = { Self.state.storeComplication($0) }
         WatchActivityPhoneFeed.shared.launched()
+        ComplicationReload.shared.refreshInstalled()
     }
 
     @SceneBuilder var body: some Scene {
@@ -26,11 +33,14 @@ import WatchConnectivity
                 .environmentObject(WatchActivityMonitor.shared)
                 // `onAppear` does not run again when the app returns to the foreground
                 .onChange(of: scenePhase) { _, phase in
+                    DirectSensorHost.shared.appPhaseChanged(active: phase == .active, background: phase == .background)
                     guard phase == .active else {
                         // a refresh due while the app is in front does not run: the chain restarts from leaving it
                         WatchActivityPhoneFeed.shared.restartRefreshChain()
                         return
                     }
+                    // the faces may have changed
+                    ComplicationReload.shared.refreshInstalled()
                     // the clock stood still behind the front
                     Self.state.refreshClock()
                     Self.state.requestState()
@@ -40,24 +50,37 @@ import WatchConnectivity
                         isWorkoutRecording: WorkoutManager.shared.phase.isRecording
                     )
                 }
+                // the first phase may be there before `onChange` watches it
+                .onAppear {
+                    if scenePhase == .active { DirectSensorHost.shared.appPhaseChanged(active: true, background: false) }
+                }
         }
         .backgroundTask(.watchConnectivity) {
+            DirectSensorHost.shared.kick()
             // a push delivered just before the task started still counts as its content
             let since = Date.now.addingTimeInterval(-30)
             await Self.receivePendingContent()
             await Self.wake(ComplicationTransferClock.shared.received(since: since) ? .push : .connectivity)
         }
         .backgroundTask(.appRefresh(WatchRefreshSchedule.identifier)) {
+            DirectSensorHost.shared.kick()
             await Self.wake(.refresh)
+        }
+        .backgroundTask(.bluetoothAlert) {
+            // beside the wait for the reading, within the same runtime
+            async let sample: Void = Self.wake(.sensorReading)
+            await DirectSensorHost.shared.bluetoothWake()
+            await sample
         }
 
 //        WKNotificationScene(controller: NotificationController.self, category: "FreeAPSCategory")
     }
 
-    /// Background runtime outside workouts, from the app's scheduled refresh or a transfer from the phone: the wake's
-    /// work (`WatchActivityPhoneFeed`) within it. Returning completes the system's task; when its time runs out
+    /// Background runtime outside workouts, from the app's scheduled refresh, a transfer from the phone or Bluetooth: the
+    /// wake's work (`WatchActivityPhoneFeed`) within it. Returning completes the system's task; when its time runs out
     /// the work is cancelled.
     private static func wake(_ trigger: WatchActivitySendSchedule.Trigger) async {
+        ComplicationReload.shared.refreshInstalled()
         let task = await MainActor.run {
             WatchActivityPhoneFeed.shared.trigger(trigger, isWorkoutRecording: WorkoutManager.shared.phase.isRecording)
         }
@@ -122,6 +145,10 @@ private struct WatchPagesView: View {
                 }
             }
             .environmentObject(state)
+        }
+        .sheet(isPresented: $state.isDirectSensorViewActive) {
+            NavigationStack { DirectSensorView() }
+                .environmentObject(state)
         }
         .onAppear(perform: activity.start)
         .onReceive(state.timer, perform: tick)
@@ -238,6 +265,7 @@ private struct WatchPagesView: View {
 
 private extension WatchStateModel {
     var workoutGlucoseReading: WorkoutGlucoseReading? {
-        WorkoutGlucoseReading(glucose: glucose, trend: trend, isReceived: lastUpdate > .distantPast)
+        WorkoutGlucoseReading(direct: glucoseGlance, now: Date(), isReceived: hasReceivedState)
+            ?? WorkoutGlucoseReading(glucose: glucose, trend: trend, isReceived: hasReceivedState)
     }
 }

@@ -281,6 +281,8 @@ struct WatchGlucoseGlance: Equatable, Sendable {
     let delta: String?
     /// nil for the placeholder
     let date: Date?
+    /// nil while the watch does not read the sensor itself
+    var source: GlucoseSource?
 
     init(value: String, trend: String?, delta: String?, date: Date?) {
         self.value = value
@@ -945,6 +947,8 @@ struct WatchActivitySample: Equatable, Sendable {
     var refreshChain: Int?
     /// the newest pull of the phone's state that had finished when the sample was built
     var lastPull: WatchPullOutcome?
+    /// `WatchActivityRoute` raw value; nil beside a workout's sample, with a pull and from an older watch app
+    var route: String?
 
     init(
         timestamp: Date,
@@ -1018,6 +1022,7 @@ extension WatchActivitySample: Codable {
         case refreshPreferredDate
         case refreshChain
         case lastPull
+        case route
     }
 
     /// Dates are seconds since the reference date, Date's own representation: they round-trip exactly,
@@ -1039,6 +1044,7 @@ extension WatchActivitySample: Codable {
         refreshPreferredDate = Self.date(container, .refreshPreferredDate)
         refreshChain = try? container.decodeIfPresent(Int.self, forKey: .refreshChain)
         lastPull = try? container.decodeIfPresent(WatchPullOutcome.self, forKey: .lastPull)
+        route = try? container.decodeIfPresent(String.self, forKey: .route)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1060,6 +1066,7 @@ extension WatchActivitySample: Codable {
         try container.encodeIfPresent(refreshPreferredDate?.timeIntervalSinceReferenceDate, forKey: .refreshPreferredDate)
         try container.encodeIfPresent(refreshChain, forKey: .refreshChain)
         try container.encodeIfPresent(lastPull, forKey: .lastPull)
+        try container.encodeIfPresent(route, forKey: .route)
     }
 
     /// nil when missing, of another type, or not finite
@@ -1151,6 +1158,8 @@ enum WatchActivitySendSchedule {
         case push
         /// runtime the system gave the app for WatchConnectivity without a complication push
         case connectivity
+        /// a Bluetooth wake or a reading behind the front, of the sensor the watch reads itself
+        case sensorReading
         /// the background refresh the app scheduled
         case refresh
 
@@ -1160,6 +1169,7 @@ enum WatchActivitySendSchedule {
                  .tick: return .foreground
             case .push: return .push
             case .connectivity: return .connectivity
+            case .sensorReading: return .bluetooth
             case .refresh: return .refresh
             }
         }
@@ -1172,7 +1182,8 @@ enum WatchActivitySendSchedule {
                  .tick: return false
             case .connectivity,
                  .push,
-                 .refresh: return true
+                 .refresh,
+                 .sensorReading: return true
             }
         }
     }
@@ -1194,6 +1205,7 @@ enum WatchActivitySendSchedule {
         case .becameActive: return age >= activationGap
         case .connectivity,
              .push,
+             .sensorReading,
              .tick: return age >= interval - tolerance
         // the pull it carries is its purpose, and refreshes come minutes apart
         case .refresh: return true
@@ -1280,6 +1292,35 @@ enum WatchActivityTransferQueue {
     }
 }
 
+/// How the watch app hands a sample to WatchConnectivity.
+enum WatchActivityRoute: String, CaseIterable, Sendable {
+    /// `sendMessage`, the phone reachable
+    case direct
+    /// `transferUserInfo`: the phone not reachable, or a wake that always queues
+    case queued
+    /// `transferUserInfo` after `sendMessage` failed
+    case queuedAfterFailure
+
+    /// A sensor reading's sample goes directly when it can, to be on the phone as it handles the same reading: the
+    /// queue usually delivers later than that. The other background wakes have no such hurry, and the system may
+    /// suspend the app before a message's outcome.
+    init(trigger: WatchActivitySendSchedule.Trigger, isReachable: Bool) {
+        switch trigger {
+        case .becameActive,
+             .sensorReading,
+             .tick: self = isReachable ? .direct : .queued
+        case .connectivity,
+             .push,
+             .refresh: self = .queued
+        }
+    }
+
+    /// the route after this one failed; nil when WatchConnectivity keeps the sample itself
+    var fallback: WatchActivityRoute? {
+        self == .direct ? .queuedAfterFailure : nil
+    }
+}
+
 /// Why the watch app ran when it sent an activity sample.
 enum WatchWakeKind: String, CaseIterable, Codable, Sendable {
     /// a background refresh the app scheduled
@@ -1288,6 +1329,8 @@ enum WatchWakeKind: String, CaseIterable, Codable, Sendable {
     case push
     /// a WatchConnectivity background task that brought no complication push
     case connectivity
+    /// Bluetooth, for the sensor the watch reads itself
+    case bluetooth
     /// the app in front: becoming active or its once-a-minute tick
     case foreground
     /// beside a recorded workout's sample
@@ -1297,7 +1340,7 @@ enum WatchWakeKind: String, CaseIterable, Codable, Sendable {
 /// Whether a background wake pulls the phone's state for the complication. A refresh always does; a push or another
 /// WatchConnectivity wake does when the stored snapshot's reading is past one CGM cycle and the phone has not
 /// confirmed it for `confirmedWithin` (it had nothing newer then, as in a CGM gap). In front the state requests
-/// bring it.
+/// bring it. A Bluetooth wake never does: its runtime is the sensor's.
 enum WatchSnapshotPull {
     static let confirmedWithin: TimeInterval = 5 * 60
 
@@ -1305,6 +1348,7 @@ enum WatchSnapshotPull {
         switch trigger {
         case .refresh: return true
         case .becameActive,
+             .sensorReading,
              .tick: return false
         case .connectivity,
              .push:
@@ -1349,6 +1393,25 @@ enum WatchRefreshSchedule {
     /// at launch a pending refresh counts as dropped only this far past its date: a late refresh that launched the
     /// app must still find its date and its place in the chain
     static let droppedAtLaunchAfter: TimeInterval = 60 * 60
+
+    enum Step: Equatable, Sendable {
+        case restart
+        case advance
+        case restartIfOverdue
+    }
+
+    /// What a wake does to the chain. Only a push restarts it at once: the other wakes can come every few minutes and
+    /// would keep moving the refresh away. Refreshes do not run in front, and leaving it restarts the chain.
+    static func step(on trigger: WatchActivitySendSchedule.Trigger) -> Step {
+        switch trigger {
+        case .push: return .restart
+        case .refresh: return .advance
+        case .becameActive,
+             .connectivity,
+             .sensorReading,
+             .tick: return .restartIfOverdue
+        }
+    }
 
     /// The delay of the refresh to ask for after `count` refreshes in a row (0 after a reset).
     static func delay(afterRefreshes count: Int) -> TimeInterval {

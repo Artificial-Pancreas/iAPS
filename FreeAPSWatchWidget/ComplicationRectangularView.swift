@@ -2,8 +2,10 @@ import SwiftUI
 import WidgetKit
 
 /// The loop status as of sending, IOB/COB and glucose with trend over the chart; the reading's age in the chart's
-/// future corner once it is stale. As in the watch app, a stale glucose is grey, and an old one loses its trend
-/// with IOB/COB grey too, so an old value never reads as current.
+/// future corner once it is stale. As in the watch app, a stale glucose is grey, and an old one loses its trend.
+/// IOB/COB are grey once the phone's reading they came with is old, also under a newer reading of the watch's own, so an
+/// old value never reads as current.
+/// What it draws is compared by `ComplicationSnapshot.drawsSame`: keep both in step.
 struct ComplicationRectangularView: View {
     let entry: ComplicationEntry
 
@@ -53,10 +55,19 @@ struct ComplicationRectangularView: View {
         let age = snapshot.readingAge(at: entry.date)
         return HStack(alignment: .center, spacing: 4) {
             loopStatus(snapshot)
-            WatchIOBCOBDisplay(iob: snapshot.iob, cob: snapshot.cob, foreground: age == .old ? .secondary : .primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+            WatchIOBCOBDisplay(
+                iob: snapshot.iob,
+                cob: snapshot.cob,
+                foreground: snapshot.dosingAge(at: entry.date) == .old ? .secondary : .primary
+            )
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             Spacer(minLength: 2)
+            if let source = snapshot.glucoseSource {
+                Image(systemName: source.symbolName)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
             WatchGlucoseDisplay(
                 bg: snapshot.bg,
                 direction: age == .old ? nil : snapshot.direction,

@@ -50,7 +50,7 @@ struct WorkoutSummaryView: View {
     // MARK: Glucose
 
     @ViewBuilder private var glucose: some View {
-        let snapshot = state.complication
+        let snapshot = state.displaySnapshot
         let span = WorkoutGlucoseSpan(readings: snapshot?.readings, from: summary.start, to: summary.end)
         let mmol = snapshot?.mmol ?? (summary.glucoseAtStart?.glucose.contains(".") ?? false)
         VStack(alignment: .leading, spacing: 6) {

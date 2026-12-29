@@ -161,9 +161,16 @@ struct WatchGlucoseDetail: View {
                         .font(deltaFont)
                         .foregroundStyle(Color.secondary)
                 }
-                Text(glance.ageText(at: now))
-                    .font(ageFont)
-                    .foregroundStyle(glance.freshness(at: now).ageColor)
+                HStack(spacing: 2) {
+                    if let source = glance.source {
+                        Image(systemName: source.symbolName)
+                            .imageScale(.small)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    Text(glance.ageText(at: now))
+                }
+                .font(ageFont)
+                .foregroundStyle(glance.freshness(at: now).ageColor)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.7)

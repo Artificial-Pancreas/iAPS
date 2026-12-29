@@ -39,6 +39,8 @@ extension WatchConfig {
                     }
                 }
 
+                DirectSensorSettingsView()
+
                 // the classic layout has all the action buttons on its main page
                 if state.showChartOnWatch {
                     Section {

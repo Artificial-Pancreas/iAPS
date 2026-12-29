@@ -2,7 +2,6 @@ import Combine
 import Foundation
 import SwiftUI
 import WatchConnectivity
-import WidgetKit
 
 enum AwConfig: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
@@ -85,6 +84,9 @@ class WatchStateModel: NSObject, ObservableObject {
     @Published var showChart = UserDefaults.standard.object(forKey: WatchStateModel.showChartKey) as? Bool ?? true
     /// the stored complication snapshot, which also feeds the app's charts
     @Published var complication: ComplicationSnapshot? = ComplicationStore.read()
+    /// the sensor the watch reads itself (`DirectSensorHost`)
+    @Published var directSensor: DirectSensorDisplayState?
+    @Published var isDirectSensorViewActive = false
     /// save workouts to Health; the last value received, so a workout that ends before the phone answers follows it
     @Published var saveWorkouts = UserDefaults.standard.bool(forKey: WatchStateModel.saveWorkoutsKey)
     /// the second item under the chart; the last value received, so the layout does not jump at launch
@@ -398,8 +400,12 @@ extension WatchStateModel {
 
     var glucoseGlance: WatchGlucoseGlance {
         WatchGlucoseGlance.newest(
-            hasReceivedState ? WatchGlucoseGlance(glucose: glucose, trend: trend, delta: delta, date: glucoseDate) : nil,
-            complication.flatMap(WatchGlucoseGlance.init(snapshot:))
+            phone: WatchGlucoseGlance.newest(
+                hasReceivedState ? WatchGlucoseGlance(glucose: glucose, trend: trend, delta: delta, date: glucoseDate) : nil,
+                complication.flatMap(WatchGlucoseGlance.init(snapshot:))
+            ),
+            direct: WatchGlucoseGlance(direct: directSensor?.series, mmol: usesMmol),
+            isReaderOn: directSensor.map { $0.status.state != .off } ?? false
         )
     }
 
@@ -465,14 +471,25 @@ final class ComplicationTransferClock: @unchecked Sendable {
 extension WatchStateModel: WCSessionDelegate {
     func session(_: WCSession, activationDidCompleteWith state: WCSessionActivationState, error _: Error?) {
         print("WCSession activated: \(state == .activated)")
+        if state == .activated { DirectSensorHost.shared.phoneReachable() }
         requestState()
     }
 
     func session(_: WCSession, didReceiveMessage message: [String: Any]) {
+        if DirectSensorHost.shared.receive(message, reply: nil) { return }
         receiveComplication(message)
     }
 
+    /// The phone's sensor commands; any other message sent with a reply handler gets an empty reply.
+    func session(_: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        // answered before it returns
+        if DirectSensorHost.shared.receive(message, reply: replyHandler) { return }
+        receiveComplication(message)
+        replyHandler([:])
+    }
+
     func session(_: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if DirectSensorHost.shared.receive(userInfo, reply: nil) { return }
         if userInfo["complication"] != nil {
             ComplicationTransferClock.shared.record()
         }
@@ -481,6 +498,7 @@ extension WatchStateModel: WCSessionDelegate {
 
     func sessionReachabilityDidChange(_ session: WCSession) {
         print("WCSession Reachability: \(session.isReachable)")
+        if session.isReachable { DirectSensorHost.shared.phoneReachable() }
     }
 
     func session(_: WCSession, didReceiveMessageData messageData: Data) {
@@ -497,21 +515,19 @@ extension WatchStateModel: WCSessionDelegate {
     }
 
     /// Stores a snapshot from the phone (a push, a message, or the answer to a pull) and reloads the complication
-    /// when `ComplicationStore` says so.
+    /// when `ComplicationStore` says so and one on a face would draw something else.
     /// - Returns: whether the complication's timeline was reloaded
     @discardableResult func storeComplication(_ data: Data) -> Bool {
         guard let snapshot = try? JSONDecoder().decode(ComplicationSnapshot.self, from: data),
               case let .store(reloadsTimeline) = ComplicationStore.store(snapshot)
         else { return false }
-        if reloadsTimeline {
-            WidgetCenter.shared.reloadTimelines(ofKind: ComplicationStore.kind)
-        }
+        let reloaded = reloadsTimeline && ComplicationReload.shared.reloadIfChanged()
         DispatchQueue.main.async {
             // stores can finish out of order across delegate threads
             guard snapshot.isNewer(than: self.complication) else { return }
             self.refreshClock()
             self.complication = snapshot
         }
-        return reloadsTimeline
+        return reloaded
     }
 }
