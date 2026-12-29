@@ -41,9 +41,10 @@ extension PumpSettingsEditor {
             }
         }
 
+        /// A Dana pump keeps its max basal and max bolus in its own (doctor's) settings: they can be read, not set.
         /// `false` with no pump: the limits are then only stored, and stay editable
         private func detectDanaPump() -> Bool {
-            KnownPlugins.isDanaPump(pluginIdentifier: appCoordinator.pumpInfo.value?.identifier)
+            appCoordinator.pumpInfo.value?.kind == .dana
         }
 
         private func savePumpSettings(settings: PumpSettings) async throws -> PumpSettings {

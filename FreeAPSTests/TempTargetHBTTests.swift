@@ -289,6 +289,14 @@ private struct IsolatedFileStorage: FileStorage {
         await base.modify(file: file(name), as: type, modify)
     }
 
+    func modifyOrThrow<Value: JSON>(
+        file name: String,
+        as type: Value.Type,
+        _ modify: @Sendable([Value]) -> [Value]
+    ) async throws -> [Value] {
+        try await base.modifyOrThrow(file: file(name), as: type, modify)
+    }
+
     func delete<Value: JSON>(
         file name: String,
         as type: Value.Type,
