@@ -7,6 +7,7 @@ extension MainChartConfig {
         @StateObject var state: StateModel
 
         @Environment(\.colorScheme) var colorScheme
+        @AppStorage(ChartModel.smallGlucoseDotsKey) private var smallGlucoseDots = false
 
         init(resolver: Resolver) {
             self.resolver = resolver
@@ -138,6 +139,8 @@ extension MainChartConfig {
 
                         Toggle("Glucose peaks", isOn: $state.chartGlucosePeaks)
                     }
+
+                    Toggle("Smaller glucose dots", isOn: $smallGlucoseDots)
 
                     HStack {
                         HStack {
