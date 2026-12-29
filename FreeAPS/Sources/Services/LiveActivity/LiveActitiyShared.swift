@@ -80,3 +80,44 @@ struct LiveActivityAttributes: ActivityAttributes {
 
     let startDate: Date
 }
+
+extension ComplicationSnapshot {
+    /// `predictionLimit` caps each prediction series; the watch payload uses the default.
+    init(
+        content: LiveActivityAttributes.ContentState,
+        glucose: Int,
+        sentAt: Date,
+        nextPlannedPush: Date? = nil,
+        predictionLimit: Int = ComplicationSnapshot.maxPredictionPoints
+    ) {
+        func series(_ series: LiveActivityAttributes.ValueSeries?, limit: Int = .max) -> Series? {
+            series.map { Series(dates: Array($0.dates.prefix(limit)), values: Array($0.values.prefix(limit))) }
+        }
+
+        self.init(
+            bg: content.bg,
+            direction: content.direction,
+            change: content.change,
+            iob: content.iob,
+            cob: content.cob,
+            eventual: content.eventual,
+            glucose: Int16(clamping: glucose),
+            glucoseDate: content.date,
+            loopDate: content.loopDate,
+            mmol: content.mmol,
+            readings: series(content.readings),
+            predictions: content.predictions.map {
+                Predictions(
+                    iob: series($0.iob, limit: predictionLimit),
+                    zt: series($0.zt, limit: predictionLimit),
+                    cob: series($0.cob, limit: predictionLimit),
+                    uam: series($0.uam, limit: predictionLimit)
+                )
+            },
+            lowThreshold: content.chartLowThreshold,
+            highThreshold: content.chartHighThreshold,
+            sentAt: sentAt,
+            nextPlannedPush: nextPlannedPush
+        )
+    }
+}

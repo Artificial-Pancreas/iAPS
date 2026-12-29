@@ -5,6 +5,8 @@ extension UIUX {
     struct RootView: BaseView {
         let resolver: Resolver
         @StateObject var state: StateModel
+        /// UserDefaults, outside the app's settings
+        @AppStorage(WatchHeaderSettings.showsRowKey) private var showsWatchRow = true
 
         init(resolver: Resolver) {
             self.resolver = resolver
@@ -42,6 +44,7 @@ extension UIUX {
                     Toggle("Hide Concentration Badge", isOn: $state.hideInsulinBadge)
                     Toggle("Display Sensor Age", isOn: $state.displaySAGE)
                     Toggle("Display Sensor Time Remaining", isOn: $state.displayExpiration)
+                    Toggle("Display Watch Row", isOn: $showsWatchRow)
                 } header: { Text("Header settings") }
                     ._onBindingChange($state.displaySAGE) { enabled in
                         if enabled { state.displayExpiration = false }

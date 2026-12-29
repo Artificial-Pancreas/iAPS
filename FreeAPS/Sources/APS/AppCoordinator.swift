@@ -178,6 +178,13 @@ final class AppCoordinator: @unchecked Sendable {
 
     let liveActivitiesSystemEnabled = CurrentValueSubject<Bool, Never>(false)
 
+    /// the latest workout sample from the watch app (`WorkoutFeed`); display only, never a dosing input
+    let watchWorkout = CurrentValueSubject<WorkoutSample?, Never>(nil)
+    /// recent activity samples from the watch app (`WatchActivityFeed`); display only, never a dosing input
+    let watchActivity = CurrentValueSubject<WatchActivityHistory, Never>(WatchActivityHistory())
+    /// the watch's last contact (`BaseWatchManager`); display only
+    let watchContact = CurrentValueSubject<WatchContact, Never>(WatchContact())
+
     let alertMessages = PassthroughSubject<AlertMessage, Never>()
 
     let appBecomeActiveEvents = PassthroughSubject<Void, Never>()

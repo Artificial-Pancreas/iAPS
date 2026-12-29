@@ -146,6 +146,10 @@ extension Settings {
                                     Toggle("Max Override 400%", isOn: $state.extended_overrides)
                                 }
 
+                                NavigationLink("Watch activity feed") {
+                                    WatchActivityFeedDebugView()
+                                }
+
                                 HStack {
                                     Text("Simulate a crash")
                                     Button("Crash") { simulateCrashAlert = true }

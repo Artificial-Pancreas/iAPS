@@ -85,6 +85,7 @@ extension Home {
         }
 
         @Environment(\.scenePhase) private var scenePhase
+        @AppStorage(WatchHeaderSettings.showsRowKey) private var showsWatchRow = true
 
         init(resolver: Resolver) {
             self.resolver = resolver
@@ -586,6 +587,17 @@ extension Home {
                             .dynamicTypeSize(...DynamicTypeSize.xLarge)
                             .padding(.horizontal, 10)
                             .padding(.bottom, 5)
+                            if showsWatchRow {
+                                // between the CGM and the pump, trailing-aligned with them; display only
+                                ForegroundTimelineView(interval: 5) { date in
+                                    WatchHeaderView(timerDate: date)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                                // the ring's trailing edge: its padding and x offset
+                                .padding(.trailing, 20)
+                                .offset(x: -5, y: isIphoneDuoScreen(for: geo) ? 5 : -5)
+                                .allowsHitTesting(false)
+                            }
                             // the glucose view's own place and offsets: the ring stays where it was
                             cgmView
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)

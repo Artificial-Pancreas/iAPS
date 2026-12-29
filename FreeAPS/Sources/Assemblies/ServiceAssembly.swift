@@ -96,8 +96,16 @@ final class ServiceAssembly: Assembly {
                 garmin: garmin,
                 appCoordinator: appCoordinator,
                 overrideStorage: r.resolve(OverrideStorage.self)!,
-                overrideManager: r.resolve(OverrideManager.self)!
+                overrideManager: r.resolve(OverrideManager.self)!,
+                workoutFeed: r.resolve(WorkoutFeed.self)!,
+                activityFeed: r.resolve(WatchActivityFeed.self)!
             )
+        }
+        container.register(WorkoutFeed.self) { r in
+            WorkoutFeed(appCoordinator: r.resolve(AppCoordinator.self)!)
+        }
+        container.register(WatchActivityFeed.self) { r in
+            WatchActivityFeed(appCoordinator: r.resolve(AppCoordinator.self)!)
         }
         container.register(GarminManager.self) { r in
             let appCoordinator = r.resolve(AppCoordinator.self)!

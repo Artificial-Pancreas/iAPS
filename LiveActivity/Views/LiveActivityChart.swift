@@ -122,218 +122,21 @@ struct LiveActivityChart: View {
     }
 
     private var chartView: some View {
+        GlucoseChartView(
+            snapshot: chartSnapshot,
+            now: Date(),
+            style: isWatch ? .liveActivityWatch : .liveActivity
+        )
+    }
+
+    private var chartSnapshot: ComplicationSnapshot {
         let state = context.state
-        let conversionConstant: Double = (state.mmol ? 0.0555 : 1)
-
-        let predictions = isWatch
-            ? (state.watchPredictions ? limitedPredictions(state.predictions, to: 10) : nil)
-            : state.predictions
-
-        // Prediction data
-        let iob: [Int16] = predictions?.iob?.values ?? []
-        let cob: [Int16] = predictions?.cob?.values ?? []
-        let zt: [Int16] = predictions?.zt?.values ?? []
-        let uam: [Int16] = predictions?.uam?.values ?? []
-
-        // Prepare for domain range; the in-range edges (`chartLow/HighThreshold`, mg/dL) are the app's Statistics bands
-        let lowThreshold = Double(state.chartLowThreshold) * conversionConstant
-        let highThreshold = Double(state.chartHighThreshold) * conversionConstant
-
-        // Min/max BG values
-        let minValue = state.readings?.values.min().map({ Double($0) * conversionConstant })
-        let maxValue = state.readings?.values.max().map({ Double($0) * conversionConstant })
-
-        // Green AreaMark low/high
-        let yStart = lowThreshold
-        let yEnd = highThreshold
-        let xStart = state.readings?.dates.min()
-        let xEnd = maxOptional(
-            predictions?.iob?.dates.max(),
-            predictions?.cob?.dates.max(),
-            predictions?.zt?.dates.max(),
-            predictions?.uam?.dates.max(),
-            state.readings?.dates.max()
+        return ComplicationSnapshot(
+            content: isWatch && !state.watchPredictions ? state.withoutPredictions() : state,
+            glucose: Int(state.readings?.values.first ?? 0),
+            sentAt: state.date,
+            predictionLimit: .max
         )
-
-        // Min/max Prediction values
-        let maxPrediction = maxOptional(
-            iob.max(), cob.max(), zt.max(), uam.max()
-        ).map({ Double($0) * conversionConstant })
-
-        let minPrediction = minOptional(
-            iob.max(), cob.max(), zt.max(), uam.max()
-        ).map({ Double($0) * conversionConstant })
-
-        // Dymamic scaling and avoiding any fatal crashes due to out of bounds errors. Never higher than 400 mg/dl
-        let yDomainMin = minOptional1(
-            lowThreshold * 0.9,
-            minValue.map({ $0 * 0.9 }),
-            minPrediction
-        )
-        let yDomainMax = maxOptional1(
-            highThreshold * 1.1,
-            maxValue.map({ $0 * 1.1 }),
-            maxPrediction
-        )
-        let yDomain = (
-            max(yDomainMin, 0) ... min(yDomainMax, 400 * conversionConstant)
-        )
-
-        let glucoseFormatter: FloatingPointFormatStyle<Double> =
-            state.mmol ?
-            .number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US")) :
-            .number.precision(.fractionLength(0))
-
-        let readingsSymbolSize = CGFloat(15)
-
-        let bgOpacity: Double = 0.7
-        let predictionsOpacity = 0.3
-        let predictionsSymbolSize = CGFloat(10)
-        let inRangeRectOpacity = 0.1
-
-        // coloured by the mg/dL reading against the edges, as Home does (not by the converted value)
-        let bgPoints = state.readings.map({
-            zip($0.dates, $0.values).map { date, mgdl in
-                (date: date, value: Double(mgdl) * conversionConstant, range: state.readingRange(mgdl))
-            }
-        })
-        let iobPoints = predictions?.iob.map({ makePoints($0.dates, $0.values, conversion: conversionConstant) })
-        let ztPoints = predictions?.zt.map({ makePoints($0.dates, $0.values, conversion: conversionConstant) })
-        let cobPoints = predictions?.cob.map({ makePoints($0.dates, $0.values, conversion: conversionConstant) })
-        let uamPoints = predictions?.uam.map({ makePoints($0.dates, $0.values, conversion: conversionConstant) })
-
-        let nowDate = Date()
-        let xScaleEnd: Date = isWatch ? max(xEnd ?? nowDate, nowDate.addingTimeInterval(80 * 60)) : (xEnd ?? nowDate)
-
-        return Chart {
-            if let bg = bgPoints {
-                ForEach(bg, id: \.date) {
-                    switch $0.range {
-                    case .below:
-                        PointMark(
-                            x: .value("Time", $0.date),
-                            y: .value("GlucoseLow", $0.value)
-                        )
-                        .symbolSize(readingsSymbolSize)
-                        .foregroundStyle(.red)
-                    case .above:
-                        PointMark(
-                            x: .value("Time", $0.date),
-                            y: .value("GlucoseHigh", $0.value)
-                        )
-                        .symbolSize(readingsSymbolSize)
-                        .foregroundStyle(.orange)
-                    case .inRange:
-                        PointMark(
-                            x: .value("Time", $0.date),
-                            y: .value("Glucose", $0.value)
-                        )
-                        .symbolSize(readingsSymbolSize)
-                        .foregroundStyle(Color(.darkGreen))
-                    }
-                    LineMark(
-                        x: .value("Time", $0.date),
-                        y: .value("Glucose", $0.value)
-                    )
-                    .foregroundStyle(Color(.darkerGray))
-                    .opacity(bgOpacity)
-                    .lineStyle(StrokeStyle(lineWidth: 1.0))
-                }
-            }
-
-            if let iob = iobPoints {
-                ForEach(iob, id: \.date) { point in
-                    PointMark(
-                        x: .value("Time", point.date),
-                        y: .value("IOB", point.value)
-                    )
-                    .symbolSize(predictionsSymbolSize)
-                    .opacity(predictionsOpacity)
-                    .foregroundStyle(Color.insulin)
-                }
-            }
-
-            if let zt = ztPoints {
-                ForEach(zt, id: \.date) { point in
-                    PointMark(
-                        x: .value("Time", point.date),
-                        y: .value("ZT", point.value)
-                    )
-                    .symbolSize(predictionsSymbolSize)
-                    .opacity(predictionsOpacity)
-                    .foregroundStyle(Color.zt)
-                }
-            }
-
-            if let cob = cobPoints {
-                ForEach(cob, id: \.date) { point in
-                    PointMark(
-                        x: .value("Time", point.date),
-                        y: .value("COB", point.value)
-                    )
-                    .symbolSize(predictionsSymbolSize)
-                    .opacity(predictionsOpacity)
-                    .foregroundStyle(Color.loopYellow)
-                }
-            }
-
-            if let uam = uamPoints {
-                ForEach(uam, id: \.date) { point in
-                    PointMark(
-                        x: .value("Time", point.date),
-                        y: .value("UAM", point.value)
-                    )
-                    .symbolSize(predictionsSymbolSize)
-                    .opacity(predictionsOpacity)
-                    .foregroundStyle(Color.uam)
-                }
-            }
-
-            if isWatch {
-                RuleMark(x: .value("Now", nowDate))
-                    .foregroundStyle(.white.opacity(0.4))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-            }
-
-            if let xStart = xStart, let xEnd = xEnd {
-                RectangleMark(
-                    xStart: .value("Start", xStart),
-                    xEnd: .value("End", isWatch ? xScaleEnd : xEnd),
-                    yStart: .value("Bottom", yStart),
-                    yEnd: .value("Top", yEnd)
-                )
-                .foregroundStyle(.secondary.opacity(inRangeRectOpacity))
-            }
-        }
-        .chartYScale(domain: yDomain)
-        .chartXAxis {
-            AxisMarks(position: .bottom, values: .stride(by: .hour, count: 1)) { _ in
-                AxisGridLine().foregroundStyle(.white.opacity(0.2))
-                if !isWatch {
-                    AxisValueLabel(format: .dateTime.hour())
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
-            }
-        }
-        .chartYAxis {
-            if !isWatch, let minValue, let maxValue {
-                AxisMarks(
-                    position: .leading,
-                    values: abs(maxValue - minValue) < 0.8 ? [
-                        (maxValue + minValue) / 2
-                    ] : [
-                        minValue,
-                        maxValue
-                    ]
-                ) { _ in
-                    AxisValueLabel(format: glucoseFormatter, horizontalSpacing: 10)
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
-            }
-        }
-        .applyingChartXScale(domain: isWatch ? xStart.map { $0 ... xScaleEnd } : nil)
     }
 
     @ViewBuilder private var chartRightHandView: some View {
@@ -463,39 +266,6 @@ struct LiveActivityChart: View {
         }
     }
 
-    private func limitedPredictions(
-        _ predictions: LiveActivityAttributes.ActivityPredictions?,
-        to count: Int
-    ) -> LiveActivityAttributes.ActivityPredictions? {
-        guard let predictions else { return nil }
-        func limit(_ series: LiveActivityAttributes.ValueSeries?) -> LiveActivityAttributes.ValueSeries? {
-            guard let series else { return nil }
-            return .init(dates: Array(series.dates.prefix(count)), values: Array(series.values.prefix(count)))
-        }
-        return .init(
-            iob: limit(predictions.iob),
-            zt: limit(predictions.zt),
-            cob: limit(predictions.cob),
-            uam: limit(predictions.uam)
-        )
-    }
-
-    private func maxOptional<T: Comparable>(_ values: T?...) -> T? {
-        values.compactMap { $0 }.max()
-    }
-
-    private func minOptional<T: Comparable>(_ values: T?...) -> T? {
-        values.compactMap { $0 }.min()
-    }
-
-    private func maxOptional1<T: Comparable>(_ first: T, _ values: T?...) -> T {
-        values.compactMap { $0 }.max().map { max($0, first) } ?? first
-    }
-
-    private func minOptional1<T: Comparable>(_ first: T, _ values: T?...) -> T {
-        values.compactMap { $0 }.min().map { min($0, first) } ?? first
-    }
-
     private var dropAngle: Double {
         guard let direction = context.state.direction else {
             return 90
@@ -537,22 +307,54 @@ struct LiveActivityChart: View {
             return (2, 0)
         }
     }
+}
 
-    private func displayValues(_ values: [Int16], conversion: Double) -> [Double] {
-        values.map { Double($0) * conversion }
+extension GlucoseChartStyle {
+    static var liveActivity: GlucoseChartStyle {
+        GlucoseChartStyle(
+            palette: .liveActivity,
+            xDomain: .data,
+            showsAxisLabels: true,
+            predictionLimit: nil,
+            drawsReadingLine: true,
+            readingSymbolSize: 15,
+            inRangeReadingOpacity: 1,
+            outOfRangeReadingOpacity: 1,
+            predictionSymbolSize: 10,
+            predictionOpacity: 0.3,
+            nowMarker: nil,
+            readingMarker: nil,
+            marksBehindData: false,
+            defaultsUnsetThresholds: false
+        )
     }
 
-    private func makePoints(_ dates: [Date], _ values: [Int16], conversion: Double) -> [(date: Date, value: Double)] {
-        zip(dates, displayValues(values, conversion: conversion)).map { ($0, $1) }
+    static var liveActivityWatch: GlucoseChartStyle {
+        var style = liveActivity
+        style.xDomain = .extendsPastNow(minimumAhead: 80 * 60)
+        style.showsAxisLabels = false
+        style.predictionLimit = 10
+        style.nowMarker = Rule(
+            style: AnyShapeStyle(.white.opacity(0.4)),
+            stroke: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
+        )
+        return style
     }
 }
 
-private extension View {
-    @ViewBuilder func applyingChartXScale(domain: ClosedRange<Date>?) -> some View {
-        if let domain {
-            chartXScale(domain: domain)
-        } else {
-            self
-        }
+private extension GlucoseChartStyle.Palette {
+    static var liveActivity: GlucoseChartStyle.Palette {
+        GlucoseChartStyle.Palette(
+            low: .red,
+            high: .orange,
+            inRange: Color(.darkGreen),
+            readingLine: Color(.darkerGray),
+            iob: Color.insulin,
+            zt: Color.zt,
+            cob: Color.loopYellow,
+            uam: Color.uam,
+            inRangeBand: AnyShapeStyle(.secondary.opacity(0.1)),
+            gridLine: AnyShapeStyle(.white.opacity(0.2))
+        )
     }
 }

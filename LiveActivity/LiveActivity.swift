@@ -407,65 +407,15 @@ struct WatchLoopCircleAndTimestamp: View {
     }
 }
 
-struct WatchGlucoseDisplay: View {
-    let context: ActivityViewContext<LiveActivityAttributes>
-    private let decimalString: String = Locale.current.decimalSeparator ?? "."
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            let string = context.state.bg
-            let decimalSeparator = string.contains(decimalString) ? decimalString : "."
-            let decimal = string.components(separatedBy: decimalSeparator)
-            if decimal.count > 1 {
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(decimal[0]).font(.system(size: 28, weight: .semibold, design: .rounded))
-                    Text(decimalSeparator).font(.system(size: 20, weight: .semibold, design: .rounded))
-                    Text(decimal[1]).font(.system(size: 20, weight: .semibold, design: .rounded))
-                }
-            } else {
-                Text(string)
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-            }
-
-            if let direction = context.state.direction {
-                Text(direction)
-                    .font(.system(size: 16))
-            }
-        }
-        .foregroundStyle(Color.white)
+extension WatchGlucoseDisplay {
+    init(context: ActivityViewContext<LiveActivityAttributes>) {
+        self.init(bg: context.state.bg, direction: context.state.direction, foreground: Color.white)
     }
 }
 
-struct WatchIOBCOBDisplay: View {
-    let context: ActivityViewContext<LiveActivityAttributes>
-
-    @ViewBuilder var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 0.5) {
-                Text(context.state.iob)
-                    .font(.system(size: 19))
-                    .tracking(-0.5)
-                    .foregroundStyle(.white)
-                Text("U")
-                    .font(.system(size: 19).smallCaps())
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-            .fontWidth(.compressed)
-
-            if context.state.cob != "0" {
-                HStack(spacing: 0.5) {
-                    Text(context.state.cob)
-                        .font(.system(size: 19))
-                        .tracking(-0.5)
-                        .foregroundStyle(.white)
-                    Text("g")
-                        .font(.system(size: 19))
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                .fontWidth(.compressed)
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
+extension WatchIOBCOBDisplay {
+    init(context: ActivityViewContext<LiveActivityAttributes>) {
+        self.init(iob: context.state.iob, cob: context.state.cob, foreground: .white)
     }
 }
 

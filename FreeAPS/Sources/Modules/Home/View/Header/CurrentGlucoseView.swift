@@ -156,14 +156,15 @@ struct CurrentGlucoseView: View {
         ZStack {
             let deltaConverted = units == .mmolL ? deltaInt.asMmolL : Decimal(deltaInt)
             let string = deltaFormatter.string(from: deltaConverted as NSNumber) ?? ""
-            let offset: CGFloat = -7
+            // left of the ring: the watch row can reach the right side
+            let offset: CGFloat = 7
 
             Text(string)
                 .font(.callout).foregroundStyle(.secondary)
                 .offset(x: offset, y: 10)
         }
         .dynamicTypeSize(DynamicTypeSize.medium ... DynamicTypeSize.large)
-        .frame(maxHeight: .infinity, alignment: .center).offset(x: 110.5, y: -9)
+        .frame(maxHeight: .infinity, alignment: .center).offset(x: -110.5, y: -9)
     }
 
     private var adjustments: (degree: Double, x: CGFloat, y: CGFloat) {
