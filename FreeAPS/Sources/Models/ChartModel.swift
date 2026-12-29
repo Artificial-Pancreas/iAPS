@@ -1,6 +1,8 @@
 import Foundation
 
 class ChartModel: ObservableObject {
+    static let smallGlucoseDotsKey = "chart.smallGlucoseDots"
+
     @Published var suggestion: Suggestion?
     /// smoothed values when smoothing is enabled, raw ones otherwise
     @Published var glucose: [BloodGlucose]
@@ -41,6 +43,7 @@ class ChartModel: ObservableObject {
     @Published var maxCarbsValue: Decimal
     @Published var maxIOB: Decimal
     @Published var useInsulinBars: Bool
+    @Published var smallGlucoseDots = UserDefaults.standard.bool(forKey: ChartModel.smallGlucoseDotsKey)
     @Published var screenHours: Int
     @Published var fpus: Bool
     @Published var fpuAmounts: Bool

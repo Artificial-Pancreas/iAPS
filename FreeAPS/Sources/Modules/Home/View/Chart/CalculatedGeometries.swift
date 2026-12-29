@@ -527,10 +527,11 @@ private final class GeometriesBuilder {
     }
 
     private func calculateGlucoseDots() -> [(rect: CGRect, glucose: Int?)] {
+        let size = glucoseDotSize
         let dots = glucose.map { value -> (CGRect, Int?) in
             let position = glucoseToCoordinate(value)
             return (
-                CGRect(x: position.x - 2, y: position.y - 2, width: 4, height: ChartConfig.glucoseSize),
+                CGRect(x: position.x - size / 2, y: position.y - size / 2, width: size, height: size),
                 value.glucose
             )
         }
@@ -666,10 +667,15 @@ private final class GeometriesBuilder {
     }
 
     private func calculateUnSmoothedGlucoseDots() -> [CGRect] {
-        rawGlucose.map { value -> CGRect in
+        let size = glucoseDotSize
+        return rawGlucose.map { value -> CGRect in
             let position = glucoseToCoordinate(value)
-            return CGRect(x: position.x - 2, y: position.y - 2, width: 4, height: 4)
+            return CGRect(x: position.x - size / 2, y: position.y - size / 2, width: size, height: size)
         }
+    }
+
+    private var glucoseDotSize: CGFloat {
+        data.smallGlucoseDots ? ChartConfig.smallGlucoseSize : ChartConfig.glucoseSize
     }
 
     private func calculateBolusDots() -> [DotInfo] {
