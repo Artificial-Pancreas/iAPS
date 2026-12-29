@@ -191,12 +191,17 @@ enum KnownPlugins {
 
     static func isOneMinuteReadingsEnabled(for cgmManager: CGMManager) -> Bool {
         switch cgmManager {
-        case is LibreTransmitterManagerV3:
-            return Features.allowOneMinuteReadings
+        case let cgmManager as LibreTransmitterManagerV3:
+            // read on the concrete type: the protocol's default is always 5 minutes
+            return isOneMinute(sampleInterval: cgmManager.expectedGlucoseSampleInterval)
         case let cgmManager as LibreLoopCGMManager:
             return cgmManager.state.experimentalMinuteByMinuteForwarding
         default: return false
         }
+    }
+
+    static func isOneMinute(sampleInterval: TimeInterval) -> Bool {
+        sampleInterval <= .minutes(1)
     }
 
     static func pumpModel(_ pumpManager: PumpManager) -> String? {

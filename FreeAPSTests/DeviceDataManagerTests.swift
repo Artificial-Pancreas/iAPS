@@ -1,6 +1,7 @@
 import Combine
 @testable import FreeAPS
 import HealthKit
+import LibreTransmitter
 import LoopKit
 import LoopKitUI
 import MockKit
@@ -1345,6 +1346,25 @@ final class KnownPluginsPumpKindTests: XCTestCase {
         for identifier in ["Omni", "Medtrum", "Dana", "Minimed500"] {
             XCTAssertEqual(KnownPlugins.headerPump(for: FakePumpManager(identifier: identifier)), .other, identifier)
         }
+    }
+}
+
+final class KnownPluginsOneMinuteReadingsTests: XCTestCase {
+    func testOneMinuteIsReadFromTheSampleInterval() {
+        XCTAssertTrue(KnownPlugins.isOneMinute(sampleInterval: .minutes(1)))
+        XCTAssertFalse(KnownPlugins.isOneMinute(sampleInterval: .minutes(5)))
+    }
+
+    func testTheLibreSettingAloneIsNotOneMinute() {
+        let saved = Features.allowOneMinuteReadings
+        defer { Features.allowOneMinuteReadings = saved }
+        Features.allowOneMinuteReadings = true
+        // no Libre 2 sensor connected directly
+        XCTAssertFalse(KnownPlugins.isOneMinuteReadingsEnabled(for: LibreTransmitterManagerV3()))
+    }
+
+    func testOtherManagersAreNotOneMinute() {
+        XCTAssertFalse(KnownPlugins.isOneMinuteReadingsEnabled(for: MockCGMManager()))
     }
 }
 
