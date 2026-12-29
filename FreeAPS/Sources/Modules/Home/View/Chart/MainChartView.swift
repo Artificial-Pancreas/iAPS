@@ -86,6 +86,7 @@ enum ChartConfig {
     static let announcementScale: CGFloat = 2.5
     static let owlSeize: CGFloat = 20
     static let glucoseSize: CGFloat = 4
+    static let smallGlucoseSize: CGFloat = 2
     static let owlOffset: CGFloat = 100
     static let carbOffset: CGFloat = 13
     static let insulinOffset: CGFloat = 17
@@ -121,6 +122,7 @@ struct MainChartView: View {
     @State private var sizeChanges = PassthroughSubject<Void, Never>()
     @State private var updateRequests = PassthroughSubject<Void, Never>()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(ChartModel.smallGlucoseDotsKey) private var smallGlucoseDots = false
 
     @State private var shouldScrollAfterUpdate = true
     @State private var scrollTrigger = 0
@@ -147,6 +149,9 @@ struct MainChartView: View {
             }
             .onChange(of: data.screenHours) {
                 shouldScrollAfterUpdate = true
+            }
+            .onChange(of: smallGlucoseDots) {
+                data.smallGlucoseDots = smallGlucoseDots
             }
             .onChange(of: scenePhase) {
                 switch scenePhase {
@@ -197,6 +202,7 @@ struct MainChartView: View {
             ping(data.$showInsulinActivity),
             ping(data.$showCobChart),
             ping(data.$useInsulinBars),
+            ping(data.$smallGlucoseDots),
             ping(data.$useCarbBars),
             ping(data.$tempBasals),
             ping(data.$suspensions),
