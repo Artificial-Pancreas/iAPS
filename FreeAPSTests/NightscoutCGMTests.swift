@@ -90,28 +90,28 @@ final class NightscoutCGMTests: XCTestCase {
     /// known later, LibreTransmitter's bridge maker known on connecting); the G7's and LibreLoop's id the reading's own.
     /// Each parses back to the CGM it came from.
     func testDeviceStringOfEachPluginFamily() {
-        let cases: [(HKDevice, String, String?, String, String)] = [
+        let cases: [(HKDevice, KnownPlugins.NightscoutDeviceFormat, String?, String, String)] = [
             // CGMBLEKit: the transmitter's id is the name
             (
                 device(name: "4XXXXX", manufacturer: "Dexcom", model: "G5 Mobile", software: "12", udi: "00386270000002"),
-                "DexG5Transmitter", nil, "Dexcom G5 Mobile 4XXXXX", "dexcomG5"
+                .asIs, nil, "Dexcom G5 Mobile 4XXXXX", "dexcomG5"
             ),
             (
                 device(name: "8XXXXX", manufacturer: "Dexcom", model: "G6", software: "12", udi: "00386270000385"),
-                "DexG6Transmitter", nil, "Dexcom G6 8XXXXX", "dexcomG6"
+                .asIs, nil, "Dexcom G6 8XXXXX", "dexcomG6"
             ),
             // G7SensorKit: the reading's sensor name (the manager's may be a newer sensor's), the firmware left out
             (
                 device(name: "DXCMab", manufacturer: "Dexcom", model: "G7", firmware: "2.18.2.88", software: "CGMBLEKit1"),
-                "G7CGMManager", "DXCMzz", "Dexcom G7 DXCMab", "dexcomG7"
+                .g7, "DXCMzz", "Dexcom G7 DXCMab", "dexcomG7"
             ),
             (
                 device(name: "Unknown", manufacturer: "Dexcom", model: "G7", firmware: "2.18.2.88"),
-                "G7CGMManager", "DXCMzz", "Dexcom G7 DXCMzz", "dexcomG7"
+                .g7, "DXCMzz", "Dexcom G7 DXCMzz", "dexcomG7"
             ),
             (
                 device(name: "DX02cd", manufacturer: "Dexcom", model: "ONE+", firmware: "2.18.2.88"),
-                "G7CGMManager", nil, "Dexcom ONE+ DX02cd", "dexcomG7"
+                .g7, nil, "Dexcom ONE+ DX02cd", "dexcomG7"
             ),
             // LibreTransmitter: the same string whatever the bridge's device says, the sensor's serial added
             (
@@ -119,15 +119,15 @@ final class NightscoutCGMTests: XCTestCase {
                     name: "MiaomiaoClient", manufacturer: "Abbott", model: nil, firmware: "39", hardware: "A1",
                     local: "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
                 ),
-                "LibreTransmitterManagerV3", "3MH00ABCDE", "Abbott LibreTransmitter 3MH00ABCDE", "libreTransmitter"
+                .libreTransmitter, "3MH00ABCDE", "Abbott LibreTransmitter 3MH00ABCDE", "libreTransmitter"
             ),
             (
                 device(name: "MiaomiaoClient", manufacturer: "Tomato", model: nil),
-                "LibreTransmitterManagerV3", "3MH00ABCDE", "Abbott LibreTransmitter 3MH00ABCDE", "libreTransmitter"
+                .libreTransmitter, "3MH00ABCDE", "Abbott LibreTransmitter 3MH00ABCDE", "libreTransmitter"
             ),
             (
                 device(name: "MiaomiaoClient", manufacturer: "n/a", model: nil),
-                "LibreTransmitterManagerV3", nil, "Abbott LibreTransmitter", "libreTransmitter"
+                .libreTransmitter, nil, "Abbott LibreTransmitter", "libreTransmitter"
             ),
             // LibreLoop: "Libre 3" before and after its model is known, the reading's serial
             (
@@ -135,25 +135,25 @@ final class NightscoutCGMTests: XCTestCase {
                     name: "FreeStyle Libre 3 Plus", manufacturer: "Abbott", model: "Libre 3 Plus", firmware: "1.1",
                     local: "0D0000ABCD"
                 ),
-                "LibreLoopCGMManager", "0D0000ZZZZ", "Abbott Libre 3 0D0000ABCD", "libre3"
+                .libreLoop, "0D0000ZZZZ", "Abbott Libre 3 0D0000ABCD", "libre3"
             ),
             (
                 device(name: "FreeStyle Libre 3", manufacturer: "Abbott", model: nil, local: "0D0000ABCD"),
-                "LibreLoopCGMManager", "0D0000ABCD", "Abbott Libre 3 0D0000ABCD", "libre3"
+                .libreLoop, "0D0000ABCD", "Abbott Libre 3 0D0000ABCD", "libre3"
             ),
             // EversenseKit: the name is the product, the versions left out
             (
                 device(name: "Eversense E3", manufacturer: "Senseonics", model: nil, firmware: "6.1", software: "1.2"),
-                "EversenseCGMManager", nil, "Senseonics Eversense E3", "eversense"
+                .asIs, nil, "Senseonics Eversense E3", "eversense"
             ),
             // MockKit: the name is the model
             (
                 device(name: "MockCGMManager", manufacturer: "LoopKit", model: "MockCGMManager", software: "1.0"),
-                "MockCGMManager", nil, "LoopKit MockCGMManager", "simulator"
+                .asIs, nil, "LoopKit MockCGMManager", "simulator"
             )
         ]
-        for (hkDevice, plugin, sensorId, expected, cgmId) in cases {
-            let formatted = KnownPlugins.nightscoutDevice(hkDevice, plugin: plugin, sensorId: sensorId, title: "Title")
+        for (hkDevice, format, sensorId, expected, cgmId) in cases {
+            let formatted = KnownPlugins.nightscoutDevice(hkDevice, format: format, sensorId: sensorId, title: "Title")
             XCTAssertEqual(formatted, expected)
             XCTAssertEqual(NightscoutCGMDevice.parse(formatted)?.cgmId, cgmId, expected)
         }

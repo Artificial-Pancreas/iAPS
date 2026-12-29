@@ -1,51 +1,60 @@
 [submodule "LoopKit"]
 	path = LoopKit
 	url = https://github.com/Artificial-Pancreas/LoopKit.git
+	branch = loopkit-dev
 [submodule "LibreTransmitter"]
 	path = LibreTransmitter
 	url = https://github.com/Artificial-Pancreas/LibreTransmitter.git
+	branch = loopkit-dev
 [submodule "G7SensorKit"]
 	path = G7SensorKit
 	url = https://github.com/Artificial-Pancreas/G7SensorKit.git
+	branch = loopkit-dev
 [submodule "CGMBLEKit"]
 	path = CGMBLEKit
 	url = https://github.com/Artificial-Pancreas/CGMBLEKit.git
+	branch = loopkit-dev
 [submodule "MinimedKit"]
 	path = MinimedKit
 	url = https://github.com/Artificial-Pancreas/MinimedKit.git
+	branch = loopkit-dev
 [submodule "dexcom-share-client-swift"]
 	path = dexcom-share-client-swift
 	url = https://github.com/Artificial-Pancreas/dexcom-share-client-swift.git
+	branch = loopkit-dev
 [submodule "RileyLinkKit"]
 	path = RileyLinkKit
 	url = https://github.com/Artificial-Pancreas/RileyLinkKit
+	branch = loopkit-dev
 [submodule "TidepoolService"]
 	path = TidepoolService
 	url = https://github.com/Artificial-Pancreas/TidepoolService.git
-	branch = dev
+	branch = loopkit-dev
 [submodule "NightscoutRemoteCGM"]
 	path = NightscoutRemoteCGM
 	url = https://github.com/Artificial-Pancreas/NightscoutRemoteCGM.git
+	branch = loopkit-dev
 [submodule "DanaKit"]
 	path = DanaKit
 	url = https://github.com/Artificial-Pancreas/DanaKit
-	branch = dev
+	branch = loopkit-dev
 [submodule "MedtrumKit"]
 	path = MedtrumKit
 	url = https://github.com/Artificial-Pancreas/MedtrumKit.git
-	branch = dev
+	branch = loopkit-dev
 [submodule "OmnipodKit"]
 	path = OmnipodKit
 	url = https://github.com/Artificial-Pancreas/OmnipodKit
-	branch = dev
+	branch = loopkit-dev
 [submodule "EversenseKit"]
 	path = EversenseKit
 	url = https://github.com/Artificial-Pancreas/EversenseKit
+	branch = loopkit-dev
 [submodule "RoundWhiteDiscKit"]
 	path = RoundWhiteDiscKit
 	url = https://github.com/Artificial-Pancreas/RoundWhiteDiscKit.git
 	branch = main
-[submodule "LibreLoop"]	
-	path = LibreLoop	
-	url = https://github.com/Artificial-Pancreas/LibreLoop.git	
-	branch = iaps-dev
+[submodule "LibreLoop"]
+	path = LibreLoop
+	url = https://github.com/Artificial-Pancreas/LibreLoop.git
+	branch = start-next-sensor-early
