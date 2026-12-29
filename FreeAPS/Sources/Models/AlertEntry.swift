@@ -60,7 +60,7 @@ struct AlertEntry: JSON, Codable, Hashable, Sendable {
         triggerInterval = alert.trigger.storedInterval?.decimalValue
         contentTitle = alert.foregroundContent?.title
         contentBody = alert.foregroundContent?.body
-        acknowledgeButtonLabel = alert.foregroundContent?.acknowledgeActionButtonLabel
+        acknowledgeButtonLabel = alert.foregroundContent?.actions.first?.label
         backgroundContentTitle = alert.backgroundContent.title
         backgroundContentBody = alert.backgroundContent.body
         notificationScheduled = false
