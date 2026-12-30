@@ -9,6 +9,28 @@ final class AppCoordinator {
 
     let isLooping = CurrentValueSubject<Bool, Never>(false)
 
+    /// Device alert cards: shown and taken down by `DeviceAlertManager`, rendered by `Main.StateModel`.
+    /// Plain info messages (logging, Garmin) keep going through `Router.alertMessage`.
+    let alertMessages = PassthroughSubject<AlertMessage, Never>()
+
+    /// Latches once the UI is subscribed to `alertMessages`. `DeviceAlertManager` waits for it before
+    /// replaying alerts left outstanding by the previous run - a `CurrentValueSubject` rather than an
+    /// event because the two sides start in no fixed order, and a replay sent into a bus nobody is
+    /// listening to yet is simply lost.
+    let alertPresentationReady = CurrentValueSubject<Bool, Never>(false)
+
+    func sendAlertMessage(_ value: MessageContent) {
+        alertMessages.send(.show(value))
+    }
+
+    func sendAlertDismissalMessage(_ value: AlertIdentity) {
+        alertMessages.send(.dismiss(value))
+    }
+
+    func setAlertPresentationReady() {
+        alertPresentationReady.send(true)
+    }
+
     var heartbeat: AnyPublisher<Void, Never> {
         _heartbeat.eraseToAnyPublisher()
     }

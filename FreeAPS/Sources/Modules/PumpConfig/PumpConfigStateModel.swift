@@ -50,8 +50,9 @@ extension PumpConfig {
             deviceManager.removePump()
         }
 
+        /// Acknowledges every outstanding alert.
         func ack() {
-            provider.deviceManager.alertHistoryStorage.forceNotification()
+            Task { [deviceManager] in await deviceManager?.acknowledgeAllDeviceAlerts() }
         }
     }
 }
