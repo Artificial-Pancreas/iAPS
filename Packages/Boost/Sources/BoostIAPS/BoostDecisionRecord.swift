@@ -205,6 +205,7 @@ public struct BoostDecisionRecord: Codable, Equatable, Sendable, Identifiable {
         var parts = [enactedLine, otherLine]
         guard error == nil else { return parts.joined(separator: " | ") }
         parts.append("tier \(tier ?? "-")")
+        if let readings = readingsText { parts.append(readings) }
         parts.append("meal state \(v6State ?? "-")" + (v6Drove == true ? ", meal engine drove the SMB" : ""))
         parts.append("gate " + (gateClosedBy.map { "closed: \($0)" } ?? "open"))
         if nightMode == true { parts.append("night mode") }
@@ -215,6 +216,16 @@ public struct BoostDecisionRecord: Codable, Equatable, Sendable, Identifiable {
         if let preMeal { parts.append("pre-meal \(preMeal)") }
         if let lowGate { parts.append("low gate \(lowGate)") }
         return parts.joined(separator: " | ")
+    }
+
+    /// What the cycle read, for the log: "glucose 123, delta +2.0, IOB 1.25 U" (mg/dL; a missing number is left out).
+    /// A cycle Boost doses has no iAPS suggestion in the log, so this is the only place they are.
+    var readingsText: String? {
+        var items: [String] = []
+        if let glucose { items.append(String(format: "glucose %.0f", glucose)) }
+        if let delta { items.append(String(format: "delta %+.1f", delta)) }
+        if let iob { items.append(String(format: "IOB %.2f U", iob)) }
+        return items.isEmpty ? nil : items.joined(separator: ", ")
     }
 
     static func round(_ x: Double, _ digits: Int) -> Double {

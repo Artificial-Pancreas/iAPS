@@ -1,3 +1,4 @@
+import BoostIAPS
 import Foundation
 import Swinject
 
@@ -19,6 +20,7 @@ final class Database: Sendable {
         static let uploadOverridePresetsPath = "/api/v1/upload/override-presets"
         static let uploadContactTrickPath = "/api/v1/upload/contact-trick"
         static let uploadAISettingsPath = "/api/v1/upload/ai-settings"
+        static let uploadBoostSettingsPath = "/api/v1/upload/boost-settings"
         static let versionPath = "/api/v1/version_check"
         static let accountTokenPath = "/api/v1/account/token"
         static let accountLinkPath = "/api/v1/account/link"
@@ -438,6 +440,24 @@ extension Database {
         try await sendPostRequest(
             Config.uploadAISettingsPath,
             payload: AISettingsDatabasePayload(
+                settings: settings,
+                enteredBy: userToken.getIdentifier(),
+                profile: profile
+            )
+        )
+    }
+
+    private struct BoostSettingsPayload: Encodable {
+        var report = "boostSettings"
+        let settings: BoostSettings
+        let enteredBy: String
+        let profile: String?
+    }
+
+    func uploadBoostSettings(settings: BoostSettings, profile: String?) async throws {
+        try await sendPostRequest(
+            Config.uploadBoostSettingsPath,
+            payload: BoostSettingsPayload(
                 settings: settings,
                 enteredBy: userToken.getIdentifier(),
                 profile: profile
