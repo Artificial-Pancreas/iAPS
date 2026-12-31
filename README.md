@@ -46,6 +46,12 @@ For instructions on how to build iAPS directly within GitHub, refer to these res
   * **iAPS-Specific Instructions:** [https://github.com/Artificial-Pancreas/iAPS/blob/main/fastlane/testflight.md](https://github.com/Artificial-Pancreas/iAPS/blob/main/fastlane/testflight.md)
   * **General GitHub Actions Overview:** [https://loopkit.github.io/loopdocs/gh-actions/gh-overview/](https://loopkit.github.io/loopdocs/gh-actions/gh-overview/)
 
+### Build Without Xcode (Xcode Cloud)
+
+Apple can build iAPS from your fork and send it to TestFlight, without GitHub's Macs. A Mac is needed once, for the setup.
+
+  * **Instructions:** [https://github.com/Artificial-Pancreas/iAPS/blob/dev/ci_scripts/README.md](https://github.com/Artificial-Pancreas/iAPS/blob/dev/ci_scripts/README.md)
+
 #### Apple Watch Series 3
 
 GitHub builds use Xcode 27, which can no longer produce a watch app for watchOS 8, the last version the Apple Watch Series 3 supports. The phone app is unaffected, but the watch app will not install on a Series 3.
