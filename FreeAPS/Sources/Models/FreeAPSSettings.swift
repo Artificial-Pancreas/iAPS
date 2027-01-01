@@ -169,6 +169,7 @@ struct FreeAPSSettings: JSON, Equatable {
     }
 
     var dontHideButtons: Bool = false
+    var askPodSite: Bool = true
 
     var isNighttime: Bool {
         guard nightTime.enabled else { return false }
@@ -797,6 +798,10 @@ extension FreeAPSSettings: Decodable {
 
         if let dontHideButtons = try? container.decode(Bool.self, forKey: .dontHideButtons) {
             settings.dontHideButtons = dontHideButtons
+        }
+
+        if let askPodSite = try? container.decode(Bool.self, forKey: .askPodSite) {
+            settings.askPodSite = askPodSite
         }
 
         if let nightTime = try? container.decode(NightTimeConfiguration.self, forKey: .nightTime) {
