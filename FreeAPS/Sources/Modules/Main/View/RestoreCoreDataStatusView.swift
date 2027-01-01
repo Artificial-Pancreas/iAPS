@@ -236,8 +236,10 @@ extension RestoreCoreDataStatusView {
             let context = CoreDataStack.shared.persistentContainer.viewContext
             var saved = 0
             context.performAndWait {
+                var restored: [OverridePresets] = []
                 for p in presets {
                     let o = OverridePresets(context: context)
+                    restored.append(o)
                     o.advancedSettings = p.advancedSettings
                     o.cr = p.cr
                     o.date = p.date
@@ -259,7 +261,6 @@ extension RestoreCoreDataStatusView {
                     o.start = p.start as NSDecimalNumber
                     o.target = p.target as NSDecimalNumber
                     o.uamMinutes = p.uamMinutes as NSDecimalNumber
-                    o.succeeding = p.succeeding
 
                     // Absent from older backups; leave the entity defaults in place when so.
                     if let v = p.endWIthNewCarbs { o.endWIthNewCarbs = v }
@@ -275,8 +276,10 @@ extension RestoreCoreDataStatusView {
                     if let backedUp = p.autoISF, !p.id.isEmpty {
                         saveAutoISF(backedUp.asSettings(id: p.id), context: context)
                     }
-                    // Do we have a configured consecutive overrride preset available?
-                    o.succeeding = presets.contains { $0.id == p.succeeding } ? p.succeeding : nil
+                }
+                // Resolve only after all presets exist, including forward references.
+                for (row, payload) in zip(restored, presets) {
+                    row.succeedingPreset = restored.first { $0.id == payload.succeeding }
                 }
                 do {
                     try context.save()
