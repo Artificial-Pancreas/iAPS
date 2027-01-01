@@ -157,8 +157,12 @@ extension Bolus {
         }
 
         func calculateInsulin() -> Decimal {
-            // The actual glucose threshold
-            threshold = max(target - 0.5 * (target - 40 * conversion), threshold * conversion)
+            // The actual glucose threshold. Always derived from the stored setting (mg/dL): converting the
+            // previous result again would shrink it on every recalculation when the display unit is mmol/L.
+            threshold = max(
+                target - 0.5 * (target - 40 * conversion),
+                settingsManager.preferences.threshold_setting * conversion
+            )
             // Use either the eventual glucose prediction or just the Swift code
             if eventualBG {
                 if evBG > target {
