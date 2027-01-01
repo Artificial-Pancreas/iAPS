@@ -88,6 +88,7 @@ enum DataMigrationPlan {
     ///   its records look like a newer build's: a downgrade warning).
     /// - Every migration MUST be safe to run twice (see `DataMigration.run`).
     /// - Description and downgrade info are localized (`NSLocalizedString`) and written for the user.
+    /// - A new version of the Core Data model gets its entry in `CoreDataModelVersion.dataMigration`, not here.
     var builtInRegistry: [DataMigration] {
         [
             // iAPS 5.7.1: resistanceLowersTarget renamed to resistance_lowers_target in preferences json
@@ -104,6 +105,8 @@ enum DataMigrationPlan {
                 run: { [self] in try await migratePreferencesResistanceKey() }
             )
         ]
+            // the Core Data store's model versions: the start opens the store again after the migrations (a no-op then)
+            + CoreDataModelVersion.dataMigrations
     }
 
     /// The records of a newer build's migrations, while the start waits for the user to acknowledge them

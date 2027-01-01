@@ -115,21 +115,24 @@ actor BaseOverrideManager: OverrideManager, LifetimeOwner, AppService {
     func updateOverridePreset(_ draft: OverridePresetsSnapshot) async {
         await serializer.run {
             await overrideStorage.updateOverridePreset(draft)
-            await syncProjectedSuccessor(changedPresets: [draft.id])
+            let active = await overrideStorage.fetchCurrentActiveOverride()
+            await syncProjectedSuccessor(of: active, changedPresets: [draft.id])
         }
     }
 
     func deleteOverridePresets(ids: [String]) async {
         await serializer.run {
+            // read before the deletion: deleting its successor preset clears the active override's link to it
+            let active = await overrideStorage.fetchCurrentActiveOverride()
             await overrideStorage.deleteOverridePresets(ids: ids)
-            await syncProjectedSuccessor(changedPresets: Set(ids))
+            await syncProjectedSuccessor(of: active, changedPresets: Set(ids))
         }
     }
 
     /// The projected successor entry in NS mirrors the preset: re-upload it (NS replaces the entry at the same
     /// created_at) or, when the preset is gone, delete it - the successor won't run.
-    private func syncProjectedSuccessor(changedPresets: Set<String>) async {
-        guard let active = await overrideStorage.fetchCurrentActiveOverride(),
+    private func syncProjectedSuccessor(of active: OverrideSnapshot?, changedPresets: Set<String>) async {
+        guard let active,
               let id = active.succeeding, changedPresets.contains(id),
               let start = active.succeedingStart
         else { return }

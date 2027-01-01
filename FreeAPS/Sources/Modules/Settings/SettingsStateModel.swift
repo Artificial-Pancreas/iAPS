@@ -16,8 +16,9 @@ extension Settings {
         @Setting(\.noCarbs) var noCarbs = false
         @Setting(\.allowOneMinuteLoop) var allowOneMinuteLoop = false
 
+        // not OverridePresets: the presets an older build finds after a downgrade, no longer used
         @Published var entities: [Cleared] = CoreDataStack.shared.persistentContainer.managedObjectModel.entities
-            .compactMap(\.name).map {
+            .compactMap(\.name).filter { $0 != "OverridePresets" }.map {
                 Cleared(entity: $0, deleted: false)
             }
 
@@ -133,7 +134,7 @@ extension Settings {
             Task {
                 await CoreDataStack.shared.deleteBatch(entity: entity)
 
-                if ["Override", "OverridePresets", "Auto_ISF"].contains(entity) {
+                if ["Override", "OverridePresetV2", "Auto_ISF"].contains(entity) {
                     appCoordinator.overridesDidChange()
                 }
             }
