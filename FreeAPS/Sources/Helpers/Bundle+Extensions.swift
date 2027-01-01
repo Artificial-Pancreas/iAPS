@@ -17,6 +17,35 @@ extension Bundle {
         branchFileValue("BRANCH")
     }
 
+    /// The commit of each git submodule (the device drivers, LoopKit, …) the build was made from,
+    /// as the build phase wrote it into branch.txt ("SUBMODULES = OmnipodKit:24825754,DanaKit:0163377d,…"),
+    /// e.g. ["OmnipodKit": "24825754", …]. The app version alone does not say which driver code is
+    /// running: a fork can be current on the app and months behind on a driver. Nil when the line is
+    /// missing (builds before this was captured, builds made without git).
+    var gitSubmodules: [String: String]? {
+        guard let raw = branchFileValue("SUBMODULES") else { return nil }
+        var commits = [String: String]()
+        for entry in raw.split(separator: ",") {
+            let parts = entry.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let name = parts[0].trimmingCharacters(in: .whitespaces)
+            let commit = parts[1].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !commit.isEmpty else { continue }
+            commits[name] = commit
+        }
+        return commits.isEmpty ? nil : commits
+    }
+
+    /// The submodules that were checked out at a different commit than the one the app's commit
+    /// pins (from "SUBMODULES_MODIFIED" in branch.txt). Nil when there are none.
+    var gitSubmodulesModified: [String]? {
+        guard let raw = branchFileValue("SUBMODULES_MODIFIED") else { return nil }
+        let names = raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return names.isEmpty ? nil : names
+    }
+
     /// When the running build was produced, from the BUILD_DATE the build phase writes into
     /// branch.txt. Older builds have no such key; for those the Info.plist modification time is
     /// used when it is plausible. TestFlight / App Store installs stamp bundle files with a
