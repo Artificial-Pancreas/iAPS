@@ -129,6 +129,12 @@ final class BaseDeviceDataManager: Injectable, DeviceDataManager {
 
     @Protected private var lastSavedPumpActivationDate: Date? = nil
 
+    // "CGM sensor state:" log line: the last state logged, so a line is written only on a change
+    private let cgmSensorStateLock = NSRecursiveLock()
+    private var cgmSensorStatePlugin: String?
+    private var cgmSensorReading: CGMSensorReading?
+    private var loggedCGMSensorState: CGMSensorState?
+
     // MARK: - CGM
 
     @PersistedProperty(key: "CGMManagerState") var rawCGMManager: CGMManager.RawValue?
@@ -858,15 +864,20 @@ extension BaseDeviceDataManager: CGMManagerDelegate {
         }
     }
 
-    func cgmManager(_: CGMManager, hasNew readingResult: CGMReadingResult) {
+    func cgmManager(_ manager: CGMManager, hasNew readingResult: CGMReadingResult) {
         dispatchPrecondition(condition: .onQueue(processQueue))
         // TODO: [loopkit] remove this debug log?
         debug(.deviceManager, "hasNew readingResult: \(readingResult)")
+        logCGMSensorStateIfChanged(manager, readingResult: readingResult)
         processCGMReadingResultAndLoop(readingResult: readingResult, forceRecommendLoop: false)
     }
 
-    func cgmManager(_: LoopKit.CGMManager, hasNew events: [PersistedCgmEvent]) {
+    func cgmManager(_ manager: LoopKit.CGMManager, hasNew events: [PersistedCgmEvent]) {
+        // G5/G6 report their events through their Share client manager: name the CGM in use
+        let current: CGMManager = self.cgmManager ?? manager
+        let source = KnownPlugins.cgmIdForStatistics(for: current) ?? current.pluginIdentifier
         for event in events {
+            logCGMEvent(event, source: source)
             if event.type == .sensorStart {
                 // libre manager emits sensorStart when it detects a new sensor
                 // the calibration service subscribes to this event to clear calibrations
@@ -888,12 +899,79 @@ extension BaseDeviceDataManager: CGMManagerDelegate {
         UUID().uuidString
     }
 
-    func cgmManager(_: CGMManager, didUpdate status: CGMManagerStatus) {
+    func cgmManager(_ manager: CGMManager, didUpdate status: CGMManagerStatus) {
         DispatchQueue.main.async {
             if self.cgmHasValidSensorSession != status.hasValidSensorSession {
                 self.cgmHasValidSensorSession = status.hasValidSensorSession
             }
         }
+        logCGMSensorStateIfChanged(manager, readingResult: nil)
+    }
+
+    /// One "CGM sensor state:" line when the sensor state changes: on a new token or driver detail, or a
+    /// new sensor start date. Evaluated on each reading result and status update the CGM already sends;
+    /// nothing is polled. The token set and the per-driver mapping are in `KnownPlugins.cgmSensorState`.
+    private func logCGMSensorStateIfChanged(_ manager: CGMManager, readingResult: CGMReadingResult?) {
+        cgmSensorStateLock.lock()
+        defer { cgmSensorStateLock.unlock() }
+
+        if cgmSensorStatePlugin != manager.pluginIdentifier {
+            cgmSensorStatePlugin = manager.pluginIdentifier
+            cgmSensorReading = nil
+            loggedCGMSensorState = nil
+        }
+        if let readingResult, let reading = KnownPlugins.cgmSensorReading(from: readingResult) {
+            cgmSensorReading = reading
+        }
+        guard let state = KnownPlugins.cgmSensorState(manager, lastReading: cgmSensorReading) else { return }
+
+        if let logged = loggedCGMSensorState, logged.token == state.token, logged.detail == state.detail {
+            // Libre start dates are recomputed from the sensor's minute counter on each reading, so they
+            // drift by a minute or so: only a jump of more than 30 minutes is a new sensor.
+            switch (logged.startedAt, state.startedAt) {
+            case (nil, nil):
+                return
+            case let (old?, new?) where abs(new.timeIntervalSince(old)) <= 30 * 60:
+                return
+            default:
+                break
+            }
+        }
+        loggedCGMSensorState = state
+
+        let started = state.startedAt.map { Self.lifecycleDateFormatter.string(from: $0) } ?? "unknown"
+        let age = state.startedAt.map { String(format: "%.1f h", Date().timeIntervalSince($0) / 3600) } ?? "unknown"
+        let source = KnownPlugins.cgmIdForStatistics(for: manager) ?? manager.pluginIdentifier
+        debug(
+            .deviceManager,
+            "CGM sensor state: \(state.token), source: \(source), sensor started: \(started), age: \(age), detail: \(state.detail)"
+        )
+    }
+
+    /// LoopKit CGM events (sensor start/end, sensor issue, calibration, transmitter start/end) were
+    /// only turned into a notification, never logged. One line per event, as the driver sends it.
+    private func logCGMEvent(_ event: PersistedCgmEvent, source: String) {
+        let hours: (TimeInterval?) -> String = { interval in
+            interval.map { String(format: "%.1f h", $0 / 3600) } ?? "unknown"
+        }
+        var fields = [
+            "CGM event: \(KnownPlugins.logToken(event.type.rawValue))",
+            "source: \(source)",
+            "date: \(Self.lifecycleDateFormatter.string(from: event.date))"
+        ]
+        if event.expectedLifetime != nil || event.warmupPeriod != nil {
+            fields.append("lifetime: \(hours(event.expectedLifetime))")
+            fields.append("warmup: \(hours(event.warmupPeriod))")
+        }
+        if let error = event.error {
+            fields.append("code: \(error.code.map { KnownPlugins.logToken($0) } ?? "none")")
+            fields.append("fatal: \(error.isFatal)")
+        }
+        if let calibration = event.calibration {
+            let mgdl = calibration.glucose.doubleValue(for: .milligramsPerDeciliter)
+            fields.append("calibration: \(String(format: "%.0f", mgdl)) mg/dL")
+        }
+        debug(.deviceManager, fields.joined(separator: ", "))
     }
 }
 
