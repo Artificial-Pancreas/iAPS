@@ -162,9 +162,15 @@ extension DataTable {
                     }
                 }.foregroundStyle(.gray)
 
-                if !state.treatments.isEmpty {
-                    ForEach(state.treatments) { item in
-                        treatmentView(item)
+                if state.overrideHistoryUnavailable {
+                    Text("Override history unavailable. Reopen History to retry.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !state.treatmentRows.isEmpty {
+                    ForEach(state.treatmentRows) { row in
+                        historyRow(row)
                     }
                 } else {
                     HStack {
@@ -367,6 +373,132 @@ extension DataTable {
             }
         }
 
+        private func historySymbol(_ item: Treatment) -> some View {
+            Image(systemName: item.type.symbolName)
+                .symbolRenderingMode(.hierarchical)
+                .fontWeight(.medium)
+                .foregroundStyle(item.color)
+                .frame(width: HistoryLayout.iconWidth)
+                .accessibilityHidden(true)
+        }
+
+        private enum HistoryLayout {
+            static let iconWidth: CGFloat = 18
+            static let spacing: CGFloat = 8
+            static let rowInsets = EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
+            static let detailPadding: CGFloat = 2
+        }
+
+        private func historyTime(_ row: TreatmentRow) -> String {
+            let item = row.item
+            let clock = dateFormatter
+            let calendar = Calendar.current
+            if item.type.isOverride, !calendar.isDateInToday(item.date) {
+                clock.dateStyle = .short
+            }
+            if row.active {
+                return String(format: NSLocalizedString("Since %@", comment: "Override start time"), clock.string(from: item.date))
+            }
+            guard item.type == .overrideEnded, item.creationDate < item.date else {
+                return clock.string(from: item.date)
+            }
+            let formatter = DateIntervalFormatter()
+            formatter.locale = clock.locale
+            formatter.timeZone = clock.timeZone
+            formatter.dateStyle = calendar.isDateInToday(item.creationDate) && calendar.isDateInToday(item.date) ? .none : .short
+            formatter.timeStyle = .short
+            return formatter.string(from: item.creationDate, to: item.date)
+        }
+
+        private func historyRow(_ row: TreatmentRow) -> some View {
+            let item = row.item
+            return Group {
+                if item.type.isOverride || item.type == .tempTarget {
+                    readOnlyTreatmentView(row)
+                } else {
+                    treatmentView(item)
+                }
+            }
+            .padding(.leading, row.isChild ? HistoryLayout.iconWidth + HistoryLayout.spacing : 0)
+            .accessibilityHint(overrideHint(row.guide))
+            .listRowInsets(row.guide == .none ? nil : HistoryLayout.rowInsets)
+            .listRowBackground(row.guide == .none ? nil : overrideGuide(row))
+        }
+
+        private func overrideHint(_ guide: TreatmentRow.Guide) -> Text {
+            guard case let .child(name, _) = guide else { return Text("") }
+            guard let name else { return Text("During Override") }
+            return Text(String(format: NSLocalizedString("During Override: %@", comment: "History row context"), name))
+        }
+
+        // Match the actual icon's width and height. The full row background
+        // spans list insets, so the guide stays continuous across variable-height rows.
+        private func overrideGuide(_ row: TreatmentRow) -> some View {
+            let insets = HistoryLayout.rowInsets
+            let last: Bool
+            if case .child(_, true) = row.guide { last = true } else { last = false }
+            return Color(uiColor: .secondarySystemGroupedBackground)
+                .overlay(alignment: .leading) {
+                    VStack(spacing: 4) {
+                        if row.guide == .heading {
+                            historySymbol(row.item)
+                                .hidden()
+                                .padding(.top, insets.top + HistoryLayout.detailPadding)
+                        }
+                        Rectangle()
+                            .fill(Color(uiColor: .separator))
+                            .frame(width: 1)
+                    }
+                    .frame(width: HistoryLayout.iconWidth)
+                    .padding(.leading, insets.leading)
+                    .padding(.bottom, last ? insets.bottom : 0)
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
+
+        private func readOnlyTreatmentView(_ row: TreatmentRow) -> some View {
+            let item = row.item
+            let details = [item.amountText, item.durationText ?? ""]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            let time = historyTime(row)
+            return HStack(alignment: .top, spacing: HistoryLayout.spacing) {
+                historySymbol(item)
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(row.title).fixedSize()
+                            Spacer(minLength: 6)
+                            Text(time).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title)
+                            Text(time).font(.subheadline)
+                        }
+                    }
+                    if !details.isEmpty {
+                        Text(details)
+                            .foregroundStyle(.secondary)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let recorded = row.recordedEnd, recorded > item.date,
+                       !Calendar.current.isDate(recorded, equalTo: item.date, toGranularity: .minute)
+                    {
+                        let clock = dateFormatter
+                        Text(String(
+                            format: NSLocalizedString("Stop recorded at %@", comment: "Late override stop"),
+                            clock.string(from: recorded)
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, HistoryLayout.detailPadding)
+        }
+
         @ViewBuilder private func treatmentView(_ item: Treatment) -> some View {
             VStack {
                 if item.type == .carbs, let meal = filtered(id: item.id) {
@@ -491,11 +623,7 @@ extension DataTable {
                     }
                 } else {
                     HStack {
-                        if item.type == .bolus {
-                            Image(systemName: "circle.fill").foregroundStyle(item.color)
-                        } else {
-                            Image(systemName: "circle.fill").foregroundStyle(item.color)
-                        }
+                        Image(systemName: item.type.symbolName).foregroundStyle(item.color)
                         Text((item.isSMB ?? false) ? "SMB" : item.type.name)
                         Text(item.amountText).foregroundColor(.secondary)
 
