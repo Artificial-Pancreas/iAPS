@@ -467,6 +467,12 @@ Enact a temp Basal or a temp target */
 /*  */
 "Incomplete pump setup" = "Incomplete pump setup";
 
+/* Button to add a pump. %@ is the pump model name. */
+"Add %@" = "Add %@";
+
+/* Button to acknowledge all pump alerts. */
+"Acknowledge all alerts" = "Acknowledge all alerts";
+
 /*  */
 "The previous setup for %@ did not finish fully/correctly. Remove it and restart iAPS before adding your pump again (otherwise your RileyLink device may not show up in the device list)." = "The previous setup for %@ did not finish fully/correctly. Remove it and restart iAPS before adding your pump again (otherwise your RileyLink device may not show up in the device list).";
 

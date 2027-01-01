@@ -75,7 +75,7 @@ extension PumpConfig {
                         Section {
                             ForEach(state.deviceManager.availablePumpManagers, id: \.identifier) { pump in
                                 VStack(alignment: .leading) {
-                                    Button("Add " + pump.localizedTitle) {
+                                    Button("Add \(pump.localizedTitle)") {
                                         state.setupPump(pump.identifier)
                                     }
                                 }

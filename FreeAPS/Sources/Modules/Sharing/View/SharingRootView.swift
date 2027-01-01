@@ -335,7 +335,8 @@ extension Sharing {
                 Text("Your recovery token")
             } footer: {
                 VStack(spacing: 6) {
-                    Text((copied && display) ? "Copied" : display ? "Long press to copy" : "")
+                    let copyStatus: LocalizedStringKey = copied ? "Copied" : "Long press to copy"
+                    (display ? Text(copyStatus) : Text(verbatim: ""))
                         .foregroundStyle((display && !copied) ? .blue : .secondary)
                     Text(
                         "Write this token down somewhere safe. It is the only way to restore your settings on a new phone."
