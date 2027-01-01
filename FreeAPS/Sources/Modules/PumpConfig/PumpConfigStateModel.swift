@@ -11,7 +11,8 @@ extension PumpConfig {
         @Published private(set) var pumpIdentifierToSetUp: String? = nil
         @Published private(set) var pumpManagerStatus: PumpManagerStatus? = nil
 
-        private(set) var initialSettings: PumpInitialSettings = .default
+        /// nil: there is no valid saved basal profile, a new pump can't be set up
+        @Published private(set) var initialSettings: PumpInitialSettings? = nil
         @Published var alertNotAck: Bool = false
 
         override func subscribe() {
@@ -26,19 +27,32 @@ extension PumpConfig {
                 .assign(to: \.pumpManagerStatus, on: self)
                 .store(in: &lifetime)
 
-            let basalSchedule = BasalRateSchedule(
-                dailyItems: provider.basalProfile().map {
-                    RepeatingScheduleValue(startTime: $0.minutes.minutes.timeInterval, value: Double($0.rate))
-                }
-            )
+            loadInitialSettings()
+        }
+
+        func loadInitialSettings() {
+            guard let basalSchedule = provider.initialBasalSchedule() else {
+                initialSettings = nil
+                return
+            }
 
             let pumpSettings = provider.pumpSettings()
 
             initialSettings = PumpInitialSettings(
                 maxBolusUnits: Double(pumpSettings.maxBolus),
                 maxBasalRateUnitsPerHour: Double(pumpSettings.maxBasal),
-                basalSchedule: basalSchedule!
+                basalSchedule: basalSchedule
             )
+        }
+
+        /// Sets up a new pump with the settings as they are now, not as they were when the screen opened.
+        func addPump(_ identifier: String) {
+            loadInitialSettings()
+            guard initialSettings != nil else {
+                debug(.deviceManager, "Pump setup blocked: no valid saved basal profile")
+                return
+            }
+            setupPump(identifier)
         }
 
         func setupPump(_ identifier: String?) {

@@ -72,17 +72,36 @@ extension PumpConfig {
                             }
                         }
                     } else {
+                        if state.initialSettings == nil {
+                            Section {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("No saved basal profile")
+                                        .font(.headline)
+                                        .foregroundColor(.orange)
+                                    Text(
+                                        "iAPS programs your basal profile into a new pump. No valid profile is saved, so a pump can't be added yet. Check your basal rates and save them first."
+                                    )
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                                }
+                                Text("Basal Profile")
+                                    .navigationLink(to: .basalProfileEditor(saveNewConcentration: false), from: self)
+                            }
+                        }
                         Section {
                             ForEach(state.deviceManager.availablePumpManagers, id: \.identifier) { pump in
                                 VStack(alignment: .leading) {
                                     Button("Add " + pump.localizedTitle) {
-                                        state.setupPump(pump.identifier)
+                                        state.addPump(pump.identifier)
                                     }
+                                    .disabled(state.initialSettings == nil)
                                 }
                             }
                         }
                     }
                 }
+                // also on the way back from the basal editor
+                .onAppear { state.loadInitialSettings() }
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .navigationTitle("Pump config")
                 .navigationBarTitleDisplayMode(.inline)
@@ -94,10 +113,10 @@ extension PumpConfig {
                                 deviceManager: state.deviceManager,
                                 completionDelegate: state
                             )
-                        } else {
+                        } else if let initialSettings = state.initialSettings {
                             PumpSetupView(
                                 pumpIdentifier: pumpIdentifier,
-                                pumpInitialSettings: state.initialSettings,
+                                pumpInitialSettings: initialSettings,
                                 deviceManager: state.deviceManager,
                                 completionDelegate: state
                             )

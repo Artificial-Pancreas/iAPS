@@ -176,6 +176,18 @@ extension BasalProfileEditor {
                         }
                         .disabled(state.syncInProgress || state.items.isEmpty)
                     }
+                } footer: {
+                    if let saveError = state.saveError {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Couldn't save to pump. Try again when pump isn't busy bolusing.").bold()
+                            Text("This schedule is not active. iAPS keeps using the last saved one.")
+                            Text(saveError)
+                        }
+                        .textCase(nil)
+                        .foregroundStyle(.red)
+                    } else if state.saved {
+                        Text("Saved").textCase(nil)
+                    }
                 }
             }
         }
@@ -275,6 +287,7 @@ extension BasalProfileEditor {
                 } catch {
                     debug(.apsManager, "Insulin Concentration setting couldn't be saved to CoreData. Error: " + "\(error)")
                 }
+                self.state.updateRates(concentration: Double(set))
                 self.state.save()
             }
         }

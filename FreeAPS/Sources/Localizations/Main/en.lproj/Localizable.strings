@@ -521,6 +521,15 @@ Enact a temp Basal or a temp target */
 /* Insulin Concentration View */
 "Saved" = "Saved";
 
+/* Basal Profile View: saving to the pump failed */
+"This schedule is not active. iAPS keeps using the last saved one." = "This schedule is not active. iAPS keeps using the last saved one.";
+
+/* Pump setup is blocked, title */
+"No saved basal profile" = "No saved basal profile";
+
+/* Pump setup is blocked, message */
+"iAPS programs your basal profile into a new pump. No valid profile is saved, so a pump can't be added yet. Check your basal rates and save them first." = "iAPS programs your basal profile into a new pump. No valid profile is saved, so a pump can't be added yet. Check your basal rates and save them first.";
+
 /* Label inusulin concentration, units per ml */
 "U100" = "U100";
 

@@ -69,14 +69,7 @@ extension AutotuneConfig {
 
                     // Round
                     if var tuned = self.autotune {
-                        let basal = tuned.basalProfile.map { basal in
-                            BasalProfileEntry(
-                                start: basal.start,
-                                minutes: basal.minutes,
-                                rate: basal.rate.roundBolusIncrements(increment: self.increment)
-                            )
-                        }
-                        tuned.basalProfile = basal
+                        tuned.basalProfile = self.roundedBasals(tuned.basalProfile)
                         self.autotune = tuned
                     }
 
@@ -90,6 +83,22 @@ extension AutotuneConfig {
                 }.store(in: &lifetime)
         }
 
+        /// With a pump: the nearest rates it can deliver at the current insulin concentration.
+        /// Without one: the increment setting, as before.
+        private func roundedBasals(_ basals: [BasalProfileEntry]) -> [BasalProfileEntry] {
+            let concentration = CoreDataStorage().insulinConcentration().concentration
+            if let pump = deviceManager.pumpManager, pump.supportedBasalRates.isNotEmpty, concentration > 0 {
+                return basals.roundedForPump(supportedBasalRates: pump.supportedBasalRates, concentration: concentration)
+            }
+            return basals.map {
+                BasalProfileEntry(
+                    start: $0.start,
+                    minutes: $0.minutes,
+                    rate: $0.rate.roundBolusIncrements(increment: increment)
+                )
+            }
+        }
+
         func delete() {
             provider.deleteAutotune()
             autotune = nil
@@ -100,21 +109,21 @@ extension AutotuneConfig {
 
         func replace() {
             if let autotunedBasals = autotune {
-                let basals = autotunedBasals.basalProfile
-                    .map { basal -> BasalProfileEntry in
-                        BasalProfileEntry(
-                            start: String(basal.start.prefix(5)),
-                            minutes: basal.minutes,
-                            rate: basal.rate.roundBolusIncrements(increment: increment)
-                        )
-                    }
+                let basals = roundedBasals(autotunedBasals.basalProfile)
+                    .map { BasalProfileEntry(start: String($0.start.prefix(5)), minutes: $0.minutes, rate: $0.rate) }
                 guard let pump = deviceManager.pumpManager else {
                     storage.save(basals, as: OpenAPS.Settings.basalProfile)
                     debug(.service, "Basals have been replaced with Autotuned Basals by user.")
                     return
                 }
+                // The pump delivers volume, so rates are scaled by the insulin concentration, as in the basal editor.
+                let concentration = CoreDataStorage().insulinConcentration().concentration
+                guard concentration > 0 else {
+                    debug(.service, "Basals couldn't be saved to pump: invalid insulin concentration")
+                    return
+                }
                 let syncValues = basals.map {
-                    RepeatingScheduleValue(startTime: TimeInterval($0.minutes * 60), value: Double($0.rate))
+                    RepeatingScheduleValue(startTime: TimeInterval($0.minutes * 60), value: Double($0.rate) / concentration)
                 }
                 pump.syncBasalRateSchedule(items: syncValues) { result in
                     switch result {

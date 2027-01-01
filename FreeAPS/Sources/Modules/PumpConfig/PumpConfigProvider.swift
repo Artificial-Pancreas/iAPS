@@ -1,4 +1,5 @@
 import Combine
+import LoopKit
 import LoopKitUI
 import RileyLinkBLEKit
 
@@ -6,9 +7,12 @@ extension PumpConfig {
     final class Provider: BaseProvider, PumpConfigProvider {
         @Injected() var apsManager: APSManager!
 
-        func basalProfile() -> [BasalProfileEntry] {
-            storage.retrieve(OpenAPS.Settings.pumpProfile, as: Autotune.self)?.basalProfile
-                ?? [BasalProfileEntry(start: "00:00", minutes: 0, rate: 1)]
+        /// From the profile the basal editor saves, not the generated `pumpProfile`, which can be missing or out of date.
+        func initialBasalSchedule() -> BasalRateSchedule? {
+            PumpConfig.initialBasalSchedule(
+                from: storage.retrieve(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self),
+                concentration: CoreDataStorage().insulinConcentration().concentration
+            )
         }
 
         func pumpSettings() -> PumpSettings {
