@@ -18,10 +18,27 @@ import Swinject
 //    from = xDrip;
 
 final class AppGroupSource {
-    private(set) var latestReadingFrom: AppGroupSourceType?
-    private(set) var latestReadingFromOther: String?
-    private(set) var latestReadingDate: Date?
-    private(set) var deviceAddress: String?
+    /// What the settings screen and the device manager read, from other threads than the one that fetches.
+    /// Only a fetch writes it, and fetches run one at a time, so a lock around the whole value is enough.
+    private struct Status {
+        var latestReadingFrom: AppGroupSourceType?
+        var latestReadingFromOther: String?
+        var latestReadingDate: Date?
+        var deviceAddress: String?
+    }
+
+    private let status = Locked(Status())
+
+    private func updateStatus(_ change: (inout Status) -> Void) {
+        var current = status.value
+        change(&current)
+        status.value = current
+    }
+
+    var latestReadingFrom: AppGroupSourceType? { status.value.latestReadingFrom }
+    var latestReadingFromOther: String? { status.value.latestReadingFromOther }
+    var latestReadingDate: Date? { status.value.latestReadingDate }
+    var deviceAddress: String? { status.value.deviceAddress }
 
     private var _heartBeatDelegate: AppGroupCGMHeartBeatDelegate?
 
@@ -59,10 +76,11 @@ final class AppGroupSource {
         previouslySeenSharedData = sharedData
 
         // make sure HeartBeatManager is setup, it will be firing our timer on BT activity
-        deviceAddress = HeartBeatManager.shared.checkCGMBluetoothTransmitter(
+        let address = HeartBeatManager.shared.checkCGMBluetoothTransmitter(
             sharedUserDefaults: sharedDefaults,
             heartbeat: _heartBeatDelegate
         )
+        updateStatus { $0.deviceAddress = address }
         let decoded = try? JSONSerialization.jsonObject(with: sharedData, options: [])
         guard let sgvs = decoded as? [AnyObject] else {
             return .noData
@@ -71,17 +89,18 @@ final class AppGroupSource {
         guard let first = sgvs.first,
               let firstFrom = first["from"] as? String
         else {
-            latestReadingFrom = nil
-            latestReadingFromOther = nil
+            updateStatus {
+                $0.latestReadingFrom = nil
+                $0.latestReadingFromOther = nil
+            }
             return .noData
         }
 
         // keep track of the app we're reading from
-        latestReadingFrom = .parseFromValue(firstFrom)
-        if latestReadingFrom == nil {
-            latestReadingFromOther = firstFrom
-        } else {
-            latestReadingFromOther = nil
+        let readingFrom = AppGroupSourceType.parseFromValue(firstFrom)
+        updateStatus {
+            $0.latestReadingFrom = readingFrom
+            $0.latestReadingFromOther = readingFrom == nil ? firstFrom : nil
         }
 
         var results: [NewGlucoseSample] = []
@@ -121,7 +140,8 @@ final class AppGroupSource {
                 )
             )
         }
-        latestReadingDate = results.map(\.date).max()
+        let newestDate = results.map(\.date).max()
+        updateStatus { $0.latestReadingDate = newestDate }
         return results.isEmpty ? .noData : .newData(results)
     }
 
