@@ -46,6 +46,7 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
     private let processQueue = DispatchQueue(label: "BaseNetworkManager.processQueue")
     private var ping: TimeInterval?
 
+    // Only touched on processQueue: Set<AnyCancellable> is not thread-safe.
     private var lifetime = Lifetime()
 
     // Pending log upload — set when upload fails or network is unavailable at rotation time.
@@ -145,25 +146,27 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
     }
 
     private func performLogUpload(logData: Data, dateString: String, appId: String) {
-        let nightscout = NightscoutAPI(url: IAPSconfig.statURL)
-        nightscout.uploadLog(logData, logDate: dateString, appId: appId)
-            .retry(2)
-            .sink(
-                receiveCompletion: { [weak self] completion in
-                    if case let .failure(error) = completion {
-                        debug(
-                            .nightscout,
-                            "Log upload failed for \(dateString) (will retry on next network reconnect): \(error.localizedDescription)"
-                        )
-                        self?.savePendingUpload(date: dateString, data: logData)
+        processQueue.async {
+            let nightscout = NightscoutAPI(url: IAPSconfig.statURL)
+            nightscout.uploadLog(logData, logDate: dateString, appId: appId)
+                .retry(2)
+                .sink(
+                    receiveCompletion: { [weak self] completion in
+                        if case let .failure(error) = completion {
+                            debug(
+                                .nightscout,
+                                "Log upload failed for \(dateString) (will retry on next network reconnect): \(error.localizedDescription)"
+                            )
+                            self?.savePendingUpload(date: dateString, data: logData)
+                        }
+                    },
+                    receiveValue: { [weak self] _ in
+                        debug(.nightscout, "Log upload succeeded for \(dateString)")
+                        self?.clearPendingUpload()
                     }
-                },
-                receiveValue: { [weak self] _ in
-                    debug(.nightscout, "Log upload succeeded for \(dateString)")
-                    self?.clearPendingUpload()
-                }
-            )
-            .store(in: &lifetime)
+                )
+                .store(in: &self.lifetime)
+        }
     }
 
     private func retryPendingLogUpload() {
@@ -231,20 +234,22 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
             return
         }
 
-        let nightscout = NightscoutAPI(url: IAPSconfig.statURL)
-        nightscout.uploadLog(logData, logDate: dateString, appId: appId)
-            .retry(2)
-            .sink(
-                receiveCompletion: { completion in
-                    if case let .failure(error) = completion {
-                        debug(.nightscout, "Manual log upload failed: \(error.localizedDescription)")
+        processQueue.async {
+            let nightscout = NightscoutAPI(url: IAPSconfig.statURL)
+            nightscout.uploadLog(logData, logDate: dateString, appId: appId)
+                .retry(2)
+                .sink(
+                    receiveCompletion: { completion in
+                        if case let .failure(error) = completion {
+                            debug(.nightscout, "Manual log upload failed: \(error.localizedDescription)")
+                        }
+                    },
+                    receiveValue: { _ in
+                        debug(.nightscout, "Manual log upload succeeded for \(dateString)")
                     }
-                },
-                receiveValue: { _ in
-                    debug(.nightscout, "Manual log upload succeeded for \(dateString)")
-                }
-            )
-            .store(in: &lifetime)
+                )
+                .store(in: &self.lifetime)
+        }
     }
 
     private func saveToCoreData(_ name: String) {
@@ -382,43 +387,47 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
         healthkitManager.deleteCarbs(date: date)
         carbsStorage.deleteCarbsAndFPUs(at: date)
 
-        nightscout.deleteCarbs(date)
-            .collect()
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    debug(.nightscout, "Carbs with date \(date) deleted from NS.")
-                case let .failure(error):
-                    info(
-                        .nightscout,
-                        "Deletion of carbs in NightScout not done \n \(error.localizedDescription)",
-                        type: MessageType.warning
-                    )
-                }
-            } receiveValue: { _ in }
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.deleteCarbs(date)
+                .collect()
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        debug(.nightscout, "Carbs with date \(date) deleted from NS.")
+                    case let .failure(error):
+                        info(
+                            .nightscout,
+                            "Deletion of carbs in NightScout not done \n \(error.localizedDescription)",
+                            type: MessageType.warning
+                        )
+                    }
+                } receiveValue: { _ in }
+                .store(in: &self.lifetime)
+        }
     }
 
     func deleteAnnouncements() {
         guard let nightscout = nightscoutAPI, isUploadEnabled else {
             return
         }
-        nightscout.deleteAnnouncements()
-            .collect()
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    debug(.nightscout, "Annuncement(s) deleted from NS.")
+        processQueue.async {
+            nightscout.deleteAnnouncements()
+                .collect()
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        debug(.nightscout, "Annuncement(s) deleted from NS.")
 
-                case let .failure(error):
-                    info(
-                        .nightscout,
-                        "Deletion of Announcements not possible \(error.localizedDescription)",
-                        type: MessageType.warning
-                    )
-                }
-            } receiveValue: { _ in }
-            .store(in: &lifetime)
+                    case let .failure(error):
+                        info(
+                            .nightscout,
+                            "Deletion of Announcements not possible \(error.localizedDescription)",
+                            type: MessageType.warning
+                        )
+                    }
+                } receiveValue: { _ in }
+                .store(in: &self.lifetime)
+        }
     }
 
     func deleteInsulin(at date: Date) {
@@ -427,33 +436,37 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
             return
         }
 
-        nightscout.deleteInsulin(at: date)
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    self.pumpHistoryStorage.deleteInsulin(at: date)
-                    debug(.nightscout, "Insulin deleted from NS")
-                case let .failure(error):
-                    debug(.nightscout, error.localizedDescription)
-                }
-            } receiveValue: {}
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.deleteInsulin(at: date)
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        self.pumpHistoryStorage.deleteInsulin(at: date)
+                        debug(.nightscout, "Insulin deleted from NS")
+                    case let .failure(error):
+                        debug(.nightscout, error.localizedDescription)
+                    }
+                } receiveValue: {}
+                .store(in: &self.lifetime)
+        }
     }
 
     func deleteManualGlucose(at date: Date) {
         guard let nightscout = nightscoutAPI, isUploadEnabled else {
             return
         }
-        nightscout.deleteManualGlucose(at: date)
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    debug(.nightscout, "Manual Glucose entry deleted")
-                case let .failure(error):
-                    debug(.nightscout, error.localizedDescription)
-                }
-            } receiveValue: {}
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.deleteManualGlucose(at: date)
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        debug(.nightscout, "Manual Glucose entry deleted")
+                    case let .failure(error):
+                        debug(.nightscout, error.localizedDescription)
+                    }
+                } receiveValue: {}
+                .store(in: &self.lifetime)
+        }
     }
 
     func uploadStatistics(dailystat: Statistics) {
@@ -1221,18 +1234,20 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                         } else {
                             debug(.nightscout, "Old Override deleted in NS, date: \(date)")
                         }
-                        nightscout.uploadEcercises(exercise)
-                            .sink { completion in
-                                switch completion {
-                                case .finished:
-                                    debug(.nightscout, "Override Uploaded to NS, date: \(date)")
-                                case let .failure(error):
-                                    self.overrideStorage.addToNotUploaded(1)
-                                    self.notUploaded(overrides: exercise)
-                                    debug(.nightscout, "Upload of Override failed: " + error.localizedDescription)
-                                }
-                            } receiveValue: {}
-                            .store(in: &self.lifetime)
+                        self.processQueue.async {
+                            nightscout.uploadEcercises(exercise)
+                                .sink { completion in
+                                    switch completion {
+                                    case .finished:
+                                        debug(.nightscout, "Override Uploaded to NS, date: \(date)")
+                                    case let .failure(error):
+                                        self.overrideStorage.addToNotUploaded(1)
+                                        self.notUploaded(overrides: exercise)
+                                        debug(.nightscout, "Upload of Override failed: " + error.localizedDescription)
+                                    }
+                                } receiveValue: {}
+                                .store(in: &self.lifetime)
+                        }
                     case let .failure(error):
                         debug(.nightscout, "Deletion of Old Override failed: " + error.localizedDescription)
                         self.overrideStorage.addToNotUploaded(1)
@@ -1320,32 +1335,36 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
         guard let nightscout = nightscoutAPI, isUploadEnabled else {
             return
         }
-        nightscout.deleteNSoverride()
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    debug(.nightscout, "Override deleted in NS")
-                case let .failure(error):
-                    debug(.nightscout, "Override deletion in NS failed: " + error.localizedDescription)
-                }
-            } receiveValue: {}
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.deleteNSoverride()
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        debug(.nightscout, "Override deleted in NS")
+                    case let .failure(error):
+                        debug(.nightscout, "Override deletion in NS failed: " + error.localizedDescription)
+                    }
+                } receiveValue: {}
+                .store(in: &self.lifetime)
+        }
     }
 
     func deleteAllNSoverrrides() {
         guard let nightscout = nightscoutAPI, isUploadEnabled else {
             return
         }
-        nightscout.deleteAllNSoverrrides()
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    debug(.nightscout, "All Overrides deleted in NS")
-                case let .failure(error):
-                    debug(.nightscout, "Deletion of all overrides in NS failed: " + error.localizedDescription)
-                }
-            } receiveValue: {}
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.deleteAllNSoverrrides()
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        debug(.nightscout, "All Overrides deleted in NS")
+                    case let .failure(error):
+                        debug(.nightscout, "Deletion of all overrides in NS failed: " + error.localizedDescription)
+                    }
+                } receiveValue: {}
+                .store(in: &self.lifetime)
+        }
     }
 
     private func notUploaded(overrides: [NigtscoutExercise]) {
@@ -1452,31 +1471,35 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
         guard file.isNotEmpty else { return }
 
         let deleteLast = file[0] // To do: Not always needed, but try everytime for now...
-        nightscout.deleteOverride(at: deleteLast.createdAt)
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    self.removeFromNotUploaded()
-                    self.overrideStorage.addToNotUploaded(0)
-                    debug(.nightscout, "Last Override deleted from NS")
-                case let .failure(error):
-                    debug(.nightscout, "Last Override deleteion from NS failed! " + error.localizedDescription)
-                }
-            } receiveValue: {}
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.deleteOverride(at: deleteLast.createdAt)
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        self.removeFromNotUploaded()
+                        self.overrideStorage.addToNotUploaded(0)
+                        debug(.nightscout, "Last Override deleted from NS")
+                    case let .failure(error):
+                        debug(.nightscout, "Last Override deleteion from NS failed! " + error.localizedDescription)
+                    }
+                } receiveValue: {}
+                .store(in: &self.lifetime)
+        }
 
-        nightscout.uploadEcercises(file)
-            .sink { completion in
-                switch completion {
-                case .finished:
-                    self.removeFromNotUploaded()
-                    self.overrideStorage.addToNotUploaded(0)
-                    debug(.nightscout, "\(count) Override(s) from list of not uploaded now uploaded!")
-                case let .failure(error):
-                    debug(.nightscout, "Upload of Override from list of not uploaded failed: " + error.localizedDescription)
-                }
-            } receiveValue: {}
-            .store(in: &lifetime)
+        processQueue.async {
+            nightscout.uploadEcercises(file)
+                .sink { completion in
+                    switch completion {
+                    case .finished:
+                        self.removeFromNotUploaded()
+                        self.overrideStorage.addToNotUploaded(0)
+                        debug(.nightscout, "\(count) Override(s) from list of not uploaded now uploaded!")
+                    case let .failure(error):
+                        debug(.nightscout, "Upload of Override from list of not uploaded failed: " + error.localizedDescription)
+                    }
+                } receiveValue: {}
+                .store(in: &self.lifetime)
+        }
     }
 
     private func uploadTreatments(_ treatments: [NigtscoutTreatment], fileToSave: String) {
