@@ -4154,3 +4154,7 @@ Enact a temp Basal or a temp target */
 /* --- Settings → Fat and Protein: conversion on/off (the Add Carbs fields are a separate UI setting) --- */
 "Convert fat and protein into carb equivalents" = "Convert fat and protein into carb equivalents";
 "When off, fat and protein are still saved with the meal, but no future carb entries are created from them. Whether the Add Carbs screen shows the fat and protein fields is a separate setting under Settings → User Interface." = "When off, fat and protein are still saved with the meal, but no future carb entries are created from them. Whether the Add Carbs screen shows the fat and protein fields is a separate setting under Settings → User Interface.";
+
+/* --- Apple Health: opt-in logging of sleep and workouts (read only) --- */
+"Log sleep and workouts from Apple Health" = "Log sleep and workouts from Apple Health";
+"Read only. Sleep periods and workouts are written to the app log so that log analysis can tell them apart from settings problems. Read when the app is opened, because Health data is locked while the phone is locked." = "Read only. Sleep periods and workouts are written to the app log so that log analysis can tell them apart from settings problems. Read when the app is opened, because Health data is locked while the phone is locked.";

@@ -4,6 +4,7 @@ import HealthKit
 import LoopKit
 import LoopKitUI
 import Swinject
+import UIKit
 
 protocol HealthKitManager {
     /// Check all needed permissions
@@ -25,6 +26,8 @@ protocol HealthKitManager {
     func deleteCarbs(date: Date)
     /// delete insulin with syncID
     func deleteInsulin(syncID: String)
+    /// Requests READ access to sleep and workouts, for the opt-in "Log sleep and workouts" setting
+    func requestSleepAndWorkoutReadPermission(completion: ((Bool, Error?) -> Void)?)
 }
 
 final class BaseHealthKitManager: HealthKitManager, Injectable {
@@ -53,6 +56,8 @@ final class BaseHealthKitManager: HealthKitManager, Injectable {
 
     private let processQueue = DispatchQueue(label: "BaseHealthKitManager.processQueue")
     private var lifetime = Lifetime()
+    /// Only read and written on `processQueue`: a sleep/workout log run is in progress.
+    private var activityLogRunning = false
 
     var isAvailableOnCurrentDevice: Bool {
         HKHealthStore.isHealthDataAvailable()
@@ -75,6 +80,20 @@ final class BaseHealthKitManager: HealthKitManager, Injectable {
         broadcaster.register(CarbsObserver.self, observer: self)
         broadcaster.register(PumpHistoryObserver.self, observer: self)
         broadcaster.register(NewGlucoseObserver.self, observer: self)
+
+        // Opt-in sleep/workout logging. Health data is locked while the phone is locked, so it is
+        // read when the app comes to the foreground, not on a timer or in the background.
+        Foundation.NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                self?.logSleepAndWorkoutsIfNeeded()
+            }
+            .store(in: &lifetime)
+        // This service can be created after the launch's own didBecomeActive has been posted, so
+        // also check once now if the app is already in the foreground.
+        DispatchQueue.main.async { [weak self] in
+            guard UIApplication.shared.applicationState == .active else { return }
+            self?.logSleepAndWorkoutsIfNeeded()
+        }
 
         debug(.service, "HealthKitManager did create")
     }
@@ -432,6 +451,220 @@ final class BaseHealthKitManager: HealthKitManager, Injectable {
                     debug(.service, "\(int) insulin entries with ID: \(syncID) deleted from Health Store", printToConsole: true)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Sleep and workouts from Apple Health into the app log
+
+/// Opt-in (`logHealthSleepWorkouts`), read only. Sleep periods and workouts are written to the app
+/// log so that log analysis can tell an overnight rise or a post-exercise drop apart from a settings
+/// problem. Nothing is written to Health, nothing is stored besides three dates, nothing affects dosing.
+private enum ActivityLog {
+    static let lastRunKey = "BaseHealthKitManager.activityLog.lastRun"
+    static let lastSleepEndKey = "BaseHealthKitManager.activityLog.lastLoggedSleepEnd"
+    static let lastWorkoutEndKey = "BaseHealthKitManager.activityLog.lastLoggedWorkoutEnd"
+
+    /// At most one run per this interval
+    static let minimumInterval: TimeInterval = 30 * 60
+    /// Look-back when nothing has been logged yet
+    static let firstRunLookback: TimeInterval = 24 * 60 * 60
+    /// Never look back further than this, however old the high-water marks are
+    static let maximumLookback: TimeInterval = 72 * 60 * 60
+    /// Sleep is queried from this much before its high-water mark, so a period is assembled whole
+    static let sleepAssemblyMargin: TimeInterval = 12 * 60 * 60
+    /// Asleep intervals closer together than this belong to one sleep period
+    static let sleepMergeGap: TimeInterval = 30 * 60
+    /// A period that ended more recently than this may still be syncing from the watch
+    static let sleepSettleTime: TimeInterval = 60 * 60
+    /// Shorter periods (total asleep) are not logged
+    static let minimumAsleep: TimeInterval = 20 * 60
+
+    static let asleepValues: Set<Int> = [
+        HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+        HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+        HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+        HKCategoryValueSleepAnalysis.asleepREM.rawValue
+    ]
+
+    /// UTC ISO-8601 without fractional seconds, locale-free (parsed server-side)
+    static let dateFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+}
+
+extension BaseHealthKitManager {
+    func requestSleepAndWorkoutReadPermission(completion: ((Bool, Error?) -> Void)?) {
+        guard isAvailableOnCurrentDevice else {
+            completion?(false, HKError.notAvailableOnCurrentDevice)
+            return
+        }
+        // Read only. iOS never tells an app whether read access was granted: a denied read just
+        // returns no samples, so there is nothing to check afterwards.
+        let readTypes: Set<HKObjectType> = [HKCategoryType(.sleepAnalysis), HKObjectType.workoutType()]
+        healthKitStore.requestAuthorization(toShare: nil, read: readTypes) { ok, error in
+            completion?(ok, error)
+            // The user just turned the setting on, so the app is in the foreground: read now.
+            if ok {
+                self.logSleepAndWorkoutsIfNeeded()
+            }
+        }
+    }
+
+    /// Safe to call from any thread. All state of this feature lives on `processQueue`.
+    private func logSleepAndWorkoutsIfNeeded() {
+        processQueue.async {
+            guard self.settingsManager.settings.logHealthSleepWorkouts,
+                  HKHealthStore.isHealthDataAvailable(),
+                  !self.activityLogRunning
+            else { return }
+
+            let now = Date()
+            let defaults = UserDefaults.standard
+            if let lastRun = defaults.object(forKey: ActivityLog.lastRunKey) as? Date,
+               now.timeIntervalSince(lastRun) < ActivityLog.minimumInterval
+            {
+                return
+            }
+            self.activityLogRunning = true
+            defaults.set(now, forKey: ActivityLog.lastRunKey)
+
+            let oldestAllowed = now.addingTimeInterval(-ActivityLog.maximumLookback)
+            let firstRunStart = now.addingTimeInterval(-ActivityLog.firstRunLookback)
+            let sleepNotBefore = (defaults.object(forKey: ActivityLog.lastSleepEndKey) as? Date) ?? firstRunStart
+            let workoutNotBefore = max(
+                oldestAllowed,
+                (defaults.object(forKey: ActivityLog.lastWorkoutEndKey) as? Date) ?? firstRunStart
+            )
+            let sleepQueryStart = max(oldestAllowed, sleepNotBefore.addingTimeInterval(-ActivityLog.sleepAssemblyMargin))
+            let byStartDate = [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]
+
+            let workoutQuery = HKSampleQuery(
+                sampleType: HKObjectType.workoutType(),
+                predicate: HKQuery.predicateForSamples(withStart: workoutNotBefore, end: now, options: []),
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: byStartDate
+            ) { _, results, error in
+                self.processQueue.async {
+                    if let error = error {
+                        debug(.service, "Health activity log: workout query failed: \(error.localizedDescription)")
+                    }
+                    self.logWorkouts((results as? [HKWorkout]) ?? [], notBefore: workoutNotBefore)
+                    self.activityLogRunning = false
+                }
+            }
+
+            // Sleep first, then workouts: one query at a time, chained through the callbacks.
+            let sleepQuery = HKSampleQuery(
+                sampleType: HKCategoryType(.sleepAnalysis),
+                predicate: HKQuery.predicateForSamples(withStart: sleepQueryStart, end: now, options: []),
+                limit: HKObjectQueryNoLimit,
+                sortDescriptors: byStartDate
+            ) { _, results, error in
+                self.processQueue.async {
+                    if let error = error {
+                        debug(.service, "Health activity log: sleep query failed: \(error.localizedDescription)")
+                    }
+                    self.logSleep((results as? [HKCategorySample]) ?? [], notBefore: sleepNotBefore, now: now)
+                    self.healthKitStore.execute(workoutQuery)
+                }
+            }
+            self.healthKitStore.execute(sleepQuery)
+        }
+    }
+
+    /// Merges asleep samples into sleep periods and logs each finished period not logged before.
+    private func logSleep(_ samples: [HKCategorySample], notBefore: Date, now: Date) {
+        // Union of the asleep intervals first: iPhone and watch can both record the same night, and
+        // "asleep" minutes must not count an overlap twice.
+        var intervals: [(start: Date, end: Date)] = []
+        for sample in samples.sorted(by: { $0.startDate < $1.startDate })
+            where ActivityLog.asleepValues.contains(sample.value) && sample.endDate > sample.startDate
+        {
+            if let last = intervals.last, sample.startDate <= last.end {
+                if sample.endDate > last.end {
+                    intervals[intervals.count - 1].end = sample.endDate
+                }
+            } else {
+                intervals.append((start: sample.startDate, end: sample.endDate))
+            }
+        }
+
+        // Then intervals separated by less than the merge gap form one period.
+        var periods: [(start: Date, end: Date, asleep: TimeInterval)] = []
+        for interval in intervals {
+            let duration = interval.end.timeIntervalSince(interval.start)
+            if let last = periods.last, interval.start.timeIntervalSince(last.end) < ActivityLog.sleepMergeGap {
+                periods[periods.count - 1].end = interval.end
+                periods[periods.count - 1].asleep += duration
+            } else {
+                periods.append((start: interval.start, end: interval.end, asleep: duration))
+            }
+        }
+
+        let settledBefore = now.addingTimeInterval(-ActivityLog.sleepSettleTime)
+        var newMark: Date?
+        // Periods are disjoint and in start order, so also in end order.
+        for period in periods where period.end > notBefore && period.end <= settledBefore {
+            guard period.asleep >= ActivityLog.minimumAsleep else { continue }
+            let start = ActivityLog.dateFormatter.string(from: period.start)
+            let end = ActivityLog.dateFormatter.string(from: period.end)
+            debug(.service, "Health sleep: \(start) to \(end), asleep \(Int(period.asleep / 60)) min")
+            newMark = period.end
+        }
+        if let newMark = newMark {
+            UserDefaults.standard.set(newMark, forKey: ActivityLog.lastSleepEndKey)
+        }
+    }
+
+    /// Logs each workout that ended after the last logged one.
+    private func logWorkouts(_ workouts: [HKWorkout], notBefore: Date) {
+        var newMark: Date?
+        for workout in workouts.sorted(by: { $0.endDate < $1.endDate }) where workout.endDate > notBefore {
+            let kilocalories = workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
+                .sumQuantity()?
+                .doubleValue(for: .kilocalorie())
+            let energy = kilocalories.flatMap { $0.isFinite ? String(Int($0.rounded())) : nil } ?? "unknown"
+            let start = ActivityLog.dateFormatter.string(from: workout.startDate)
+            let end = ActivityLog.dateFormatter.string(from: workout.endDate)
+            let type = Self.workoutToken(workout.workoutActivityType)
+            debug(.service, "Health workout: \(start) to \(end), type: \(type), energy: \(energy)")
+            newMark = workout.endDate
+        }
+        if let newMark = newMark {
+            UserDefaults.standard.set(newMark, forKey: ActivityLog.lastWorkoutEndKey)
+        }
+    }
+
+    /// Stable, locale-free token for the log (parsed server-side). Do not rename existing tokens.
+    private static func workoutToken(_ type: HKWorkoutActivityType) -> String {
+        switch type {
+        case .running: return "running"
+        case .walking: return "walking"
+        case .cycling: return "cycling"
+        case .swimming: return "swimming"
+        case .hiking: return "hiking"
+        case .functionalStrengthTraining,
+             .traditionalStrengthTraining: return "strength_training"
+        case .highIntensityIntervalTraining: return "hiit"
+        case .yoga: return "yoga"
+        case .elliptical: return "elliptical"
+        case .rowing: return "rowing"
+        case .stairClimbing,
+             .stairs: return "stairs"
+        case .cardioDance,
+             .socialDance: return "dance"
+        case .soccer: return "soccer"
+        case .tennis: return "tennis"
+        case .basketball: return "basketball"
+        case .golf: return "golf"
+        case .crossCountrySkiing,
+             .downhillSkiing,
+             .snowboarding: return "skiing"
+        case .other: return "other"
+        default: return "other_\(type.rawValue)"
         }
     }
 }
