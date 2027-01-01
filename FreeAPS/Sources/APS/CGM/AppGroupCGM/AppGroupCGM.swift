@@ -74,8 +74,17 @@ public class AppGroupCGM: CGMManager {
         state.rawValue
     }
 
+    /// `AppGroupSource` and `HeartBeatManager` keep plain, unlocked state, and a fetch can be asked for by the
+    /// update timer, by the Bluetooth heartbeat (main queue) and by the device data manager (its own queue).
+    /// Every fetch therefore runs on `processQueue`, so that two of them never overlap.
     public func fetchNewDataIfNeeded(_ completion: @escaping (CGMReadingResult) -> Void) {
-        completion(appGroupSource.fetch())
+        processQueue.async { [weak self] in
+            guard let self = self else {
+                completion(.noData)
+                return
+            }
+            completion(self.appGroupSource.fetch())
+        }
     }
 
     public var debugDescription: String {
@@ -89,7 +98,12 @@ public class AppGroupCGM: CGMManager {
     private let updateTimer: DispatchTimer
 
     func deleted() {
-        appGroupSource.heartBeatDelegate = nil
+        // clearing the delegate disconnects the heartbeat transmitter: same queue as the fetches
+        // (the source is held strongly: the manager itself may be gone before the block runs)
+        let source = appGroupSource
+        processQueue.async {
+            source.heartBeatDelegate = nil
+        }
     }
 
     private func scheduleUpdateTimer() {
@@ -105,12 +119,15 @@ public class AppGroupCGM: CGMManager {
             }
         }
         updateTimer.resume()
-        updateTimer.fire()
+        fireUpdate()
     }
 }
 
 extension AppGroupCGM {
-    func fireUpdate() { updateTimer.fire() }
+    /// `DispatchTimer.fire()` runs the event handler on the calling thread, so hop to the timer's queue first.
+    func fireUpdate() {
+        processQueue.async { [weak self] in self?.updateTimer.fire() }
+    }
 }
 
 private final class HeartbeatRelay: AppGroupCGMHeartBeatDelegate, @unchecked Sendable {
