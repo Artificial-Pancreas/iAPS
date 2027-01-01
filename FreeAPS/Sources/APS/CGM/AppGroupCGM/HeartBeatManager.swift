@@ -15,6 +15,9 @@ class HeartBeatManager {
     /// - if nil then there's no heartbeat generated
     private var bluetoothTransmitter: BluetoothTransmitter?
 
+    /// the delegate the current bluetoothTransmitter reports to
+    private weak var heartbeatDelegate: AppGroupCGMHeartBeatDelegate?
+
     private var initialSetupDone = false
 
     /// to be used as singleton, no instanstation from outside allowed
@@ -34,8 +37,10 @@ class HeartBeatManager {
             UserDefaults.standard.cgmTransmitterDeviceAddress = nil
         }
 
+        // (re)create the transmitter when the address changed, or when it would report to another delegate
+        // than the one asking now. Otherwise keep the one we have: it is the heartbeat.
         if UserDefaults.standard.cgmTransmitterDeviceAddress != sharedUserDefaults
-            .string(forKey: keyForcgmTransmitterDeviceAddress)
+            .string(forKey: keyForcgmTransmitterDeviceAddress) || heartbeatDelegate !== heartbeat
         {
             // assign local copy of cgmTransmitterDeviceAddress to the value stored in sharedUserDefaults (possibly nil value)
             UserDefaults.standard.cgmTransmitterDeviceAddress = sharedUserDefaults
@@ -43,8 +48,7 @@ class HeartBeatManager {
 
             // assign new bluetoothTransmitter. If return value is nil, and if it was not nil before, and if it was currently connected then it will disconnect automatically, because there's no other reference to it, hence deinit will be called
             bluetoothTransmitter = setupBluetoothTransmitter(sharedData: sharedUserDefaults, heartbeat: heartbeat)
-        } else {
-            disconnectBluetoothTransmitter()
+            heartbeatDelegate = heartbeat
         }
         return bluetoothTransmitter?.deviceAddress
     }
@@ -53,6 +57,7 @@ class HeartBeatManager {
         bluetoothTransmitter?.disconnect()
         UserDefaults.standard.cgmTransmitterDeviceAddress = nil
         bluetoothTransmitter = nil
+        heartbeatDelegate = nil
     }
 
     private func setupBluetoothTransmitter(
