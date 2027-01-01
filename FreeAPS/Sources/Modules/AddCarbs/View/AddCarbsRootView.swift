@@ -240,6 +240,8 @@ extension AddCarbs {
 
                     if state.mealViewMicronutrients {
                         otherNutritionButton
+                    } else if state.mealViewNote {
+                        noteRow
                     }
 
                     timeRow
@@ -334,6 +336,20 @@ extension AddCarbs {
 
             case (true, true):
                 return String(format: NSLocalizedString("Fiber • %d", comment: "Fiber and micros count"), microCount)
+            }
+        }
+
+        // MARK: - Note Row
+
+        /// Only shown when the Other sheet is hidden, so the note is never editable in two places.
+        private var noteRow: some View {
+            HStack {
+                Text("Note")
+
+                Spacer()
+
+                TextField("Meal", text: $state.note)
+                    .multilineTextAlignment(.trailing)
             }
         }
 
