@@ -49,10 +49,15 @@ extension AutoISF {
                                         useGraphics: nil
                                     )
                                 }
-                        }.disabled(isPresented)
+                        }.disabled(isPresented || (state.boostEnabled && !state.autoisf))
                     }
 
                 } header: { Text("Experimental").foregroundStyle(.red) }
+                footer: {
+                    if state.boostEnabled {
+                        Text("Unavailable while Boost is enabled.")
+                    }
+                }
 
                 if state.autoisf {
                     Section {

@@ -16,6 +16,10 @@ protocol TempTargetsStorage: Sendable {
     /// Enacts the preset (with its HBT, if it is a % preset). Returns the enacted temp target, nil if there is no such preset.
     @discardableResult func enactPreset(id: String) async -> TempTarget?
     func cancelTempTarget() async
+    /// Enacts `target` only while no temp target is running, in one step; false when one is.
+    func enactUnlessRunning(_ target: TempTarget) async -> Bool
+    /// Cancels the running temp target only when it started at `start` (to the second), in one step; false otherwise.
+    func cancelTempTarget(startedAt start: Date) async -> Bool
     /// Adds a preset, `hbt` != nil makes it a % preset.
     func storePreset(_ preset: TempTarget, hbt: Double?) async
     func removePreset(id: String) async
@@ -132,6 +136,30 @@ actor BaseTempTargetsStorage: TempTargetsStorage, AppService {
             let hbt = await coreDataStorage.fetchTempTargetHBTPreset(id: id)?.hbt
             await enact(preset, hbt: hbt)
             return preset
+        }
+    }
+
+    func enactUnlessRunning(_ target: TempTarget) async -> Bool {
+        await serializer.run {
+            guard await current() == nil else { return false }
+            await enact(target, hbt: nil)
+            return true
+        }
+    }
+
+    func cancelTempTarget(startedAt start: Date) async -> Bool {
+        await serializer.run {
+            guard let running = await current(), abs(running.createdAt.timeIntervalSince(start)) < 1 else { return false }
+            let cancel = TempTarget.cancel(at: Date())
+            await coreDataStorage.saveTempTargetHBT(
+                id: cancel.id,
+                active: false,
+                hbt: nil,
+                duration: 0,
+                startDate: cancel.createdAt
+            )
+            await storeTempTargets([cancel], isPresets: false)
+            return true
         }
     }
 

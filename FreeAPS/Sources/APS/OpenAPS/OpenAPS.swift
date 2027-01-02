@@ -1,3 +1,4 @@
+import BoostIAPS
 import CoreData
 import Foundation
 import JavaScriptCore
@@ -10,6 +11,7 @@ actor OpenAPS: Sendable {
     private let pumpStorage: PumpHistoryStorage
     private let settingsManager: SettingsManager
     private let appCoordinator: AppCoordinator
+    private let boostRunner: BoostRunner
 
     private let orefEngine: OrefEngine = OrefEngineRouter()
 
@@ -18,22 +20,26 @@ actor OpenAPS: Sendable {
         glucoseStorage: GlucoseStorage,
         pumpStorage: PumpHistoryStorage,
         settingsManager: SettingsManager,
-        appCoordinator: AppCoordinator
+        appCoordinator: AppCoordinator,
+        boostRunner: BoostRunner
     ) {
         self.storage = storage
         self.glucoseStorage = glucoseStorage
         self.pumpStorage = pumpStorage
         self.settingsManager = settingsManager
         self.appCoordinator = appCoordinator
+        self.boostRunner = boostRunner
     }
 
     /// override - current active (enabled=true) override
+    /// loopCycle - the loop's own cycle: only then does Boost advance and save its state, or log
     func determineBasal(
         profile: Profile,
         autosens: Autosens?,
         currentTemp: TempBasal,
         clock: Date = Date(),
         temporaryCarbs: CarbsEntry?,
+        loopCycle: Bool = false,
         override: OverrideSnapshot?,
         tdd: InsulinDistributionSnapshot? // TODO: this one is only here to put into the "reasons"
     ) async throws -> Suggestion {
@@ -80,6 +86,41 @@ actor OpenAPS: Sendable {
             "Time for Meal and IOB module \(-1 * now.timeIntervalSinceNow) seconds, total: \(-1 * start.timeIntervalSinceNow)"
         )
 
+        // Auto ISF in effect this cycle
+        let aisfOverride = aisfOverrideSetting(override: override)
+        var aisfDisabledByNightTime = false
+        var aisfActive = ((settings.autoisf && aisfOverride ?? true) || (aisfOverride ?? false))
+        if aisfActive {
+            if settings.nightTime.isNight(at: clock, timeZone: .current) {
+                aisfDisabledByNightTime = true
+                aisfActive = false
+            }
+        }
+
+        // MARK: Boost doses
+
+        // Enabled, and Auto ISF not in effect: Boost's decision is the suggestion. Nothing below runs (no
+        // middleware, determine-basal, keto protection, B30 basal or reason additions). A Boost error fails the
+        // cycle. Only the loop's own cycle advances Boost's state.
+        let boostInputs = BoostCycleInputs(
+            profile: profile, glucose: glucose, pumpHistory: pumpHistory, currentTemp: currentTemp, iob: iob,
+            autosens: autosens, meal: meal, microBolusAllowed: true, pumpSettings: pumpSettings,
+            overrideKey: override?.boostKey, autoISFActive: aisfActive, clock: clock, timeZone: .current
+        )
+        if !aisfActive, let suggestion = try await boostRunner.dose(
+            boostInputs,
+            context: BoostSuggestionContext(
+                reservoir: reservoir,
+                totalDailyDose: tdd.map { ($0.bolus ?? 0) + ($0.tempBasal ?? 0) },
+                override: override.flatMap {
+                    $0.enabled ? BoostSuggestionContext.Override(percentage: $0.percentage, smbIsOff: $0.smbIsOff) : nil
+                }
+            ),
+            advancesState: loopCycle && temporaryCarbs == nil
+        ) {
+            return suggestion
+        }
+
         // The Middleware layer.
         now = Date.now
         let alteredProfile = try await middleware(
@@ -95,16 +136,6 @@ actor OpenAPS: Sendable {
         )
 
         // Auto ISF Layer
-        let aisfOverride = aisfOverrideSetting(override: override)
-        var aisfDisabledByNightTime = false
-        var aisfActive = ((settings.autoisf && aisfOverride ?? true) || (aisfOverride ?? false))
-        if aisfActive {
-            if settings.nightTime.isNight(at: clock, timeZone: .current) {
-                aisfDisabledByNightTime = true
-                aisfActive = false
-            }
-        }
-
         if aisfActive {
             now = Date.now
             profile = try await autosisf(
@@ -185,6 +216,12 @@ actor OpenAPS: Sendable {
         )
         // Update time
         suggestion.timestamp = suggestion.deliverAt ?? clock
+
+        // Boost, log only (or stood down for Auto ISF): runs detached and never changes this suggestion; the
+        // loop's own cycles only
+        if loopCycle, temporaryCarbs == nil {
+            boostRunner.record(boostInputs, enacted: suggestion)
+        }
 
         return suggestion
     }

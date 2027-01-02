@@ -1038,13 +1038,41 @@ final class DeviceDataManagerRemovalDuringStoreTests: XCTestCase {
 
 final class PumpInoperableEndToEndTests: XCTestCase {
     /// Not asked by these tests. One for all of them: each starts a web view.
-    private static let openAPS = OpenAPS(
-        storage: PrefixedFileStorage(),
-        glucoseStorage: FakeGlucoseStorage(),
-        pumpStorage: FakePumpHistoryStorage(log: Locked([])),
-        settingsManager: FakeSettingsManager(),
-        appCoordinator: AppCoordinator()
-    )
+    private static let openAPS: OpenAPS = {
+        let files = PrefixedFileStorage()
+        let coordinator = AppCoordinator()
+        let coreData = CoreDataStorage(container: StatsFixtures.inMemoryContainer())
+        let boostSettings = BoostSettingsStore(storage: files)
+        let modelLog = BoostModelLogStore(storage: files)
+        let boostRunner = BoostRunner(
+            storage: files,
+            settingsStore: boostSettings,
+            history: BoostDecisionHistoryStore(storage: files),
+            modelLog: modelLog,
+            autoConfig: BoostAutoConfigService(
+                storage: files,
+                settingsStore: boostSettings,
+                reader: BoostHistoryReader(
+                    insulinStats: InsulinStatsService(appCoordinator: coordinator, source: coreData),
+                    glucoseStatistics: GlucoseStatistics(appCoordinator: coordinator, source: coreData),
+                    coreData: coreData,
+                    modelLog: modelLog
+                ),
+                appCoordinator: coordinator
+            ),
+            glucoseHistory: coreData,
+            tempTargets: FakeTempTargetsStorage(),
+            appCoordinator: coordinator
+        )
+        return OpenAPS(
+            storage: files,
+            glucoseStorage: FakeGlucoseStorage(),
+            pumpStorage: FakePumpHistoryStorage(log: Locked([])),
+            settingsManager: FakeSettingsManager(),
+            appCoordinator: coordinator,
+            boostRunner: boostRunner
+        )
+    }()
 
     private var environment: DeviceTestEnvironment!
     private var aps: BaseAPSManager!
@@ -2093,6 +2121,8 @@ private final class FakeTempTargetsStorage: TempTargetsStorage {
     func storePreset(_: TempTarget, hbt _: Double?) async {}
     func removePreset(id _: String) async {}
     func lastHalfBasalTarget() async -> Double? { nil }
+    func enactUnlessRunning(_: TempTarget) async -> Bool { false }
+    func cancelTempTarget(startedAt _: Date) async -> Bool { false }
 }
 
 private final class FakeCarbsStorage: CarbsStorage {

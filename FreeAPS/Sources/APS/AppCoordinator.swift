@@ -1,3 +1,4 @@
+import BoostIAPS
 import Combine
 import Foundation
 import LoopKit
@@ -106,6 +107,9 @@ final class AppCoordinator: @unchecked Sendable {
     let insulinActivity = CurrentValueSubject<[IOBEntryShort], Never>([])
 
     let suggested = CurrentValueSubject<Suggestion?, Never>(nil)
+
+    /// Boost's last hour of decisions and the settings the Home strip needs; see `updateBoostHome`.
+    let boostHome = CurrentValueSubject<BoostHomeState, Never>(BoostHomeState())
 
     let newGlucoseRecords = PassthroughSubject<[BloodGlucose], Never>()
 
@@ -323,6 +327,18 @@ final class AppCoordinator: @unchecked Sendable {
 
     func setInsulinActivity(_ value: [IOBEntryShort]) {
         insulinActivity.send(value)
+    }
+
+    private let boostHomeLock = NSRecursiveLock()
+
+    /// Its two writers (the decision history and Boost's settings) change different fields: read-modify-send
+    /// under one lock, so neither undoes the other.
+    func updateBoostHome(_ change: (inout BoostHomeState) -> Void) {
+        boostHomeLock.withLock {
+            var value = boostHome.value
+            change(&value)
+            boostHome.send(value)
+        }
     }
 
     func setLatestSuggestion(_ value: Suggestion?) {

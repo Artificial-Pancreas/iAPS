@@ -84,11 +84,12 @@ actor BaseLoopEventsStorage: LoopEventsStorage, AppService {
         }
     }
 
-    /// newest -> oldest. "Pump not configured" events are no longer recorded; the ones already stored are dropped
+    /// newest -> oldest. "Pump not configured" events are no longer recorded; the ones already stored are dropped.
+    /// Boost events are derived for display and never kept.
     static func filterOldAndSort(_ events: [LoopEvent]) -> [LoopEvent] {
         let oldest = Date.now.subtractingTimeInterval(Config.retention)
         return events
-            .filter { $0.timestamp > oldest && $0.type != .pumpNotConfigured }
+            .filter { $0.timestamp > oldest && $0.type != .pumpNotConfigured && $0.type != .boost }
             .sorted { $0.timestamp > $1.timestamp }
     }
 }

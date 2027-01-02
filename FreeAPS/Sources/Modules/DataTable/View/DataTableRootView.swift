@@ -1,3 +1,4 @@
+import BoostIAPS
 import CoreData
 import SwiftUI
 import Swinject
@@ -23,6 +24,8 @@ extension DataTable {
         @State private var displayMicronutrients: Bool = false
         /// the loop event whose full message is shown in a sheet
         @State private var loopEventDetail: LoopEvent?
+        /// the cycle a Boost event was read at, its decision shown in a sheet
+        @State private var boostDecision: BoostDecisionRecord?
 
         @FetchRequest(
             entity: Meals.entity(),
@@ -118,6 +121,14 @@ extension DataTable {
             .sheet(isPresented: $editIsPresented) { edit }
             .sheet(item: $loopEventDetail) { item in
                 loopEventDetailView(item)
+            }
+            .sheet(item: $boostDecision) { record in
+                BoostDecisionSheet(
+                    record: record,
+                    store: state.boostHistory,
+                    units: state.units,
+                    style: BoostHistoryStyle(boostEnabled: true)
+                )
             }
         }
 
@@ -246,15 +257,15 @@ extension DataTable {
         }
 
         @ViewBuilder private func loopEventView(_ item: LoopEvent) -> some View {
-            let hasDetail = loopEventHasDetail(item)
+            let hasDetail = loopEventHasDetail(item) || item.boost != nil
             HStack(alignment: .top) {
-                Image(systemName: item.type.symbol)
-                    .foregroundStyle(item.type.color)
+                Image(systemName: item.symbol)
+                    .foregroundStyle(item.color)
                     .frame(width: 22)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.type.title)
-                    if let message = item.message, message != item.type.title {
+                    Text(item.title)
+                    if let message = item.message, message != item.title {
                         Text(message)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -276,7 +287,9 @@ extension DataTable {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                if hasDetail {
+                if let boost = item.boost {
+                    boostDecision = boost.record
+                } else if hasDetail {
                     loopEventDetail = item
                 }
             }

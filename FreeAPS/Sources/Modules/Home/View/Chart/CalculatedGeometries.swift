@@ -1,3 +1,4 @@
+import BoostIAPS
 import Foundation
 import SwiftDate
 import SwiftUI
@@ -32,6 +33,12 @@ struct CalculatedGeometries {
     let predictionDotsUAM: [CGRect]
     let bolusDots: [DotInfo]
     let bolusPath: Path
+    /// the outline of the SMBs Boost's meal engine gave
+    let boostMealBolusPath: Path
+    /// Boost's band above the hour labels, one path per kind in drawing order; empty unless Boost doses
+    let boostRibbon: [(kind: BoostChartTimeline.Kind, path: Path)]
+    /// under the glucose area and the sub-chart: the hour labels' row, and Boost's band row while Boost doses
+    let chartBottomPadding: CGFloat
     let tempBasalPath: Path
     let regularBasalPath: Path
     let tempTargetsPath: Path
@@ -111,6 +118,9 @@ private final class GeometriesBuilder {
     private let boluses: [PumpHistoryEvent]
     private let realCarbs: [CarbsEntry]
     private let fpus: [CarbsEntry]
+    private let boostTimeline: BoostChartTimeline?
+    /// `CalculatedGeometries.chartBottomPadding`
+    private let bottomPadding: CGFloat
 
     private let lookupGlucoseDots: [(date: Date, glucose: Int)]
 
@@ -161,6 +171,8 @@ private final class GeometriesBuilder {
             .sorted {
                 ($0.actualDate ?? .distantPast) < ($1.actualDate ?? .distantPast)
             }
+        boostTimeline = data.boostTimeline
+        bottomPadding = ChartConfig.bottomPadding + (data.boostTimeline == nil ? 0 : BoostChartTimeline.bottomReserve)
 
         let cobPredictions = data.suggestion?.predictions?.cob ?? [] // [Int]
         let iobPredictions = data.suggestion?.predictions?.iob ?? []
@@ -262,6 +274,10 @@ private final class GeometriesBuilder {
 
         let bolusDots = calculateBolusDots()
         let bolusPath = data.useInsulinBars ? insulinBarsPath(bolusDots) : insulinCirclesPath(bolusDots)
+        let boostMealBolusDots = bolusDots.filter(\.boostMeal)
+        let boostMealBolusPath = data.useInsulinBars ?
+            insulinBarsPath(boostMealBolusDots) : insulinCirclesPath(boostMealBolusDots)
+        let boostRibbon = calculateBoostRibbon()
 
         let carbsDots = calculateCarbsDots()
         let carbsPath = data.useCarbBars ? carbsBarsPath(carbsDots) : carbsCirclesPath(carbsDots)
@@ -311,6 +327,9 @@ private final class GeometriesBuilder {
             predictionDotsUAM: predictionDotsUAM,
             bolusDots: bolusDots,
             bolusPath: bolusPath,
+            boostMealBolusPath: boostMealBolusPath,
+            boostRibbon: boostRibbon,
+            chartBottomPadding: bottomPadding,
             tempBasalPath: tempBasalPath,
             regularBasalPath: regularBasalPath,
             tempTargetsPath: tempTargetsPath,
@@ -579,9 +598,7 @@ private final class GeometriesBuilder {
 
         let hasSecondaryChart = data.showInsulinActivity || data.showCobChart
         // the same bottom padding the glucose y-coordinates are built on
-        let glucoseAreaBottom = fullSize.height - (
-            hasSecondaryChart ? ChartConfig.mainChartBottomPaddingWithActivity : ChartConfig.bottomPadding
-        )
+        let glucoseAreaBottom = fullSize.height - mainChartBottomPadding
         return hasSecondaryChart ?
             glucoseAreaBottom + ChartConfig.activityChartTopGap / 2 :
             glucoseAreaBottom - ChartConfig.loopEventsLaneHeight
@@ -631,7 +648,8 @@ private final class GeometriesBuilder {
             )
         }
 
-        let events = singleEvents.map {
+        // Boost events are informational: the lowest severity, so a problem nearby wins the symbol
+        let events = (singleEvents + data.boostEvents).map {
             (event: $0, x: timeToXCoordinate($0.timestamp.timeIntervalSince1970))
         }
 
@@ -651,17 +669,37 @@ private final class GeometriesBuilder {
 
         let dots = clusters.compactMap { cluster -> LoopEventDot? in
             guard let first = cluster.first else { return nil }
-            // the most important type wins the symbol
-            let type = cluster.max(by: { $0.event.type.severity < $1.event.type.severity })?.event.type ?? first.event.type
+            // the most important event wins the symbol
+            let winner = cluster.max(by: { $0.event.clusterRank < $1.event.clusterRank })?.event ?? first.event
             return LoopEventDot(
                 center: CGPoint(x: first.x, y: laneY),
-                type: type,
+                type: winner.type,
+                symbol: winner.symbol,
+                color: winner.color,
                 // newest -> oldest
                 events: cluster.map(\.event).sorted { $0.timestamp > $1.timestamp }
             )
         }
 
         return (dots, gapBars + spanBars)
+    }
+
+    /// Boost's band in its row above the hour labels (`chartBottomPadding`).
+    private func calculateBoostRibbon() -> [(kind: BoostChartTimeline.Kind, path: Path)] {
+        guard let boostTimeline else { return [] }
+        let now = Date()
+        let bars = boostTimeline.bars(from: now.subtractingTimeInterval(.hours(24)), to: now) { date in
+            self.timeToXCoordinate(date.timeIntervalSince1970)
+        }
+        return BoostChartTimeline.ribbonPaths(
+            bars,
+            top: BoostChartTimeline.bandTop(chartHeight: fullSize.height, labelRow: ChartConfig.bottomPadding)
+        )
+    }
+
+    /// The meal engine gave this SMB; never a manual bolus.
+    private func isBoostMealSMB(_ bolus: PumpHistoryEvent) -> Bool {
+        boostTimeline?.isMealEngineSMB(at: bolus.timestamp, automatic: bolus.isSMB ?? false) ?? false
     }
 
     private func makeAnnouncementPath(announcementDots: [AnnouncementDot]) -> Path {
@@ -1150,20 +1188,24 @@ private final class GeometriesBuilder {
         return x
     }
 
+    /// Under the glucose area: the bottom padding, and with the activity or COB chart that chart and the gap above it.
+    private var mainChartBottomPadding: CGFloat {
+        data.showInsulinActivity || data.showCobChart ?
+            bottomPadding + ChartConfig.activityChartHeight + ChartConfig.activityChartTopGap : bottomPadding
+    }
+
     private func glucoseToYCoordinate(_ glucoseValue: Int) -> CGFloat {
         let topPadding = ChartConfig.topYPadding + ChartConfig.basalHeight
-        let bottomPadding = data.showInsulinActivity || data.showCobChart ? ChartConfig
-            .mainChartBottomPaddingWithActivity : ChartConfig
-            .bottomPadding
-        let chartHeight = (fullSize.height - topPadding - bottomPadding)
+        let glucoseBottom = mainChartBottomPadding
+        let chartHeight = (fullSize.height - topPadding - glucoseBottom)
         let stepYFraction = chartHeight / CGFloat(glucoseMaxValue - glucoseMinValue)
         let yOffset = CGFloat(glucoseMinValue) * stepYFraction
-        let y = fullSize.height - CGFloat(glucoseValue) * stepYFraction + yOffset - bottomPadding
+        let y = fullSize.height - CGFloat(glucoseValue) * stepYFraction + yOffset - glucoseBottom
         return y
     }
 
     private func activityToYCoordinate(_ activityValue: Decimal) -> CGFloat {
-        let baseline = fullSize.height - ChartConfig.bottomPadding - ChartConfig.activityChartInset
+        let baseline = fullSize.height - bottomPadding - ChartConfig.activityChartInset
         let usableHeight = ChartConfig.activityChartHeight - 2 * ChartConfig.activityChartInset
         let stepYFraction = usableHeight / CGFloat(activityChartMax - activityChartMin)
         let yOffset = CGFloat(activityChartMin) * stepYFraction
@@ -1320,8 +1362,6 @@ private final class GeometriesBuilder {
 
     private func getGlucoseYRange() -> GlucoseYRange {
         let topYPaddint = ChartConfig.topYPadding + ChartConfig.basalHeight
-        let mainChartBottomPadding = data.showInsulinActivity || data.showCobChart ? ChartConfig
-            .mainChartBottomPaddingWithActivity : ChartConfig.bottomPadding
         let stepYFraction = (fullSize.height - topYPaddint - mainChartBottomPadding) / CGFloat(glucoseMaxValue - glucoseMinValue)
         let yOffset = CGFloat(glucoseMinValue) * stepYFraction
         let maxY = fullSize.height - CGFloat(glucoseMinValue) * stepYFraction + yOffset - mainChartBottomPadding
@@ -1365,7 +1405,9 @@ private final class GeometriesBuilder {
                 )
             }
 
-            return DotInfo(rect: rect, value: bolusValue, text: string, textRect: textRect)
+            return DotInfo(
+                rect: rect, value: bolusValue, text: string, textRect: textRect, boostMeal: isBoostMealSMB(value)
+            )
         }
     }
 
@@ -1397,7 +1439,9 @@ private final class GeometriesBuilder {
                 )
             }
 
-            return DotInfo(rect: rect, value: bolusValue, text: string, textRect: textRect)
+            return DotInfo(
+                rect: rect, value: bolusValue, text: string, textRect: textRect, boostMeal: isBoostMealSMB(value)
+            )
         }
     }
 
