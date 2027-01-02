@@ -13,6 +13,8 @@ struct BolusConfirmationView: View {
     @State var progressReturn: AnyCancellable?
 
     @State var done = false
+    /// the crown turns this view, not the pages under it
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         VStack {
@@ -71,6 +73,8 @@ struct BolusConfirmationView: View {
             }
         }
         .focusable(true)
+        .focused($isFocused)
+        .onAppear { isFocused = true }
         .digitalCrownRotation(
             $crownProgress,
             from: 0.0,
