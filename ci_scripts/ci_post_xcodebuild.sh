@@ -36,19 +36,18 @@ upload_symbols() {
         return 0
     fi
 
-    # Version and build number as the app reports them, from the app's own dSYM.
+    # The version as the app reports it, from the app's own dSYM.
     plist="$CI_ARCHIVE_PATH/dSYMs/FreeAPS.app.dSYM/Contents/Info.plist"
     version=""
-    build=""
     if [ -f "$plist" ] && [ -x /usr/libexec/PlistBuddy ]; then
         version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null) || version=""
-        build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist" 2>/dev/null) || build=""
     fi
     if [ -z "$version" ]; then
         version=$(sed -n 's/^APP_VERSION *= *//p' Config.xcconfig 2>/dev/null | tr -d '[:space:]')
     fi
-    # Never a made-up number: Xcode Cloud's own, or empty.
-    build=${build:-$CI_BUILD_NUMBER}
+    # The build number is Xcode Cloud's: it gives the app that number when it exports it. The dSYM still
+    # holds the number from the project file (1), so it is not read from there. Never a made-up number.
+    build="$CI_BUILD_NUMBER"
     echo "Symbols: version ${version:-unknown} build ${build:-unknown}, $branch $sha"
 
     tmp=$(mktemp -d) || return 0
