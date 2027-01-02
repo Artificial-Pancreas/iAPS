@@ -1449,6 +1449,7 @@ private final class DeviceTestEnvironment {
             router: FakeRouter(),
             appCoordinator: appCoordinator,
             loopEventsStorage: loopEvents,
+            cgmSessionStore: CGMSessionStore(container: StatsFixtures.inMemoryContainer(), defaults: defaults),
             stateDirectory: directory,
             defaults: defaults
         )
@@ -1964,7 +1965,7 @@ private final class FakePumpHistoryStorage: PumpHistoryStorage, @unchecked Senda
 
     func storeEvents(_: [PumpHistoryEvent]) async {}
     func deleteInsulin(at _: Date) async {}
-    func saveRawJSON(_: RawJSON) async throws {}
+    func saveRawJSON(_: RawJSON, editing _: RawJSON) async throws {}
 }
 
 private final class FakeGlucoseStorage: GlucoseStorage, @unchecked Sendable {
@@ -2097,6 +2098,8 @@ private final class FakeTempTargetsStorage: TempTargetsStorage {
 private final class FakeCarbsStorage: CarbsStorage {
     func storeCarbs(_: [CarbsEntry]) async {}
     func storeMeal(_: CarbsEntry) async {}
+    func replaceMeal(createdAt _: Date, with _: CarbsEntry) async {}
+    func storeDownloadedCarbs(_: [CarbsEntry]) async {}
     func syncDate() async -> Date { Date() }
     func deleteCarbsAndFPUs(at _: Date) async {}
     func saveRawJSON(_: RawJSON) async throws {}
