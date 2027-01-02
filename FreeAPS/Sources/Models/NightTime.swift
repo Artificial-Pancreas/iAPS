@@ -1,20 +1,7 @@
 import Foundation
+import OrefModels
 
-public struct NightTimeConfiguration: Codable, Equatable, Sendable {
-    var startHour: Int
-    var startMinute: Int
-    var endHour: Int
-    var endMinute: Int
-    var enabled: Bool
-
-    init(startHour: Int, startMinute: Int, endHour: Int, endMinute: Int, enabled: Bool) {
-        self.startHour = startHour
-        self.startMinute = startMinute
-        self.endHour = endHour
-        self.endMinute = endMinute
-        self.enabled = enabled
-    }
-}
+typealias NightTimeConfiguration = OrefModels.NightTimeConfiguration
 
 final class NightTimeConfigurationTransformer: ValueTransformer {
     override class func transformedValueClass() -> AnyClass {
@@ -55,14 +42,4 @@ final class NightTimeConfigurationTransformer: ValueTransformer {
             return nil
         }
     }
-}
-
-extension NightTimeConfiguration {
-    static let `default` = NightTimeConfiguration(
-        startHour: 23,
-        startMinute: 30,
-        endHour: 7,
-        endMinute: 0,
-        enabled: false
-    )
 }

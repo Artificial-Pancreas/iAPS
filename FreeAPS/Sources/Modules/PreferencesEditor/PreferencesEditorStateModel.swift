@@ -385,6 +385,29 @@ extension PreferencesEditor {
                         comment: "Noisy CGM Target Multiplier"
                     ),
                     settable: self
+                ),
+                Field(
+                    displayName: NSLocalizedString("Max Meal Absorption Time", comment: "Max Meal Absorption Time"),
+                    type: .decimal(keypath: \.maxMealAbsorptionTime),
+                    infoText: NSLocalizedString(
+                        "Defaults to 6. The number of hours, from 3 to 12, that a carb entry is counted in COB. Carbs not absorbed by then are dropped. When SMB After Carbs is enabled, SMBs stay enabled for this time after a carb entry.",
+                        comment: "Max Meal Absorption Time"
+                    ),
+                    range: 3 ... 12,
+                    startsGroup: true,
+                    settable: self
+                ),
+                Field(
+                    displayName: NSLocalizedString(
+                        "Apply Current Deviation to COB",
+                        comment: "Apply Current Deviation to COB"
+                    ),
+                    type: .boolean(keypath: \.cobApplyCurrentDeviation),
+                    infoText: NSLocalizedString(
+                        "Defaults to true. When glucose is rising faster than insulin explains, half of the current deviation is taken as absorbed in every 5 minutes since each carb entry, so COB can drop quickly and come back. When false, each 5 minutes counts only its own deviation, never less than Min 5m Carbimpact.",
+                        comment: "Apply Current Deviation to COB"
+                    ),
+                    settable: self
                 )
             ]
 

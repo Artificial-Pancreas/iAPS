@@ -1,4 +1,5 @@
 import Foundation
+import OrefModels
 
 enum MicronutrientType: String, CaseIterable, Codable {
     case vitamin
@@ -11,39 +12,7 @@ enum MacroNutrient {
     case fiber
 }
 
-enum MicroNutrient: String, CaseIterable, Codable, Identifiable {
-    var id: String { rawValue }
-
-    // MARK: - Vitamins
-
-    case vitaminA
-    case vitaminB1
-    case vitaminB2
-    case vitaminB3
-    case vitaminB5
-    case vitaminB6
-    case vitaminB7
-    case vitaminB9
-    case vitaminB12
-    case vitaminC
-    case vitaminD
-    case vitaminE
-    case vitaminK
-
-    // MARK: - Minerals
-
-    case calcium
-    case iron
-    case magnesium
-    case potassium
-    case zinc
-    case phosphorus
-    case copper
-    case manganese
-    case selenium
-    case iodine
-    case salt
-}
+typealias MicroNutrient = OrefModels.MicroNutrient
 
 extension MicroNutrient {
     var displayName: String {

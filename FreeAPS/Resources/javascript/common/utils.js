@@ -1,3 +1,6 @@
+// from OREF0_DIST_PATH
+const { MIN_BASAL_RATE } = require('oref0/profile/basal.js')
+
 module.exports.round = (value, digits) => {
   if (! digits) { digits = 0; }
   const scale = Math.pow(10, digits);
@@ -10,8 +13,18 @@ module.exports.floor = (value, digits) => {
   return Math.floor(value * scale) / scale;
 }
 
+// A basal rate scaled by an override: rate * factor, where factor is percentage / 100.
+// A rate oref0 accepts (at least MIN_BASAL_RATE) is not taken under that minimum by the override:
+// oref0's basal lookup rejects a whole schedule with one rate under it, and the iob stage then counts
+// no temp basal at all. A rate that is already under the minimum, or not a number, is scaled as it is.
+module.exports.scaleBasalRate = (rate, factor) => {
+  const scaled = rate * factor;
+  return rate >= MIN_BASAL_RATE && scaled < MIN_BASAL_RATE ? MIN_BASAL_RATE : scaled;
+}
+
+// a reading's time is its `date`: epoch milliseconds
 module.exports.getDateFromGlucoseEntry = (entry) => {
-  return Date.parse(entry.dateString) || entry.date || Date.parse(entry.display_time); // prioritize dateString
+  return entry.date;
 }
 
 // TODO: autoisf has its own copy of exercising but it is different

@@ -1,9 +1,9 @@
 import Foundation
 
 struct AutoIsfInput: Codable {
-    let glucose: [GlucoseEntry0]
+    let glucose: [OrefGlucoseRecord]
     /// Readings at the CGM's native rate, when the user asked Auto ISF to use them.
-    let glucose_fast: [GlucoseEntry0]?
+    let glucose_fast: [OrefGlucoseRecord]?
     let iob: [IOBEntry]
     let profile: Profile
     let autosens: Autosens?

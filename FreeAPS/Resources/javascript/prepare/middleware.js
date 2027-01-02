@@ -14,6 +14,8 @@
 *     middleware_fn - a reference to the user function
 *   }
 * */
+const { scaleBasalRate } = require('../common/utils')
+
 module.exports = (iaps_input) => {
     const clock = new Date(Date.parse(iaps_input.clock));
     let string = "";
@@ -23,7 +25,7 @@ module.exports = (iaps_input) => {
 
     const factor = profile.dynamicVariables.overridePercentage / 100;
     if (factor != 1 && profile.dynamicVariables.useOverride && profile.dynamicVariables.basal) {
-        profile.current_basal *= factor;
+        profile.current_basal = scaleBasalRate(profile.current_basal, factor);
         console.error("Override profile.current_basal to " + profile.current_basal);
     }
 

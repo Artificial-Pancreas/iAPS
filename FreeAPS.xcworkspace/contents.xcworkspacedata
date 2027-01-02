@@ -2,6 +2,9 @@
 <Workspace
    version = "1.0">
    <FileRef
+      location = "group:Packages/Oref">
+   </FileRef>
+   <FileRef
       location = "group:FreeAPS.xcodeproj">
    </FileRef>
    <FileRef

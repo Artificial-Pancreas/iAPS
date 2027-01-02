@@ -20,6 +20,10 @@ enum PreferencesEditor {
         var displayName: String
         var type: FieldType
         var infoText: String
+        /// A number entered outside it is saved as the nearest limit.
+        let range: ClosedRange<Decimal>?
+        /// Shown below a divider.
+        let startsGroup: Bool
 
         var boolValue: Bool {
             get {
@@ -42,7 +46,10 @@ enum PreferencesEditor {
                 default: return 0
                 }
             }
-            set { set(value: newValue) }
+            set {
+                let limited = range.map { min(max(newValue, $0.lowerBound), $0.upperBound) }
+                set(value: limited ?? newValue)
+            }
         }
 
         var insulinCurveValue: InsulinCurve {
@@ -76,11 +83,15 @@ enum PreferencesEditor {
             displayName: String,
             type: FieldType,
             infoText: String,
+            range: ClosedRange<Decimal>? = nil,
+            startsGroup: Bool = false,
             settable: PreferencesSettable? = nil
         ) {
             self.displayName = displayName
             self.type = type
             self.infoText = infoText
+            self.range = range
+            self.startsGroup = startsGroup
             self.settable = settable
         }
 

@@ -9,6 +9,8 @@ extension OpenAPS {
 
     enum Middleware {
         static let determineBasal = "middleware/determine_basal.js"
+        /// UserDefaults: whether the user's middleware function runs (`OrefMiddleware`); missing: it does
+        static let enabledKey = "oref.middleware.enabled"
     }
 
     enum Settings {

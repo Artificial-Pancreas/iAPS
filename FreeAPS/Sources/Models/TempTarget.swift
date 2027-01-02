@@ -1,15 +1,11 @@
 import Foundation
+import OrefModels
 
-struct TempTarget: JSON, Identifiable, Equatable, Hashable {
-    var id = UUID().uuidString
-    let name: String?
-    var createdAt: Date
-    let targetTop: Decimal?
-    let targetBottom: Decimal?
-    let duration: Decimal
-    let enteredBy: String?
-    let reason: String?
+typealias TempTarget = OrefModels.TempTarget
 
+extension TempTarget: JSON {}
+
+extension TempTarget {
     static let manual = "iAPS"
     static let custom = "Temp target"
     static let cancel = "Cancel"
@@ -38,14 +34,6 @@ struct TempTarget: JSON, Identifiable, Equatable, Hashable {
         formatter.setLocalizedDateFormatFromTemplate("EEE j:mm")
         return formatter
     }()
-
-    static func == (lhs: TempTarget, rhs: TempTarget) -> Bool {
-        lhs.createdAt == rhs.createdAt
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(createdAt)
-    }
 
     static func cancel(at date: Date) -> TempTarget {
         TempTarget(
@@ -102,18 +90,5 @@ extension TempTarget {
 
     static func identical(_ lhs: [TempTarget], _ rhs: [TempTarget]) -> Bool {
         lhs.elementsEqual(rhs) { $0.isIdentical(to: $1) }
-    }
-}
-
-extension TempTarget {
-    private enum CodingKeys: String, CodingKey {
-        case id = "_id"
-        case name
-        case createdAt = "created_at"
-        case targetTop
-        case targetBottom
-        case duration
-        case enteredBy
-        case reason
     }
 }

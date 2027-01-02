@@ -73,9 +73,6 @@ function autotune_prep(pumphistory_data, profile_data, glucose_data, pumpprofile
   carb_data = carb_data.filter((carb) => carb.carbs >= 1);
   carb_data.sort((a, b) => b.created_at - a.created_at);
 
-  /* oref0 autotune-prep module expects the timestamp to be in the created_at field */
-  pumphistory_data.forEach( entry => entry.created_at = entry.timestamp );
-
   inputs = {
     history: pumphistory_data
     , profile: profile_data

@@ -246,8 +246,8 @@ final class LoopEventSpanTests: XCTestCase {
     }
 }
 
-/// The oref `profile` result copies `half_basal_exercise_target` and `SMBInterval` from `Preferences`, where both are
-/// `Decimal`: a half-basal target entered in mmol/L is stored in mg/dL unrounded (8.5 mmol/L = 153.1531531531531).
+/// `half_basal_exercise_target` and `SMBInterval` are `Double` in the profile and may be fractional: a half-basal
+/// target entered in mmol/L is stored in mg/dL unrounded (8.5 mmol/L = 153.1531531531531).
 final class ProfileDecodingTests: XCTestCase {
     private static let halfBasalKey = "half_basal_exercise_target"
     private static let smbIntervalKey = "SMBInterval"
@@ -292,7 +292,7 @@ final class ProfileDecodingTests: XCTestCase {
             carbRatios: .initial,
             isfProfile: .initial,
             bgTargets: .initial,
-            iaps: FreeAPSSettings(),
+            iaps: OrefSettings(FreeAPSSettings()),
             dynamicVariables: dynamicVariables
         )
         var json = try XCTUnwrap(String(data: JSONCoding.encoder.encode(template), encoding: .utf8))
@@ -320,18 +320,18 @@ final class ProfileDecodingTests: XCTestCase {
         let data = try profileJSON(halfBasalExerciseTarget: "153.1531531531531", smbInterval: "3")
         let profile = try JSONCoding.decoder.decode(Profile.self, from: data)
 
-        XCTAssertEqual(profile.halfBasalExerciseTarget, Decimal(string: "153.1531531531531"))
+        XCTAssertEqual(profile.halfBasalExerciseTarget, 153.1531531531531)
         XCTAssertEqual(profile.smbInterval, 3)
-        XCTAssertEqual(try Double(encodedLiteral(Self.halfBasalKey, of: profile)), 153.1531531531531)
+        XCTAssertEqual(try encodedLiteral(Self.halfBasalKey, of: profile), "153.1531531531531")
     }
 
     func testFractionalSMBIntervalDecodes() throws {
         let data = try profileJSON(halfBasalExerciseTarget: "160", smbInterval: "3.5")
         let profile = try JSONCoding.decoder.decode(Profile.self, from: data)
 
-        XCTAssertEqual(profile.smbInterval, Decimal(string: "3.5"))
+        XCTAssertEqual(profile.smbInterval, 3.5)
         XCTAssertEqual(profile.halfBasalExerciseTarget, 160)
-        XCTAssertEqual(try Double(encodedLiteral(Self.smbIntervalKey, of: profile)), 3.5)
+        XCTAssertEqual(try encodedLiteral(Self.smbIntervalKey, of: profile), "3.5")
     }
 
     func testWholeNumbersDecodeAndEncodeUnchanged() throws {
@@ -340,7 +340,7 @@ final class ProfileDecodingTests: XCTestCase {
 
         XCTAssertEqual(profile.halfBasalExerciseTarget, 160)
         XCTAssertEqual(profile.smbInterval, 3)
-        // encoded as before the fields became Decimal: `160` and `3`, not `160.0`
+        // whole numbers are encoded without a fraction: `160` and `3`, not `160.0`
         XCTAssertEqual(try encodedLiteral(Self.halfBasalKey, of: profile), "160")
         XCTAssertEqual(try encodedLiteral(Self.smbIntervalKey, of: profile), "3")
     }

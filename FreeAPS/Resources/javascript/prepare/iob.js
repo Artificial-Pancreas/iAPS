@@ -1,6 +1,8 @@
 // from OREF0_DIST_PATH
 const oref0_iob = require('oref0/iob/index.js')
 
+const { scaleBasalRate } = require('../common/utils')
+
 /*
 *   {
 *     pump_history: [PumpHistoryEvent],
@@ -26,7 +28,8 @@ module.exports = ({pump_history, profile, clock, autosens}) => {
 
   if (dynamicVariables.useOverride) {
     if (dynamicVariables.useOverride && dynamicVariables.overridePercentage != 100 && dynamicVariables.basal) {
-      inputs.profile.basalprofile.forEach(basal => basal.rate *= (dynamicVariables.overridePercentage / 100))
+      const factor = dynamicVariables.overridePercentage / 100
+      inputs.profile.basalprofile.forEach(basal => basal.rate = scaleBasalRate(basal.rate, factor))
     }
   }
 

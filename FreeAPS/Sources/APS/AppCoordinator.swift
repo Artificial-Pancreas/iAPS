@@ -151,6 +151,9 @@ final class AppCoordinator: @unchecked Sendable {
 
     let bolusFailures = PassthroughSubject<Void, Never>()
 
+    /// The middleware script timed out and was turned off (`OrefMiddleware`)
+    let middlewareStuck = PassthroughSubject<Void, Never>()
+
     let bolusProgress = CurrentValueSubject<Decimal?, Never>(nil)
 
     let bolusAmount = CurrentValueSubject<Decimal?, Never>(nil)
@@ -441,6 +444,10 @@ final class AppCoordinator: @unchecked Sendable {
 
     func sendBolusFailure() {
         bolusFailures.send(())
+    }
+
+    func sendMiddlewareStuck() {
+        middlewareStuck.send(())
     }
 
     func setBolusProgress(_ value: Decimal?) {

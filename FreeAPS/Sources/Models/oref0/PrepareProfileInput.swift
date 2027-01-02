@@ -12,7 +12,7 @@ struct PrepareProfileInput: Codable {
     let autotune: Profile?
     let freeaps: FreeAPSSettings
     let dynamic_variables: DynamicVariables
-    let settings: FreeAPSSettings
+    let settings: OrefSettings
     let clock: Date
 }
 
