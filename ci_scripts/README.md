@@ -4,7 +4,7 @@ Apple can build iAPS from your fork at GitHub and send it to TestFlight. This is
 
 Use it if your GitHub builds fail with "The job was not acquired by Runner of type hosted even after multiple attempts". That message means GitHub had no Mac free; nothing is wrong with your fork or your secrets.
 
-**This method is new.** If a step does not match what you see, ask in the iAPS Discord.
+**This method is new.** It has been used for one working build so far. If a step does not match what you see, ask in the iAPS Discord.
 
 ## What You Need
 
@@ -61,9 +61,9 @@ Add the App Group `group.com.TEAMID.loopkit.LoopGroup` (under **App Groups**; it
 
 1. Open `FreeAPS.xcworkspace` in Xcode, sign in with your Apple Developer account (**Xcode**, **Settings**, **Accounts**), and choose the scheme **FreeAPSWorkspace** at the top of the window
 1. Choose **Integrate**, then **Create Workflow...** (in older Xcode: **Product**, **Xcode Cloud**, **Create Workflow...**)
-1. Choose the product **FreeAPS** and continue
-1. Before you finish, click **Edit Workflow...** and set it as in [Workflow Settings](#workflow-settings)
-1. Continue: grant Xcode Cloud access to your fork at GitHub when asked (choose **Only select repositories** and your `iAPS` fork), and let Xcode create the app in App Store Connect if you never had one
+1. Choose the iAPS app as the product and continue. The list can show it as **iAPS** or as **FreeAPS**
+1. **Connect Source Code Repository** comes next: grant Xcode Cloud access to your fork at GitHub (choose **Only select repositories** and your `iAPS` fork), and let Xcode create the app in App Store Connect if you never had one
+1. Then edit the workflow (**Edit Workflow...**) and set it as in [Workflow Settings](#workflow-settings)
 1. Do not start a build yet
 
 ### Workflow Settings
@@ -72,7 +72,7 @@ Add the App Group `group.com.TEAMID.loopkit.LoopGroup` (under **App Groups**; it
 |---|---|
 | General | Name: `TestFlight` |
 | Environment | Xcode: **Latest Release**, macOS: **Latest Release**; turn on **Clean** |
-| Start Conditions | Delete the condition that is there. Without one, a build starts only when you start it |
+| Start Conditions | Keep **Manual Start** and delete **Branch Changes**. A build then starts only when you start it |
 | Actions | One action, **Archive**: scheme **FreeAPSWorkspace**, platform **iOS**, Deployment Preparation **TestFlight (Internal Testing Only)** |
 | Post-Actions | **TestFlight Internal Testing**, with the group that should get the builds |
 
@@ -82,17 +82,17 @@ The variables in [Choose the Branch to Build](#choose-the-branch-to-build) and [
 
 Skip this if iAPS was never in your TestFlight.
 
-Xcode Cloud counts builds from 1, and TestFlight refuses a number it has seen. In the TestFlight app, note the highest build number of your iAPS (the number in parentheses). In [App Store Connect](https://appstoreconnect.apple.com/apps) open iAPS, then **Xcode Cloud**, **Settings**, **Build Number**, and set the next build number to a higher one.
+Xcode Cloud counts builds from 1, and TestFlight refuses a number it has seen. In the TestFlight app, note the highest build number of your iAPS (the number in parentheses). In [App Store Connect](https://appstoreconnect.apple.com) choose **Xcode Cloud** in the bar at the top of the page (it is not a tab inside the app), then iAPS, **Settings**, **Build Number**, and set the next build number to a higher one.
 
 ## Start a Build
 
 You can do this in a browser, on any device.
 
-1. Open [App Store Connect](https://appstoreconnect.apple.com/apps) and your iAPS app, then **Xcode Cloud**
+1. Open [App Store Connect](https://appstoreconnect.apple.com) and choose **Xcode Cloud** in the bar at the top of the page, then iAPS
 1. Choose the workflow **TestFlight** and click **Start Build**
 1. Choose the branch `dev` and start
 
-The build takes 15 to 40 minutes. Then it appears in the TestFlight app. If this is your first build, Apple emails you an invitation first; accept it on your phone.
+The build first waits for a Mac ("Waiting for available environment"), which can take a while. Then it takes 15 to 40 minutes. Then it appears in the TestFlight app. If this is your first build, Apple emails you an invitation first; accept it on your phone.
 
 To get a newer iAPS later: sync your fork, then start a build the same way.
 
