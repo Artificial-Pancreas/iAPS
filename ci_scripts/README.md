@@ -124,6 +124,14 @@ These match the repository variables of the GitHub build. Most people need neith
 | `APP_IDENTIFIER` | A bundle identifier other than `ru.artpancreas.TEAMID.FreeAPS`. The Xcode Cloud workflow belongs to one app, so create the workflow with the same identifier: add `BUNDLE_IDENTIFIER = your.identifier` to `ConfigOverride.xcconfig` in step 3 |
 | `BUILD_GROUP` | Text shown as the build's group in the app |
 
+## Crash Report Symbols
+
+After the build, `ci_post_xcodebuild.sh` sends the build's symbol tables to open-iaps.app, as the GitHub build does. With them, a crash report from this build shows function names and not bare addresses. This matters only if **Send crash reports** is turned on in the app.
+
+What is sent for each binary: its name and UUID, the branch and commit, the version and build number, and the list of function names with their addresses. No user data and no source code. The site keeps the tables only for commits of the iAPS `main` and `dev` branches.
+
+This step never fails the build. To send nothing, add the environment variable `UPLOAD_SYMBOLS` with the value `false` to the workflow.
+
 ## If Something Goes Wrong
 
 * **The build fails in "Run ci_post_clone.sh script".** Open the build, then **Logs**, and read the lines that start with `error:`. They say what to change.
