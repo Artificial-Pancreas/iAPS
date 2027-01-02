@@ -20,6 +20,9 @@ final class BaseCarbsStorage: CarbsStorage, Injectable {
     @Injected() private var broadcaster: Broadcaster!
     @Injected() private var settings: SettingsManager!
 
+    /// Last "Carb entry stored" line written, so a repeated store of the same entry is logged once.
+    private var lastLoggedCarbEntry: String?
+
     init(resolver: Resolver) {
         injectServices(resolver)
     }
@@ -124,6 +127,22 @@ final class BaseCarbsStorage: CarbsStorage, Injectable {
                         storage.save(Array(uniqEvents), as: file)
                     }
                 } else {
+                    // A noted entry gets its own log line. The oref "Carb entry" line carries only time
+                    // and grams, so the note, who entered it and the fat/protein of the same meal would
+                    // otherwise not be in the log. An entry without a note adds nothing and is skipped.
+                    let note = (onlyCarbs.note ?? "")
+                        .components(separatedBy: .newlines).joined(separator: " ")
+                        .trimmingCharacters(in: .whitespaces)
+                    if !note.isEmpty {
+                        let when = Formatter.iso8601withFractionalSeconds.string(from: onlyCarbs.actualDate ?? creationDate)
+                        let line = "Carb entry stored \(when), carbs: \(onlyCarbs.carbs), fat: \(fat), protein: \(protein), " +
+                            "entered by: \(onlyCarbs.enteredBy ?? ""), note: \(note)"
+                        // The Nightscout fetch hands a lone remote entry back every minute. Log it once.
+                        if line != self.lastLoggedCarbEntry {
+                            self.lastLoggedCarbEntry = line
+                            debug(.default, line)
+                        }
+                    }
                     self.storage.transaction { storage in
                         storage.append([onlyCarbs], to: file, uniqBy: \.id)
                         uniqEvents = storage.retrieve(file, as: [CarbsEntry].self)?
