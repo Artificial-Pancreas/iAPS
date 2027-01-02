@@ -5,23 +5,24 @@ on:
   
   # this will trigger this workflow for any push to any branch that this workflow is
   # active on, *but*, the auto_build_check job will check to see if this branch is
-  # enabled *for* being auto built, and short circuit the process if so.
+  # enabled *for* being auto built, and short circuit the process if not.
   #
-  # if AUTO_BUILD_BRANCHES is not set, or the current branch is not listed, this
-  # workflow is triggered, but doesn't actually do anything.
+  # if AUTO_BUILD_BRANCHES is not set, or the current branch is not listed, the
+  # run builds nothing and cancels itself, so it shows as cancelled (grey) rather
+  # than successful: a green check always means a new build was made.
   #
   push:
   
 env:  
-  UPSTREAM_REPO: Artificial-Pancreas/iAPS
-  UPSTREAM_BRANCH: ${{ github.ref_name }} # branch on upstream repository to sync from (replace with specific branch name if needed)
-  TARGET_BRANCH: ${{ github.ref_name }} # target branch on fork to be kept in sync, and target branch on upstream to be kept alive (replace with specific branch name if needed)
-  ALIVE_BRANCH: alive
+  TARGET_BRANCH: ${{ github.ref_name }} # branch to build (replace with specific branch name if needed)
+  FASTLANE_SKIP_UPDATE_CHECK: true # no "new fastlane version" check and message in the logs
 
 jobs:
   auto_build_check:
     name: Check Auto Build Status
     runs-on: ubuntu-latest
+    permissions:
+      actions: write # to cancel its own run when there is nothing to build
     outputs:
       AUTO_BUILD_ENABLED: ${{ steps.auto-build-enabled.outputs.auto_build }}
 
@@ -39,6 +40,27 @@ jobs:
       - name: Show Auto Build Status
         run: |
           echo "Auto Build Status: ${{ steps.auto-build-enabled.outputs.auto_build }}"
+
+      # A push to a branch that is not auto-built skips every other job, and the
+      # run would end green like a real build. Cancel it instead, so it shows as
+      # cancelled (grey). Manual runs always build and are never cancelled.
+      - name: Cancel the run when there is nothing to build
+        if: github.event_name == 'push' && steps.auto-build-enabled.outputs.auto_build != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "'$REF_NAME' is not listed in the AUTO_BUILD_BRANCHES variable, so nothing is built. This run is cancelled so that it is not reported as a successful build." >> "$GITHUB_STEP_SUMMARY"
+          if ! gh run cancel "$RUN_ID" --repo "$REPOSITORY"; then
+            # Do not turn a push into a failed run if the cancellation is refused.
+            echo "::warning::Could not cancel this run. Nothing was built."
+            exit 0
+          fi
+          # Keep the job alive until the cancellation lands, so the run ends as
+          # cancelled rather than completing successfully first.
+          sleep 300
     # Checks if Distribution certificate is present and valid, optionally nukes and
     # creates new certs if the repository variable ENABLE_NUKE_CERTS == 'true'
   check_certs: 
@@ -47,27 +69,11 @@ jobs:
     if: needs.auto_build_check.outputs.AUTO_BUILD_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/create_certs.yml
     secrets: inherit
-  check_latest_from_upstream:
-    needs: [check_certs]
-    runs-on: ubuntu-latest
-    name: Check upstream
-    outputs: 
-      NEW_COMMITS: ${{ steps.sync.outputs.has_new_commits }}
-    
-    steps:
-    - name: Checkout target repo
-      if: |
-        needs.check_alive_and_permissions.outputs.WORKFLOW_PERMISSION == 'true' &&
-        (vars.SCHEDULED_BUILD != 'false' || vars.SCHEDULED_SYNC != 'false')
-      uses: actions/checkout@v5
-      with:
-        token: ${{ secrets.GH_PAT }}
-        ref: alive
-  
+
   # Builds iAPS
   build:
     name: Build
-    needs: [check_certs,check_latest_from_upstream]
+    needs: [check_certs]
     # Xcode 27 is the default. Setting the repository variable USE_XCODE_26 to
     # true builds with Xcode 26 on the macOS 26 image instead: Xcode 27 cannot
     # target watchOS 8, so a watch app built with it no longer installs on an
@@ -143,44 +149,6 @@ jobs:
             echo "::error::Xcode ${REQUIRED_MAJOR}.${REQUIRED_MINOR} or newer ${REQUIRED_MAJOR}.x required, found $VERSION"
             exit 1
           fi
-
-      - name: Checkout Repo for syncing
-        if: |
-          vars.SCHEDULED_SYNC == 'true'
-        uses: actions/checkout@v5
-        with:
-          token: ${{ secrets.GH_PAT }}
-          ref: ${{ env.TARGET_BRANCH }} 
-      
-      - name: Sync upstream changes
-        if: | # do not run the upstream sync action on the upstream repository
-          vars.SCHEDULED_SYNC == 'true' && github.repository_owner != 'Artificial-Pancreas'
-        id: sync
-        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4
-        with:
-          target_sync_branch: ${{ env.TARGET_BRANCH }}
-          shallow_since: 6 months ago
-          target_repo_token: ${{ secrets.GH_PAT }}
-          upstream_sync_branch: ${{ env.UPSTREAM_BRANCH }}
-          upstream_sync_repo: ${{ env.UPSTREAM_REPO }}
-      
-      # Display a sample message based on the sync output var 'has_new_commits'
-      - name: New commits found
-        if: |
-          vars.SCHEDULED_SYNC == 'true' && steps.sync.outputs.has_new_commits == 'true'
-        run: echo "New commits were found to sync."
-    
-      - name: No new commits
-        if: |
-          vars.SCHEDULED_SYNC == 'true' && steps.sync.outputs.has_new_commits == 'false'
-        run: echo "There were no new commits."
-      
-      - name: Show value of 'has_new_commits'
-        if: |
-          vars.SCHEDULED_SYNC == 'true'
-        run: |
-          echo ${{ steps.sync.outputs.has_new_commits }}
-          echo "NEW_COMMITS=${{ steps.sync.outputs.has_new_commits }}" >> $GITHUB_OUTPUT
 
       - name: Checkout Repo for building
         uses: actions/checkout@v5
