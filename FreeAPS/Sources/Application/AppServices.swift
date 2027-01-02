@@ -62,6 +62,7 @@ import Swinject
         try await startService(resolver.resolve(APSManager.self)!)
 
         try await startService(resolver.resolve(DeviceDataManager.self))
+        DirectSensorSharing.shared.start(resolver: resolver)
         try await startService(resolver.resolve(UserNotificationsManager.self))
         try await startService(resolver.resolve(DeviceAlertManager.self))
 

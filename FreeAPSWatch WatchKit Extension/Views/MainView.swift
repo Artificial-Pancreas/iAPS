@@ -48,6 +48,7 @@ struct MainView: View {
         let quickButton = state.quickButton
         return VStack(alignment: .leading, spacing: 2) {
             WatchGlucoseRow(glance: state.glucoseGlance, now: state.timerDate, showsDelta: state.showsDelta, size: 34)
+            DirectSensorStatusLine()
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 WatchIOBCOB(iob: state.iobText, cob: state.cobText)
                 Spacer(minLength: 4)
@@ -56,7 +57,7 @@ struct MainView: View {
                 }
             }
             dosingLine
-            WatchChartArea(snapshot: state.complication, treatments: state.chartTreatments, now: state.timerDate)
+            WatchChartArea(snapshot: state.displaySnapshot, treatments: state.chartTreatments, now: state.timerDate)
                 .frame(maxHeight: .infinity)
                 .opacity(isLuminanceReduced ? 0.6 : 1)
             chartFooter
@@ -105,6 +106,7 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
                 WatchGlucoseRow(glance: state.glucoseGlance, now: state.timerDate, showsDelta: state.showsDelta, size: 42)
+                DirectSensorStatusLine()
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     WatchIOBCOB(iob: state.iobText, cob: state.cobText)
                     Spacer(minLength: 4)
@@ -239,6 +241,7 @@ struct MainView: View {
                 ageFont: .body.weight(.medium)
             )
             .frame(maxWidth: .infinity, alignment: .trailing)
+            DirectSensorStatusLine()
         }
         .monospacedDigit()
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -766,6 +766,13 @@ struct WorkoutGlucoseReading: Equatable, Sendable {
         self.trend = trend
     }
 
+    /// The watch's own reading of the sensor; nil when `glance` is not one, and for an old one before the first state
+    /// from the phone, which may bring a newer.
+    init?(direct glance: WatchGlucoseGlance, now: Date, isReceived: Bool) {
+        guard glance.source == .watch, isReceived || glance.freshness(at: now) != .old else { return nil }
+        self.init(glucose: glance.value, trend: glance.trend, isReceived: true)
+    }
+
     static func acceptsLateStart(now: Date, sessionStart: Date) -> Bool {
         let age = now.timeIntervalSince(sessionStart)
         return age >= 0 && age <= lateStartWindow

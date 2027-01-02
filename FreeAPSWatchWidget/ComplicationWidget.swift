@@ -66,7 +66,7 @@ struct ComplicationProvider: TimelineProvider {
     }
 
     private func snapshot(in context: Context, now: Date) -> ComplicationSnapshot? {
-        context.isPreview ? .sample(now: now) : ComplicationStore.read()
+        context.isPreview ? .sample(now: now) : ComplicationStore.read()?.withDirect(DirectSensorStore.read(), now: now)
     }
 }
 

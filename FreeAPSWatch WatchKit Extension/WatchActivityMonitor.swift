@@ -204,12 +204,14 @@ import WatchKit
 ///
 /// Wakes keep the chain of background refreshes going (`WatchRefreshSchedule`; only one is ever pending): a push,
 /// leaving the front or a launch restarts it, a refresh asks for the next, and any other wake restarts it when its
-/// refresh is overdue. A WatchConnectivity wake without a push must not restart it: such wakes can come every few
-/// minutes and would keep moving the refresh away. A wake sends a sample when due.
+/// refresh is overdue. A WatchConnectivity wake without a push and a Bluetooth wake must not restart it: such wakes can
+/// come every few minutes and would keep moving the refresh away. A wake sends a sample when due.
 /// - A background wake whose pull is due (`WatchSnapshotPull`: a refresh always) sends the sample in one message
 ///   that also pulls the phone's state, waits at most `WatchPullResult.timeout` for the answer and stores the
 ///   complication from it; without an answer the sample goes by the queued route.
 /// - Another background wake (a complication push, which already carries the state) queues the sample.
+/// - A Bluetooth wake for the sensor the watch reads itself sends it directly when the phone is reachable, to be
+///   there as the phone handles the same reading (`WatchActivityRoute`).
 /// - In front: when the app becomes active and about once a minute (the root's tick); the root's state requests
 ///   pull the state.
 /// - During a recorded workout the workout's samples carry it, and the tick only keeps the reading current.
@@ -300,16 +302,13 @@ import WatchKit
     ) -> Task<Void, Never>? {
         let refreshPreferredDate = trigger == .refresh ? defaults.object(forKey: Self.pendingRefreshKey) as? Date : nil
         let refreshChain: Int?
-        switch trigger {
-        case .push:
+        switch WatchRefreshSchedule.step(on: trigger) {
+        case .restart:
             restartRefreshChain(now: now)
             refreshChain = nil
-        case .refresh:
+        case .advance:
             refreshChain = advanceRefreshChain(now: now)
-        case .becameActive,
-             .connectivity,
-             .tick:
-            // refreshes do not run in front, leaving it restarts the chain; here only an overdue refresh does
+        case .restartIfOverdue:
             restartRefreshChainIfOverdue(now: now)
             refreshChain = nil
         }
@@ -345,12 +344,12 @@ import WatchKit
                 if pulls {
                     await pullState(sending: sample)
                 } else {
-                    // the system may suspend the app right after background runtime, before a message's outcome
-                    send(sample, queuesAlways: true)
+                    send(sample, on: trigger)
                 }
             case .becameActive,
+                 .sensorReading,
                  .tick:
-                send(sample, queuesAlways: false)
+                send(sample, on: trigger)
             }
         }
     }
@@ -462,14 +461,15 @@ import WatchKit
     // MARK: - Reading
 
     private func read(at now: Date) async -> Reading {
+        // at the same time: the phone handles a sensor reading within seconds
+        async let steps = stepsToday(at: now)
+        async let lastHourSteps = stepsLastHour(at: now)
         let measurements = await heartRates(at: now)
         let batch = WatchHeartRateBatch.batch(
             measurements,
             start: WatchHeartRateBatch.start(lastSent: defaults.object(forKey: Self.lastSampleKey) as? Date, now: now)
         )
-        let steps = await stepsToday(at: now)
-        let lastHourSteps = await stepsLastHour(at: now)
-        return Reading(
+        return await Reading(
             heartRate: measurements.max { $0.date < $1.date }.map { (bpm: $0.bpm, date: $0.date) },
             heartRates: batch,
             steps: steps,
@@ -560,18 +560,34 @@ import WatchKit
 
     // MARK: - Transport
 
-    private func send(_ sample: WatchActivitySample, queuesAlways: Bool) {
+    /// Returns at once: waiting for the outcome would hold the wake's runtime. A direct send that fails is queued, also
+    /// when the app hears of it only after a suspension. If it never does (terminated meanwhile), the sample is lost:
+    /// the next one, a reading later, carries the day's and the last hour's steps again, but not the lost one's older
+    /// heart rates. The phone keeps one sample per timestamp, so a message that failed here and still arrived does no
+    /// harm.
+    private func send(_ sample: WatchActivitySample, on trigger: WatchActivitySendSchedule.Trigger) {
         let session = WCSession.default
-        guard session.activationState == .activated, let data = sample.encoded() else { return }
-        guard session.isReachable, !queuesAlways else {
+        guard session.activationState == .activated else { return }
+        let route = WatchActivityRoute(trigger: trigger, isReachable: session.isReachable)
+        guard let data = Self.encoded(sample, route: route) else { return }
+        guard route == .direct else {
             queue(data)
             return
         }
         session.sendMessage([WatchActivitySample.transferKey: data], replyHandler: nil) { @Sendable _ in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { WatchActivityPhoneFeed.shared.queue(data) }
+                MainActor.assumeIsolated {
+                    guard let fallback = route.fallback, let data = Self.encoded(sample, route: fallback) else { return }
+                    WatchActivityPhoneFeed.shared.queue(data)
+                }
             }
         }
+    }
+
+    private static func encoded(_ sample: WatchActivitySample, route: WatchActivityRoute) -> Data? {
+        var sample = sample
+        sample.route = route.rawValue
+        return sample.encoded()
     }
 
     /// queued for delivery when the phone can take it, the oldest queued samples cancelled beyond the limit

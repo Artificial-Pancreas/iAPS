@@ -1,5 +1,18 @@
 import Foundation
 
+/// Where a glucose on the screen came from, while the watch reads the sensor itself.
+enum GlucoseSource: String, Codable, Equatable, Sendable {
+    case watch
+    case phone
+
+    var symbolName: String {
+        switch self {
+        case .watch: return "applewatch"
+        case .phone: return "iphone"
+        }
+    }
+}
+
 /// Everything the watch-face complication draws, built on the phone and stored on the watch.
 /// Field meaning and units follow `LiveActivityAttributes.ContentState`.
 struct ComplicationSnapshot: Codable, Equatable, Sendable {
@@ -43,6 +56,13 @@ struct ComplicationSnapshot: Codable, Equatable, Sendable {
     var sentAt: Date
     /// when the phone expects to push next by schedule; nil when it cannot promise one
     var nextPlannedPush: Date?
+
+    /// For drawing only: set by `withDirect`, never by the phone and never in the stored snapshot. Nil while the watch does
+    /// not read the sensor itself.
+    var glucoseSource: GlucoseSource?
+    /// For drawing only, as `glucoseSource`: the phone's own reading date once `withDirect` has put a direct reading in its
+    /// place. IOB and COB go by it.
+    var phoneGlucoseDate: Date?
 
     /// Equal apart from `sentAt` and `nextPlannedPush`.
     func hasSameContent(as other: ComplicationSnapshot) -> Bool {
@@ -180,13 +200,23 @@ extension ComplicationSnapshot {
         }
     }
 
-    /// whole minutes from the reading to `date`; a second of slack absorbs floating-point entry dates
+    /// whole minutes from the reading to `date`
     func readingAgeMinutes(at date: Date) -> Int {
-        max(0, Int((date.timeIntervalSince(glucoseDate) + 1) / 60))
+        Self.minutes(from: glucoseDate, to: date)
+    }
+
+    /// a second of slack absorbs floating-point entry dates
+    private static func minutes(from reading: Date, to date: Date) -> Int {
+        max(0, Int((date.timeIntervalSince(reading) + 1) / 60))
     }
 
     func readingAge(at date: Date) -> ReadingAge {
         ReadingAge(minutes: readingAgeMinutes(at: date))
+    }
+
+    /// The age IOB and COB are drawn by: that of the phone's reading they came with, also under a direct one.
+    func dosingAge(at date: Date) -> ReadingAge {
+        ReadingAge(minutes: Self.minutes(from: phoneGlucoseDate ?? glucoseDate, to: date))
     }
 
     /// The complication's timeline: `now`, then every minute for the first 20 minutes after the reading and every
@@ -228,6 +258,8 @@ extension ComplicationSnapshot {
         let age: String?
         /// grey from stale on
         let isDimmed: Bool
+        /// nil from stale on: the age takes its room
+        let source: GlucoseSource?
 
         init(_ snapshot: ComplicationSnapshot?, at date: Date) {
             guard let snapshot else {
@@ -236,6 +268,7 @@ extension ComplicationSnapshot {
                 delta = nil
                 age = nil
                 isDimmed = false
+                source = nil
                 return
             }
             let minutes = snapshot.readingAgeMinutes(at: date)
@@ -245,6 +278,7 @@ extension ComplicationSnapshot {
             delta = readingAge == .old ? nil : Self.text(snapshot.change).map(Self.pointDecimal)
             age = readingAge == .fresh ? nil : "\(minutes)m"
             isDimmed = readingAge != .fresh
+            source = readingAge == .fresh ? snapshot.glucoseSource : nil
         }
 
         /// The corner's label: trend and delta, then the age; "↗ +0.3", "↗ +0.3 · 7m", "20m". Empty when there is
@@ -275,6 +309,47 @@ extension ComplicationSnapshot {
 }
 
 extension ComplicationSnapshot {
+    /// The families of the glucose complication, one view each in the widget.
+    enum Family: String, CaseIterable, Sendable {
+        case rectangular
+        case circular
+        case corner
+        case inline
+    }
+
+    /// Whether the family's view draws the same from both, now and in the entries to come. Follows what the views read:
+    /// the rectangular one counts as drawing everything, the small ones draw `SmallFamilyText` and the reading's age. The
+    /// date of one reading differs a little between the sensor's clock and the phone's; within `sameReading` it counts as
+    /// the same.
+    func drawsSame(as other: ComplicationSnapshot, in family: Family) -> Bool {
+        let sameDate = abs(glucoseDate.timeIntervalSince(other.glucoseDate)) <= DirectSensorReading.sameReading
+        // at its own date a reading is fresh, which leaves nothing out
+        let mine = SmallFamilyText(self, at: glucoseDate)
+        let others = SmallFamilyText(other, at: other.glucoseDate)
+        switch family {
+        case .rectangular:
+            return self == other
+        case .circular:
+            return sameDate && mine.value == others.value && mine.trend == others.trend && mine.source == others.source
+        case .corner:
+            return sameDate && mine.value == others.value && mine.cornerLabel == others.cornerLabel
+        case .inline:
+            return sameDate && mine.inlineText == others.inlineText && mine.source == others.source
+        }
+    }
+
+    /// Whether a reload would change any complication on a watch face. Both as drawn, after `withDirect`.
+    /// - Parameters:
+    ///   - drawn: what the last reload drew; nil when unknown
+    ///   - installed: the families on the faces; nil when unknown, which counts as a change
+    func changesComplication(drawn: ComplicationSnapshot?, installed: Set<Family>?) -> Bool {
+        guard let installed else { return true }
+        guard let drawn else { return !installed.isEmpty }
+        return installed.contains { !drawsSame(as: drawn, in: $0) }
+    }
+}
+
+extension ComplicationSnapshot {
     /// The same snapshot with only the readings at or after `start`, for a chart that starts there; itself when
     /// none is older.
     func keepingReadings(from start: Date) -> ComplicationSnapshot {
@@ -296,7 +371,9 @@ extension ComplicationSnapshot {
             lowThreshold: lowThreshold,
             highThreshold: highThreshold,
             sentAt: sentAt,
-            nextPlannedPush: nextPlannedPush
+            nextPlannedPush: nextPlannedPush,
+            glucoseSource: glucoseSource,
+            phoneGlucoseDate: phoneGlucoseDate
         )
     }
 }

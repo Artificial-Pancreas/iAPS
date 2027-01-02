@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		010A6975A5D86F070F811C47 /* WatchDosingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10624F8E3B5F3FF555976D06 /* WatchDosingViews.swift */; };
 		041D1E995A6AE92E9289DC49 /* BolusDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8D1A7CA8C10C4403D4BBFA7 /* BolusDataFlow.swift */; };
+		042F58EEBFF235318E926633 /* DirectSensorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D648910E0AFBD62E6B740D38 /* DirectSensorTests.swift */; };
 		0437CE46C12535A56504EC19 /* SnoozeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5822B15939E719628E9FF7C /* SnoozeRootView.swift */; };
 		056EB47E2B4C8B3D00CDE36E /* SystemSoundsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 056EB47D2B4C8B3D00CDE36E /* SystemSoundsManager.swift */; };
 		056EB47F2B4C8B3D00CDE36E /* SystemSoundsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 056EB47D2B4C8B3D00CDE36E /* SystemSoundsManager.swift */; };
@@ -19,8 +20,10 @@
 		0E12080302FB106E94F1B850 /* WorkoutControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7CCB284432D277EFD0B98F /* WorkoutControlsView.swift */; };
 		0F7A65FBD2CD8D6477ED4539 /* NotificationsConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E625985B47742D498CB1681A /* NotificationsConfigProvider.swift */; };
 		1054045FC14DDA1E19C47F01 /* GlucoseChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B7906006C2DC6AE5543EC0 /* GlucoseChartView.swift */; };
+		1117575532B3C49905F452A1 /* DirectSensorReadings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3CC4DDE4CC2E29799FC6E5C /* DirectSensorReadings.swift */; };
 		141AA066279B469D69A9C25E /* ComplicationSmallViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF56A9C4B6CE7A60B266C36 /* ComplicationSmallViews.swift */; };
 		156178C060BEF4CE14F47B95 /* WorkoutManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9EF81AB4B10F3992BC62E5E /* WorkoutManager.swift */; };
+		15D6274531CAB11C7ED8CE21 /* DirectSensorSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D89E24DE113FF8D0599D26C3 /* DirectSensorSharing.swift */; };
 		17A9D0899046B45E87834820 /* CREditorProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C8D5F457B5AFF763F8CF3DF /* CREditorProvider.swift */; };
 		19012CDC291D2CB900FB8210 /* LoopStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19012CDB291D2CB900FB8210 /* LoopStats.swift */; };
 		190141362CDB9D4B00ABD925 /* Token.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190141352CDB9D4600ABD925 /* Token.swift */; };
@@ -311,6 +314,8 @@
 		448B6FCB252BD4796E2960C0 /* PumpSettingsEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0274EE6439B1C3ED70730D41 /* PumpSettingsEditorDataFlow.swift */; };
 		45252C95D220E796FDB3B022 /* ConfigEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F8A87AA037BD079BA3528BA /* ConfigEditorDataFlow.swift */; };
 		45717281F743594AA9D87191 /* ConfigEditorRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 920DDB21E5D0EB813197500D /* ConfigEditorRootView.swift */; };
+		47411A329CD415C7BB03D233 /* DirectSensorHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3857148462487DD42FB185 /* DirectSensorHost.swift */; };
+		4DF40DC76CBCE454DC068DFD /* DirectSensorModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAADC637466346960EDBFA70 /* DirectSensorModel.swift */; };
 		505037EB0DC25D370271D537 /* WorkoutIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1ABFBDB794B34CF280076A2 /* WorkoutIntents.swift */; };
 		5075C1608E6249A51495C422 /* TargetsEditorProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BDEA2DC60EDE0A3CA54DC73 /* TargetsEditorProvider.swift */; };
 		53F2382465BF74DB1A967C8B /* PumpConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8630D58BDAD6D9C650B9B39 /* PumpConfigProvider.swift */; };
@@ -323,6 +328,7 @@
 		5D16287A969E64D18CE40E44 /* PumpConfigStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F60E97100041040446F44E7 /* PumpConfigStateModel.swift */; };
 		5E3B452AF8BE66438989F122 /* WatchGlucoseHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 772149A3611D5ECA9EF55D0A /* WatchGlucoseHeader.swift */; };
 		601BB401CB5F562FCEA6C90B /* ComplicationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E8D11819F8C397275F3E229 /* ComplicationStore.swift */; };
+		613716EE2E34709E4461EECA /* DirectSensorReadings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3CC4DDE4CC2E29799FC6E5C /* DirectSensorReadings.swift */; };
 		63E890B4D951EAA91C071D5C /* BasalProfileEditorStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAFF91130F2FCCC7EBBA11AD /* BasalProfileEditorStateModel.swift */; };
 		642F76A05A4FF530463A9FD0 /* NightscoutConfigRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8782B44544F38F2B2D82C38E /* NightscoutConfigRootView.swift */; };
 		6632A0DC746872439A858B44 /* ISFEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79BDA519C9B890FD9A5DFCF3 /* ISFEditorDataFlow.swift */; };
@@ -342,11 +348,13 @@
 		6FFAE524D1D9C262F2407CAE /* SnoozeProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CAE81192B118804DCD23034 /* SnoozeProvider.swift */; };
 		711C0CB42CAABE788916BC9D /* ManualTempBasalDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96653287EDB276A111288305 /* ManualTempBasalDataFlow.swift */; };
 		72F1BD388F42FCA6C52E4500 /* ConfigEditorProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44080E4709E3AE4B73054563 /* ConfigEditorProvider.swift */; };
+		7338B17A56367754C2786E12 /* DirectSensorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E0845681B2E6F224CEDD7CB /* DirectSensorStore.swift */; };
 		79B5066FE6794C51BFD87156 /* ComplicationRectangularView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34BF2F72DC2C638161AF70F1 /* ComplicationRectangularView.swift */; };
 		7BCA4A3AA6326B5DF0F8ED0D /* WorkoutModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BDB30DD59B942EBF48C940 /* WorkoutModel.swift */; };
 		7BCFACB97C821041BA43A114 /* ManualTempBasalRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C377490C77661D75E8C50649 /* ManualTempBasalRootView.swift */; };
 		7BE6EE43C6680D2E3CA0649D /* WorkoutMetricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E6BFA18890392D277E436E1 /* WorkoutMetricsView.swift */; };
 		7F7B756BE8543965D9FDF1A2 /* DataTableDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A401509D21F7F35D4E109EDA /* DataTableDataFlow.swift */; };
+		807CDD88CE3FCFBAFB80B1A4 /* DirectSensorModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAADC637466346960EDBFA70 /* DirectSensorModel.swift */; };
 		8194B80890CDD6A3C13B0FEE /* SnoozeStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26904AACA8D9C15D229D675 /* SnoozeStateModel.swift */; };
 		82C3BF036D8BA7B1F883EC03 /* GlucoseChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B7906006C2DC6AE5543EC0 /* GlucoseChartView.swift */; };
 		87A9879341187B05306B805D /* WatchHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C243A7FB3560611628BD912D /* WatchHeaderView.swift */; };
@@ -355,6 +363,7 @@
 		8B759CFCF47B392BB365C251 /* BasalProfileEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F94DD2853CF42BA4E30616 /* BasalProfileEditorDataFlow.swift */; };
 		8BA2D84686951F3212A38274 /* ComplicationSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20566B5376AC1E11EC22C599 /* ComplicationSnapshot.swift */; };
 		8BC2F5A29AD1ED08AC0EE013 /* AddTempTargetRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AAB83FB6C3B41EFD1846A0 /* AddTempTargetRootView.swift */; };
+		8EC64FD8CC99A6276AE2DED4 /* DirectSensorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E0845681B2E6F224CEDD7CB /* DirectSensorStore.swift */; };
 		919DBD08F13BAFB180DF6F47 /* AddTempTargetStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C3B5FD881CA45DFDEE0EDA9 /* AddTempTargetStateModel.swift */; };
 		9546173BBB79E6ADB0CE6E14 /* WatchAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54B65CB10D5B20F835140DF8 /* WatchAppTests.swift */; };
 		9702FF92A09C53942F20D7EA /* TargetsEditorRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DD795BA46B193644D48138C /* TargetsEditorRootView.swift */; };
@@ -378,6 +387,7 @@
 		B9CAAEFC2AE70836000F68BC /* branch.txt in Resources */ = {isa = PBXBuildFile; fileRef = B9CAAEFB2AE70836000F68BC /* branch.txt */; };
 		BA00D96F7B2FF169A06FB530 /* CGMStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C018D1680307A31C9ED7120 /* CGMStateModel.swift */; };
 		BA90041DC8991147E5C8C3AA /* CalibrationsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500371C09F54F89A97D65FDB /* CalibrationsRootView.swift */; };
+		BC0B1438AD3F06E5CE435B3E /* DirectSensorReadings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3CC4DDE4CC2E29799FC6E5C /* DirectSensorReadings.swift */; };
 		BC548F10306C28B3008A6C1C /* ToolBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC548F0F306C28AB008A6C1C /* ToolBar.swift */; };
 		BCA2C5E473C493BF333ED93B /* WorkoutModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BDB30DD59B942EBF48C940 /* WorkoutModel.swift */; };
 		BD2B464E0745FBE7B79913F4 /* NightscoutConfigProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BF768BD6264FF7D71D66767 /* NightscoutConfigProvider.swift */; };
@@ -391,6 +401,7 @@
 		BF1667ADE69E4B5B111CECAE /* ManualTempBasalProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 680C4420C9A345D46D90D06C /* ManualTempBasalProvider.swift */; };
 		BF73D4207CDBE82CA98EB0E7 /* ComplicationPushScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EFB3742631420E04F4E9FFD /* ComplicationPushScheduleTests.swift */; };
 		C571DC834964DF7A3F9D6B5F /* WatchChartSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF73B718A9E54E00CE485158 /* WatchChartSection.swift */; };
+		C7F699D94B2400817E88A467 /* DirectSensorReadings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3CC4DDE4CC2E29799FC6E5C /* DirectSensorReadings.swift */; };
 		C967DACD3B1E638F8B43BE06 /* ManualTempBasalStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFCFE0781F9074C2917890E8 /* ManualTempBasalStateModel.swift */; };
 		CA370FC152BC98B3D1832968 /* BasalProfileEditorRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF8BCB0C37DEB5EC377B9612 /* BasalProfileEditorRootView.swift */; };
 		CBA9FE4489E1AE17545D22EC /* WorkoutSessionPager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8155AB285F8DC7E5B19458F /* WorkoutSessionPager.swift */; };
@@ -441,6 +452,7 @@
 		DA1E00010000000000000002 /* DeviceAlertManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA1E00010000000000000001 /* DeviceAlertManager.swift */; };
 		DADF3469ADD1B79D5D9D0B69 /* WatchActivityFeedDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D420D0AF0B8243D1E6DED3D /* WatchActivityFeedDebugView.swift */; };
 		DBA5254DBB2586C98F61220C /* ISFEditorProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9F137F126D9F8DEB799F26 /* ISFEditorProvider.swift */; };
+		DCEC1329FD4616B62B2126A0 /* DirectSensorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D015635D331B4D62BE39C32 /* DirectSensorView.swift */; };
 		DD399FB31EACB9343C944C4C /* PreferencesEditorStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CA3E609094E064C99A4752C /* PreferencesEditorStateModel.swift */; };
 		DF177CB5A976CD8CB3150547 /* TreatmentsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC963271961D3A327065145A /* TreatmentsPage.swift */; };
 		E00EEC0327368630002FF094 /* ServiceAssembly.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00EEBFD27368630002FF094 /* ServiceAssembly.swift */; };
@@ -511,6 +523,8 @@
 		F23C877430099F3C0026B83F /* RecentCarbs.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23C877330099F3A0026B83F /* RecentCarbs.swift */; };
 		F23C877630099F8E0026B83F /* Bool+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23C877530099F890026B83F /* Bool+Extensions.swift */; };
 		F242D36A2F2E634A00B9180F /* PersistedProperty.swift in Sources */ = {isa = PBXBuildFile; fileRef = F242D3692F2E634A00B9180F /* PersistedProperty.swift */; };
+		F2490EF230DCCAAC0053617D /* G7SensorKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F2490EF130DCCAAC0053617D /* G7SensorKit.framework */; };
+		F2490EF330DCCAAC0053617D /* G7SensorKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F2490EF130DCCAAC0053617D /* G7SensorKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F24CF32F302E98DE003A55E1 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24CF32E302E98DE003A55E1 /* WelcomeView.swift */; };
 		F24CF330302E98DE003A55E1 /* ExistingUserRestoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24CF328302E98DE003A55E1 /* ExistingUserRestoreView.swift */; };
 		F24CF331302E98DE003A55E1 /* RestoreCoreDataStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24CF32A302E98DE003A55E1 /* RestoreCoreDataStatusView.swift */; };
@@ -645,6 +659,8 @@
 		F2E8D1632F09661C0097F482 /* FoodItemEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E8D1622F09661C0097F482 /* FoodItemEditorSheet.swift */; };
 		F2E8D1672F09676D0097F482 /* NoSearchesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E8D1662F09676D0097F482 /* NoSearchesView.swift */; };
 		F2E8D16B2F0967B50097F482 /* FoodItemsSelectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E8D16A2F0967B50097F482 /* FoodItemsSelectorView.swift */; };
+		F2E915AC30D6C941004DD342 /* LoopKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F2E915AB30D6C941004DD342 /* LoopKit.framework */; };
+		F2E915AD30D6C941004DD342 /* LoopKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F2E915AB30D6C941004DD342 /* LoopKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F2E9DEE630D07680004DD342 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B1A8D182B14D91600E76752 /* WidgetKit.framework */; };
 		F2E9DEE730D07680004DD342 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B1A8D1A2B14D91600E76752 /* SwiftUI.framework */; };
 		F2E9DEF230D07682004DD342 /* FreeAPSWatchWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F2E9DEE530D07680004DD342 /* FreeAPSWatchWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -666,6 +682,7 @@
 		F2FEE7042D2DB1A000A91BB2 /* BGTextField.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2FEE7032D2DB1A000A91BB2 /* BGTextField.swift */; };
 		F5CA3DB1F9DC8B05792BBFAA /* CGMDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9B5C0607505A38F256BF99A /* CGMDataFlow.swift */; };
 		F5F7E6C1B7F098F59EB67EC5 /* TargetsEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA49538D56989D8DA6FCF538 /* TargetsEditorDataFlow.swift */; };
+		F7598BA3AD66268FC11A1EDD /* DirectSensorSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEC9AC5B3CD0F4C6A4A48FB7 /* DirectSensorSettingsView.swift */; };
 		F816825E28DB441200054060 /* HeartBeatManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F816825D28DB441200054060 /* HeartBeatManager.swift */; };
 		F816826028DB441800054060 /* BluetoothTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F816825F28DB441800054060 /* BluetoothTransmitter.swift */; };
 		F90692AA274B7AAE0037068D /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90692A9274B7AAE0037068D /* HealthKitManager.swift */; };
@@ -754,6 +771,18 @@
 				6B1A8D282B14D91700E76752 /* LiveActivityExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F2E915AE30D6C942004DD342 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				F2490EF330DCCAAC0053617D /* G7SensorKit.framework in Embed Frameworks */,
+				F2E915AD30D6C941004DD342 /* LoopKit.framework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F2E9DEF330D07682004DD342 /* Embed Foundation Extensions */ = {
@@ -1161,6 +1190,7 @@
 		3BDEA2DC60EDE0A3CA54DC73 /* TargetsEditorProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TargetsEditorProvider.swift; sourceTree = "<group>"; };
 		3BF768BD6264FF7D71D66767 /* NightscoutConfigProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutConfigProvider.swift; sourceTree = "<group>"; };
 		3DF0175B44AD7F81AE8B7409 /* LauncherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherWidget.swift; sourceTree = "<group>"; };
+		3E0845681B2E6F224CEDD7CB /* DirectSensorStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorStore.swift; sourceTree = "<group>"; };
 		3EA1C501428F782BA987C767 /* WorkoutFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutFeed.swift; sourceTree = "<group>"; };
 		3F60E97100041040446F44E7 /* PumpConfigStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PumpConfigStateModel.swift; sourceTree = "<group>"; };
 		3F8A87AA037BD079BA3528BA /* ConfigEditorDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigEditorDataFlow.swift; sourceTree = "<group>"; };
@@ -1177,6 +1207,7 @@
 		5B1C0000A100000000000001 /* SMBIncrementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMBIncrementTests.swift; sourceTree = "<group>"; };
 		5B8A42073A2D03A278914448 /* AddTempTargetDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddTempTargetDataFlow.swift; sourceTree = "<group>"; };
 		5C018D1680307A31C9ED7120 /* CGMStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CGMStateModel.swift; sourceTree = "<group>"; };
+		5D015635D331B4D62BE39C32 /* DirectSensorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorView.swift; sourceTree = "<group>"; };
 		5D5B4F8B4194BB7E260EF251 /* ConfigEditorStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigEditorStateModel.swift; sourceTree = "<group>"; };
 		5F48C3AC770D4CCD0EA2B0C2 /* AddCarbsDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddCarbsDataFlow.swift; sourceTree = "<group>"; };
 		60744C3E9BB3652895C908CC /* DataTableProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DataTableProvider.swift; sourceTree = "<group>"; };
@@ -1300,9 +1331,12 @@
 		D0BDC6993C1087310EDFC428 /* CREditorRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CREditorRootView.swift; sourceTree = "<group>"; };
 		D1ABFBDB794B34CF280076A2 /* WorkoutIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutIntents.swift; sourceTree = "<group>"; };
 		D295A3F870E826BE371C0BB5 /* AutotuneConfigStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AutotuneConfigStateModel.swift; sourceTree = "<group>"; };
+		D648910E0AFBD62E6B740D38 /* DirectSensorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorTests.swift; sourceTree = "<group>"; };
+		D89E24DE113FF8D0599D26C3 /* DirectSensorSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorSharing.swift; sourceTree = "<group>"; };
 		D97F14812C1AFED3621165A5 /* PumpSettingsEditorProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PumpSettingsEditorProvider.swift; sourceTree = "<group>"; };
 		DA1E00010000000000000001 /* DeviceAlertManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAlertManager.swift; sourceTree = "<group>"; };
 		DA241FB1663EC96FDBE64C8A /* CalibrationsDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalibrationsDataFlow.swift; sourceTree = "<group>"; };
+		DAADC637466346960EDBFA70 /* DirectSensorModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorModel.swift; sourceTree = "<group>"; };
 		DC2C6489D29ECCCAD78E0721 /* NotificationsConfigStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationsConfigStateModel.swift; sourceTree = "<group>"; };
 		E00EEBFD27368630002FF094 /* ServiceAssembly.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ServiceAssembly.swift; sourceTree = "<group>"; };
 		E00EEBFE27368630002FF094 /* SecurityAssembly.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SecurityAssembly.swift; sourceTree = "<group>"; };
@@ -1319,6 +1353,7 @@
 		E9AAB83FB6C3B41EFD1846A0 /* AddTempTargetRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddTempTargetRootView.swift; sourceTree = "<group>"; };
 		E9EF81AB4B10F3992BC62E5E /* WorkoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutManager.swift; sourceTree = "<group>"; };
 		EA6167F66E515440DF47B1CA /* WorkoutSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutSummaryView.swift; sourceTree = "<group>"; };
+		EC3857148462487DD42FB185 /* DirectSensorHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorHost.swift; sourceTree = "<group>"; };
 		F20E9A922FCD0D5300FCACBD /* PumpDisplayInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PumpDisplayInfo.swift; sourceTree = "<group>"; };
 		F20E9A942FCD0D6B00FCACBD /* CgmDisplayInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CgmDisplayInfo.swift; sourceTree = "<group>"; };
 		F20E9A962FD1F69E00FCACBD /* TaskIDBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskIDBox.swift; sourceTree = "<group>"; };
@@ -1368,6 +1403,7 @@
 		F23C877330099F3A0026B83F /* RecentCarbs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentCarbs.swift; sourceTree = "<group>"; };
 		F23C877530099F890026B83F /* Bool+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bool+Extensions.swift"; sourceTree = "<group>"; };
 		F242D3692F2E634A00B9180F /* PersistedProperty.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistedProperty.swift; sourceTree = "<group>"; };
+		F2490EF130DCCAAC0053617D /* G7SensorKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = G7SensorKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		F24CF327302E98DE003A55E1 /* DeviceSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSetupView.swift; sourceTree = "<group>"; };
 		F24CF328302E98DE003A55E1 /* ExistingUserRestoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExistingUserRestoreView.swift; sourceTree = "<group>"; };
 		F24CF329302E98DE003A55E1 /* RecoveryTokenAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTokenAccountView.swift; sourceTree = "<group>"; };
@@ -1501,6 +1537,7 @@
 		F2E8D1622F09661C0097F482 /* FoodItemEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodItemEditorSheet.swift; sourceTree = "<group>"; };
 		F2E8D1662F09676D0097F482 /* NoSearchesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoSearchesView.swift; sourceTree = "<group>"; };
 		F2E8D16A2F0967B50097F482 /* FoodItemsSelectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodItemsSelectorView.swift; sourceTree = "<group>"; };
+		F2E915AB30D6C941004DD342 /* LoopKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = LoopKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2E9DEE530D07680004DD342 /* FreeAPSWatchWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FreeAPSWatchWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2ED20F02FE2174200E33CBC /* LoopOutcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopOutcome.swift; sourceTree = "<group>"; };
 		F2EE83BE2E739AD200D7177E /* CalendarShareRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarShareRootView.swift; sourceTree = "<group>"; };
@@ -1518,6 +1555,7 @@
 		F2FC8B302FDDD33600D389EC /* LastLoopSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LastLoopSnapshot.swift; sourceTree = "<group>"; };
 		F2FC8B322FDDD74000D389EC /* MicronutrientSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicronutrientSnapshot.swift; sourceTree = "<group>"; };
 		F2FEE7032D2DB1A000A91BB2 /* BGTextField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BGTextField.swift; sourceTree = "<group>"; };
+		F3CC4DDE4CC2E29799FC6E5C /* DirectSensorReadings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorReadings.swift; sourceTree = "<group>"; };
 		F69F8A1B19F221AED6A3BEBD /* FreeAPSWatchWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FreeAPSWatchWidget.entitlements; sourceTree = "<group>"; };
 		F816825D28DB441200054060 /* HeartBeatManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HeartBeatManager.swift; sourceTree = "<group>"; };
 		F816825F28DB441800054060 /* BluetoothTransmitter.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BluetoothTransmitter.swift; sourceTree = "<group>"; };
@@ -1530,6 +1568,7 @@
 		FE66D16A291F74F8005D6F77 /* Bundle+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bundle+Extensions.swift"; sourceTree = "<group>"; };
 		FEB27EA52E07D90F0047CB66 /* NSUserDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSUserDefaults.swift; sourceTree = "<group>"; };
 		FEBEEC142E03F45B005473DC /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
+		FEC9AC5B3CD0F4C6A4A48FB7 /* DirectSensorSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSensorSettingsView.swift; sourceTree = "<group>"; };
 		FEFA5C0E299F810B00765C17 /* Core_Data.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = Core_Data.xcdatamodel; sourceTree = "<group>"; };
 		FEFA5C10299F814A00765C17 /* CoreDataStack.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CoreDataStack.swift; sourceTree = "<group>"; };
 		FEFFA7A12929FE49007B8193 /* UIDevice+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIDevice+Extensions.swift"; sourceTree = "<group>"; };
@@ -1567,6 +1606,8 @@
 			files = (
 				CE6B025728F350FF000C5502 /* HealthKit.framework in Frameworks */,
 				38E8755827567AE400975559 /* SwiftDate in Frameworks */,
+				F2490EF230DCCAAC0053617D /* G7SensorKit.framework in Frameworks */,
+				F2E915AC30D6C941004DD342 /* LoopKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2324,6 +2365,8 @@
 				6B1A8D012B14D88B00E76752 /* UniformTypeIdentifiers.framework */,
 				6B1A8D182B14D91600E76752 /* WidgetKit.framework */,
 				6B1A8D1A2B14D91600E76752 /* SwiftUI.framework */,
+				F2490EF130DCCAAC0053617D /* G7SensorKit.framework */,
+				F2E915AB30D6C941004DD342 /* LoopKit.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -2682,6 +2725,10 @@
 				38E8753827554D5900975559 /* Info.plist */,
 				38E8753927554D5900975559 /* PushNotificationPayload.apns */,
 				38E8753527554D5800975559 /* Preview Content */,
+				DAADC637466346960EDBFA70 /* DirectSensorModel.swift */,
+				EC3857148462487DD42FB185 /* DirectSensorHost.swift */,
+				F3CC4DDE4CC2E29799FC6E5C /* DirectSensorReadings.swift */,
+				3E0845681B2E6F224CEDD7CB /* DirectSensorStore.swift */,
 			);
 			path = "FreeAPSWatch WatchKit Extension";
 			sourceTree = "<group>";
@@ -2714,6 +2761,7 @@
 				BC963271961D3A327065145A /* TreatmentsPage.swift */,
 				32F3DABF2E634315BA9B9F57 /* WatchGlanceViews.swift */,
 				EA6167F66E515440DF47B1CA /* WorkoutSummaryView.swift */,
+				5D015635D331B4D62BE39C32 /* DirectSensorView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -2726,6 +2774,7 @@
 				42F021861AA64F23B4BB7305 /* ComplicationPushSchedule.swift */,
 				3EA1C501428F782BA987C767 /* WorkoutFeed.swift */,
 				F25EBF002FC34289009D275F /* WatchMessages.swift */,
+				D89E24DE113FF8D0599D26C3 /* DirectSensorSharing.swift */,
 			);
 			path = WatchManager;
 			sourceTree = "<group>";
@@ -2778,6 +2827,7 @@
 				F23395133091F46500D6581E /* PersistedPropertyTests.swift */,
 				F233A9DF3092241400D6581E /* TempTargetHBTTests.swift */,
 				F2A1C00130950A0100D6581E /* AIFoodAnalysisTests.swift */,
+				D648910E0AFBD62E6B740D38 /* DirectSensorTests.swift */,
 			);
 			path = FreeAPSTests;
 			sourceTree = "<group>";
@@ -3140,6 +3190,7 @@
 			children = (
 				CE94598629E9E4110047C9C6 /* WatchConfigRootView.swift */,
 				4D420D0AF0B8243D1E6DED3D /* WatchActivityFeedDebugView.swift */,
+				FEC9AC5B3CD0F4C6A4A48FB7 /* DirectSensorSettingsView.swift */,
 			);
 			path = View;
 			sourceTree = "<group>";
@@ -3612,6 +3663,7 @@
 				38E8752027554D5700975559 /* Sources */,
 				38E8752127554D5700975559 /* Frameworks */,
 				F2E9DEF330D07682004DD342 /* Embed Foundation Extensions */,
+				F2E915AE30D6C942004DD342 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -4427,6 +4479,10 @@
 				6FFAE524D1D9C262F2407CAE /* SnoozeProvider.swift in Sources */,
 				8194B80890CDD6A3C13B0FEE /* SnoozeStateModel.swift in Sources */,
 				0437CE46C12535A56504EC19 /* SnoozeRootView.swift in Sources */,
+				15D6274531CAB11C7ED8CE21 /* DirectSensorSharing.swift in Sources */,
+				807CDD88CE3FCFBAFB80B1A4 /* DirectSensorModel.swift in Sources */,
+				613716EE2E34709E4461EECA /* DirectSensorReadings.swift in Sources */,
+				F7598BA3AD66268FC11A1EDD /* DirectSensorSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4471,6 +4527,11 @@
 				38E8754727554DF100975559 /* Color+Extensions.swift in Sources */,
 				38E8755927567CA600975559 /* Decimal+Extensions.swift in Sources */,
 				38E8758027595DC600975559 /* BolusConfirmationView.swift in Sources */,
+				8EC64FD8CC99A6276AE2DED4 /* DirectSensorStore.swift in Sources */,
+				4DF40DC76CBCE454DC068DFD /* DirectSensorModel.swift in Sources */,
+				47411A329CD415C7BB03D233 /* DirectSensorHost.swift in Sources */,
+				DCEC1329FD4616B62B2126A0 /* DirectSensorView.swift in Sources */,
+				1117575532B3C49905F452A1 /* DirectSensorReadings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4494,6 +4555,7 @@
 				38FCF3F925E902C20078B0D1 /* FileStorageTests.swift in Sources */,
 				F23395103090E52900D6581E /* GlucoseSmoothingTests.swift in Sources */,
 				F2A1C00230950A0100D6581E /* AIFoodAnalysisTests.swift in Sources */,
+				042F58EEBFF235318E926633 /* DirectSensorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4510,6 +4572,7 @@
 				82C3BF036D8BA7B1F883EC03 /* GlucoseChartView.swift in Sources */,
 				6B1A8D1E2B14D91600E76752 /* LiveActivityBundle.swift in Sources */,
 				6B1A8D202B14D91600E76752 /* LiveActivity.swift in Sources */,
+				BC0B1438AD3F06E5CE435B3E /* DirectSensorReadings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4526,6 +4589,8 @@
 				E04EF4416EE60993E40A1A2B /* WatchGlucoseHeader.swift in Sources */,
 				1054045FC14DDA1E19C47F01 /* GlucoseChartView.swift in Sources */,
 				5D0688031294D59788905C7A /* ComplicationStore.swift in Sources */,
+				C7F699D94B2400817E88A467 /* DirectSensorReadings.swift in Sources */,
+				7338B17A56367754C2786E12 /* DirectSensorStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4930,6 +4995,7 @@
 				INFOPLIST_FILE = FreeAPSWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = iAPS;
 				INFOPLIST_KEY_CLKComplicationPrincipalClass = "$(PRODUCT_MODULE_NAME).ComplicationController";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "iAPS connects to your glucose sensor to show its readings on the watch.";
 				INFOPLIST_KEY_NSHealthClinicalHealthRecordsShareUsageDescription = "iAPS does not use clinical health records.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "iAPS reads heart rate, steps and workout data to show them next to your glucose.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "iAPS needs this to run workouts, and saves them to Health only when you turn that on.";
@@ -4951,7 +5017,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.6;
 			};
 			name = Debug;
 		};
@@ -4976,6 +5042,7 @@
 				INFOPLIST_FILE = FreeAPSWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = iAPS;
 				INFOPLIST_KEY_CLKComplicationPrincipalClass = "$(PRODUCT_MODULE_NAME).ComplicationController";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "iAPS connects to your glucose sensor to show its readings on the watch.";
 				INFOPLIST_KEY_NSHealthClinicalHealthRecordsShareUsageDescription = "iAPS does not use clinical health records.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "iAPS reads heart rate, steps and workout data to show them next to your glucose.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "iAPS needs this to run workouts, and saves them to Health only when you turn that on.";
@@ -4997,7 +5064,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.6;
 			};
 			name = Release;
 		};

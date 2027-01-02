@@ -2,8 +2,9 @@ import SwiftUI
 
 /// How the watch app's activity feed and the phone's complication pushes behave: a summary per hour of the day and
 /// over the period, an export of the raw records (times and kinds only), and the newest arrivals, newest first
-/// (`WatchActivityArrivalLog.shownArrivals`). Read from UserDefaults when shown; both logs are bounded in count and
-/// age (`WatchActivityArrivalLog`, `ComplicationPushLog`).
+/// (`WatchActivityArrivalLog.shownArrivals`), and when the samples of the watch's sensor wakes came against the loop.
+/// Read from UserDefaults when shown; the logs are bounded (`WatchActivityArrivalLog`, `ComplicationPushLog`,
+/// `WatchLoopCycleLog`).
 struct WatchActivityFeedDebugView: View {
     private enum Period: Hashable {
         case day
@@ -14,6 +15,7 @@ struct WatchActivityFeedDebugView: View {
 
     @State private var log = WatchActivityArrivalStore.load()
     @State private var pushLog = ComplicationPushLogStore.load()
+    @State private var cycles = WatchLoopCycleStore.load().cycles
     @State private var now = Date()
     @State private var period = Period.day
 
@@ -41,6 +43,8 @@ struct WatchActivityFeedDebugView: View {
                     "Contacts are activity samples from the watch. Refresh delay is from the time a background refresh was requested for to when it ran; refreshes 0 and 1 after a push or leaving the app were asked 10 minutes ahead, fallbacks 30."
                 )
             }
+
+            loopSection(WatchLoopTimingStatistics(arrivals: log.arrivals, cycles: cycles, now: now))
 
             Section {
                 ForEach(statistics.hours.filter { !$0.isEmpty }, id: \.hour) { hour in
@@ -102,15 +106,69 @@ struct WatchActivityFeedDebugView: View {
         .navigationTitle("Activity feed")
         .toolbar {
             ShareLink(
-                item: WatchFeedExport.csv(arrivals: log.arrivals, pushes: pushLog.records),
+                item: WatchFeedExport.csv(arrivals: log.arrivals, pushes: pushLog.records, cycles: cycles),
                 preview: SharePreview("Watch feed records")
             )
         }
         .refreshable {
             log = WatchActivityArrivalStore.load()
             pushLog = ComplicationPushLogStore.load()
+            cycles = WatchLoopCycleStore.load().cycles
             now = Date()
         }
+    }
+
+    private func loopSection(_ statistics: WatchLoopTimingStatistics) -> some View {
+        Section {
+            if statistics.routes.isEmpty {
+                Text("No samples from sensor wakes yet").foregroundStyle(.secondary)
+            }
+            ForEach(statistics.routes, id: \.route) { stats in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(Self.title(stats.route))
+                        Spacer()
+                        Text("\(stats.count) samples").foregroundStyle(.secondary)
+                    }
+                    Group {
+                        Text(
+                            WatchLoopTiming.Position.allCases
+                                .map { "\($0.rawValue) \(stats.share($0).map { "\($0)%" } ?? "—")" }
+                                .joined(separator: ", ") + ", no cycle \(stats.withoutCycle)"
+                        )
+                        if let lag = stats.lag {
+                            Text("from the cycle's start: median \(Self.lag(lag.median)), 90% \(Self.lag(lag.p90))")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .monospacedDigit()
+            }
+            row(
+                "Cycles without a sample under \(Self.duration(WatchLoopTimingStatistics.freshFor))",
+                "\(statistics.cyclesWithoutFreshSample) of \(statistics.cycles)"
+            )
+        } header: {
+            Text("Sensor wakes and the loop, last 24 hours")
+        } footer: {
+            Text(
+                "When the watch's sample for a sensor reading arrived against the phone's loop cycle for the same reading. The samples are for display only. A negative time is before the start."
+            )
+        }
+    }
+
+    nonisolated private static func title(_ route: WatchActivityRoute) -> String {
+        switch route {
+        case .direct: return "Direct"
+        case .queued: return "Queued, phone not reachable"
+        case .queuedAfterFailure: return "Queued, direct failed"
+        }
+    }
+
+    /// "-3 s", "12 s", "4 min"
+    nonisolated private static func lag(_ seconds: TimeInterval) -> String {
+        (seconds <= -0.5 ? "-" : "") + duration(abs(seconds))
     }
 
     @ViewBuilder private func overview(_ statistics: WatchFeedStatistics) -> some View {

@@ -1146,6 +1146,7 @@ extension WatchSessionDelegate: WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error _: Error?) {
         debug(.service, "WCSession is activated: \(state == .activated)")
         guard state == .activated else { return }
+        DirectSensorRelay.sessionActivated()
         // the watch's last context, possibly received while this app was not running; stale ones read as inactive
         receiveSamples(session.receivedApplicationContext, transport: .context)
     }
@@ -1155,12 +1156,14 @@ extension WatchSessionDelegate: WCSessionDelegate {
         receiveSamples(applicationContext, transport: .context)
     }
 
-    /// activity samples queued while the phone was not reachable
+    /// activity samples queued while the phone was not reachable, and the direct sensor reader's status
     func session(_: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if DirectSensorRelay.receive(userInfo, reply: nil, queued: true) { return }
         receiveSamples(userInfo, transport: .userInfo)
     }
 
     func session(_: WCSession, didReceiveMessage message: [String: Any]) {
+        if DirectSensorRelay.receive(message, reply: nil) { return }
         // before the generic log line, which would print the payload
         if message[WorkoutSample.transferKey] != nil || message[WatchActivitySample.transferKey] != nil {
             receiveSamples(message, transport: .message)
@@ -1215,6 +1218,7 @@ extension WatchSessionDelegate: WCSessionDelegate {
     }
 
     func session(_: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        if DirectSensorRelay.receive(message, reply: replyHandler) { return }
         // a pull from the watch's background refresh, with its activity sample; before the generic handling,
         // which would log the payload
         if message[WatchPullResult.requestKey] != nil {
@@ -1253,6 +1257,7 @@ extension WatchSessionDelegate: WCSessionDelegate {
     func session(_: WCSession, didReceiveMessageData _: Data) {}
 
     func sessionReachabilityDidChange(_ session: WCSession) {
+        DirectSensorRelay.reachabilityChanged(session.isReachable)
         guard session.isReachable else { return }
         guard let manager else { return }
         Task {

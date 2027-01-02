@@ -80,7 +80,7 @@ private struct WorkoutMetricsScreen: View {
             WorkoutNowLines(primary: activity.primaryMetric)
         case .chart:
             WatchChartArea(
-                snapshot: state.complication,
+                snapshot: state.displaySnapshot,
                 treatments: state.chartTreatments,
                 now: state.timerDate,
                 history: WatchChartSection.workoutHistory
@@ -101,7 +101,7 @@ private struct WorkoutGlucoseHeader: View {
 
     var body: some View {
         let glance = state.glucoseGlance
-        let snapshot = state.complication
+        let snapshot = state.displaySnapshot
         VStack(alignment: .leading, spacing: 2) {
             WatchGlucoseRow(
                 glance: glance,

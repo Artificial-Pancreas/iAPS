@@ -3,9 +3,10 @@ import WidgetKit
 
 // Glucose in the small complication families, by the rectangular view's rules (`ComplicationSnapshot.SmallFamilyText`):
 // a stale reading is grey with its age in orange, an old one loses its trend and delta, and "--" stands in without
-// a snapshot.
+// a snapshot. The source of a fresh reading shows as a symbol in the circular and inline ones; the corner has no room.
 
-/// The value with the trend under it, and the age beside the trend from stale on.
+/// The value with the trend under it, and beside the trend the reading's source, from stale on its age.
+/// What it draws is compared by `ComplicationSnapshot.drawsSame`: keep both in step.
 struct ComplicationCircularView: View {
     let entry: ComplicationEntry
 
@@ -20,7 +21,7 @@ struct ComplicationCircularView: View {
                     .foregroundStyle(foreground)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                if text.trend != nil || text.age != nil {
+                if text.trend != nil || text.age != nil || text.source != nil {
                     HStack(spacing: 2) {
                         if let trend = text.trend {
                             Text(trend)
@@ -29,6 +30,11 @@ struct ComplicationCircularView: View {
                         if let age = text.age {
                             Text(age)
                                 .foregroundStyle(Color.orange)
+                        }
+                        if let source = text.source {
+                            Image(systemName: source.symbolName)
+                                .font(.system(size: 9))
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                     .font(.system(size: 12, weight: .semibold))
@@ -42,6 +48,7 @@ struct ComplicationCircularView: View {
 }
 
 /// The value in the corner; trend, delta and age along the curve.
+/// What it draws is compared by `ComplicationSnapshot.drawsSame`: keep both in step.
 struct ComplicationCornerView: View {
     let entry: ComplicationEntry
 
@@ -68,10 +75,16 @@ struct ComplicationCornerView: View {
 }
 
 /// One line of text: the face draws the inline family in its own style, so the age is the only staleness cue.
+/// What it draws is compared by `ComplicationSnapshot.drawsSame`: keep both in step.
 struct ComplicationInlineView: View {
     let entry: ComplicationEntry
 
     var body: some View {
-        Text(ComplicationSnapshot.SmallFamilyText(entry.snapshot, at: entry.date).inlineText)
+        let text = ComplicationSnapshot.SmallFamilyText(entry.snapshot, at: entry.date)
+        if let source = text.source {
+            Label(text.inlineText, systemImage: source.symbolName)
+        } else {
+            Text(text.inlineText)
+        }
     }
 }

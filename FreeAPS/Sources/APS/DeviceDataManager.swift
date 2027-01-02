@@ -23,6 +23,9 @@ protocol DeviceDataManager: Sendable {
 
     func cgmInfo() -> GlucoseSourceInfo?
 
+    /// The active CGM manager, for device-specific features outside the loop; nil without one.
+    func activeCGMManager() -> CGMManager?
+
     func createBolusProgressReporter() -> DoseProgressReporter?
 
     func removePumpAsCGM() async
@@ -1445,6 +1448,10 @@ extension BaseDeviceDataManager {
     nonisolated func cgmInfo() -> GlucoseSourceInfo? {
         guard let cgmManager = self.cgmManager else { return nil }
         return KnownPlugins.cgmInfo(for: cgmManager)
+    }
+
+    nonisolated func activeCGMManager() -> CGMManager? {
+        cgmManager
     }
 }
 

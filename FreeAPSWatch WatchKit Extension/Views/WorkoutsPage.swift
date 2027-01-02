@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Third page without a session: the activity types that start a workout session, as cards in the Workout app's
-// style, the last one started first.
+// style, the last one started first; below them the sensor the watch reads itself, while it is on.
 struct WorkoutsPage: View {
     @EnvironmentObject var workout: WorkoutManager
 
@@ -24,6 +24,7 @@ struct WorkoutsPage: View {
                     startingActivity: workout.phase == .starting ? startingActivity : nil,
                     pick: start
                 )
+                DirectSensorRow()
             }
             .scenePadding(.horizontal)
         }
@@ -94,8 +95,7 @@ struct WorkoutActivityCards: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(EdgeInsets(top: 8, leading: 8, bottom: 9, trailing: 8))
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .workoutsPageCard(tint.opacity(0.14))
         }
         .buttonStyle(.plain)
         .overlay(alignment: .topTrailing) {
@@ -113,6 +113,52 @@ struct WorkoutActivityCards: View {
                 .padding(8)
             }
         }
+    }
+}
+
+extension View {
+    /// The shape of everything on the workouts page that can be tapped.
+    func workoutsPageCard(_ fill: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return background(fill, in: shape).contentShape(shape)
+    }
+}
+
+/// A row in the look of the activity cards, of single height: the symbol on a tinted circle, a title and a status that
+/// takes two lines when it is long. The label of a plain button.
+struct WorkoutsPageRow: View {
+    let symbolName: String
+    let title: String
+    let status: String
+    let tint: Color
+    var statusColor = Color.secondary
+
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 28
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbolName)
+                .font(.system(size: iconSize * 0.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: iconSize, height: iconSize)
+                .background(tint.opacity(0.25), in: Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(status)
+                    .font(.footnote)
+                    .foregroundStyle(statusColor)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .workoutsPageCard(tint.opacity(0.14))
     }
 }
 

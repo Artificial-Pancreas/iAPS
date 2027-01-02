@@ -420,6 +420,8 @@ struct WatchActivityArrival: Codable, Equatable, Sendable {
     var lastPull: WatchPullOutcome?
     /// heart-rate measurements in the sample's batch; nil without a batch
     var heartRateCount: Int?
+    /// `WatchActivityRoute` raw value
+    var route: String?
 
     /// the refresh's delay past the date requested
     var refreshDelay: TimeInterval? {
@@ -539,22 +541,227 @@ enum WatchActivityArrivalStore {
     }
 }
 
+/// One cycle of the phone's loop, for comparing when the watch's samples arrived. Times only.
+struct WatchLoopCycle: Codable, Equatable, Sendable {
+    let startedAt: Date
+    /// nil while it runs, and when the app ended before it did
+    var endedAt: Date?
+    /// the time of the newest CGM reading the phone had at the start
+    let readingAt: Date?
+}
+
+/// The most recent cycles, oldest first.
+struct WatchLoopCycleLog: Sendable {
+    /// two days of a 5-minute loop
+    static let capacity = 600
+
+    private(set) var cycles: [WatchLoopCycle]
+    /// a cycle this process saw start; one left open by an earlier process never gets an end
+    private var isRunning = false
+
+    init(cycles: [WatchLoopCycle] = []) {
+        self.cycles = cycles.suffix(Self.capacity)
+    }
+
+    mutating func started(at date: Date, readingAt: Date?) {
+        cycles.append(WatchLoopCycle(startedAt: date, endedAt: nil, readingAt: readingAt))
+        cycles.removeFirst(max(0, cycles.count - Self.capacity))
+        isRunning = true
+    }
+
+    /// False without a running cycle.
+    @discardableResult mutating func ended(at date: Date) -> Bool {
+        guard isRunning, let last = cycles.indices.last else { return false }
+        isRunning = false
+        cycles[last].endedAt = date
+        return true
+    }
+}
+
+/// The cycle log in UserDefaults.
+enum WatchLoopCycleStore {
+    private static let key = "watchActivity.loopCycles"
+
+    static func load(from defaults: UserDefaults = .standard) -> WatchLoopCycleLog {
+        let cycles = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([WatchLoopCycle].self, from: $0) }
+        return WatchLoopCycleLog(cycles: cycles ?? [])
+    }
+
+    static func save(_ log: WatchLoopCycleLog, to defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(log.cycles) else { return }
+        defaults.set(data, forKey: key)
+    }
+}
+
+/// Where a sample's arrival falls against the loop cycle for the same reading.
+struct WatchLoopTiming: Equatable, Sendable {
+    enum Position: String, CaseIterable, Sendable {
+        case before
+        case during
+        case after
+    }
+
+    /// a cycle without a recorded end counts as over after this long
+    static let longestCycle: TimeInterval = .minutes(5)
+    /// half of the 5 minutes between CGM readings
+    static let matchTolerance: TimeInterval = .minutes(2.5)
+    /// reading times closer than this are the same reading
+    static let sameReading: TimeInterval = .seconds(30)
+
+    let position: Position
+    /// from the cycle's start to the arrival, negative before it
+    let lag: TimeInterval
+
+    init(arrivedAt: Date, cycle: WatchLoopCycle) {
+        lag = arrivedAt.timeIntervalSince(cycle.startedAt)
+        if lag <= 0 {
+            position = .before
+        } else {
+            position = arrivedAt <= cycle.endedAt ?? cycle.startedAt.addingTimeInterval(Self.longestCycle) ? .during : .after
+        }
+    }
+
+    /// The first cycle of each reading, in order: a repeat on the same reading (a retry, a temp basal's end) is left out.
+    static func firstCycles(_ cycles: [WatchLoopCycle]) -> [WatchLoopCycle] {
+        var newest = Date.distantPast
+        return cycles.filter { cycle in
+            guard let reading = cycle.readingAt, reading.timeIntervalSince(newest) >= sameReading else { return false }
+            newest = reading
+            return true
+        }
+    }
+
+    /// The cycle for the reading that woke the watch at `sampleAt`, of `firstCycles`: the watch and the phone hear the
+    /// sensor at about the reading's time. Nil when the phone ran none for it.
+    static func cycle(forSampleAt sampleAt: Date, in firstCycles: [WatchLoopCycle]) -> WatchLoopCycle? {
+        func distance(_ cycle: WatchLoopCycle) -> TimeInterval {
+            abs((cycle.readingAt ?? .distantPast).timeIntervalSince(sampleAt))
+        }
+        return firstCycles.min { distance($0) < distance($1) }.flatMap { distance($0) <= matchTolerance ? $0 : nil }
+    }
+}
+
+/// How the samples of the watch's sensor wakes met the phone's loop cycles over a period, by route.
+struct WatchLoopTimingStatistics: Equatable, Sendable {
+    /// a sample older than this at a cycle's start is from an earlier reading
+    static let freshFor: TimeInterval = .minutes(3)
+
+    struct RouteStats: Equatable, Sendable {
+        let route: WatchActivityRoute
+        let count: Int
+        let positions: [WatchLoopTiming.Position: Int]
+        /// the phone ran no cycle for the reading, or has not yet
+        let withoutCycle: Int
+        /// from the cycle's start to the arrival
+        let lag: WatchFeedStatistics.Spread?
+
+        /// percent of the samples with a cycle; nil without any
+        func share(_ position: WatchLoopTiming.Position) -> Int? {
+            let matched = count - withoutCycle
+            guard matched > 0 else { return nil }
+            return Int((Double(positions[position] ?? 0) / Double(matched) * 100).rounded())
+        }
+    }
+
+    /// only routes with samples
+    let routes: [RouteStats]
+    /// cycles on a new reading
+    let cycles: Int
+    /// those that started without a sample taken within `freshFor`, of any wake
+    let cyclesWithoutFreshSample: Int
+
+    init(arrivals: [WatchActivityArrival], cycles: [WatchLoopCycle], now: Date, period: TimeInterval = .hours(24)) {
+        // samples from before the first recorded cycle have nothing to be compared with
+        let start = max(now.addingTimeInterval(-period), cycles.first?.startedAt ?? .distantFuture)
+        let firstCycles = WatchLoopTiming.firstCycles(cycles)
+        let samples = arrivals.filter {
+            $0.wake == WatchWakeKind.bluetooth.rawValue && $0.sampleAt >= start && $0.arrivedAt <= now
+        }
+        routes = WatchActivityRoute.allCases.compactMap { route in
+            let sent = samples.filter { Self.route(of: $0) == route }
+            guard !sent.isEmpty else { return nil }
+            let timings = sent.compactMap { arrival in
+                WatchLoopTiming.cycle(forSampleAt: arrival.sampleAt, in: firstCycles)
+                    .map { WatchLoopTiming(arrivedAt: arrival.arrivedAt, cycle: $0) }
+            }
+            return RouteStats(
+                route: route,
+                count: sent.count,
+                positions: timings.reduce(into: [:]) { $0[$1.position, default: 0] += 1 },
+                withoutCycle: sent.count - timings.count,
+                lag: WatchFeedStatistics.Spread(timings.map(\.lag))
+            )
+        }
+
+        let recent = firstCycles.filter { $0.startedAt >= start && $0.startedAt <= now }
+        let candidates = arrivals.filter { $0.sampleAt >= start.addingTimeInterval(-Self.freshFor) }
+        self.cycles = recent.count
+        cyclesWithoutFreshSample = recent.filter { cycle in
+            !candidates.contains {
+                $0.arrivedAt <= cycle.startedAt && cycle.startedAt.timeIntervalSince($0.sampleAt) < Self.freshFor
+            }
+        }.count
+    }
+
+    /// The transport that brought it decides; the watch's own word tells a failed direct send from a plain queued one.
+    static func route(of arrival: WatchActivityArrival) -> WatchActivityRoute {
+        guard arrival.transport != .message else { return .direct }
+        return arrival.route == WatchActivityRoute.queuedAfterFailure.rawValue ? .queuedAfterFailure : .queued
+    }
+}
+
 /// The phone's store of the activity samples the watch app sends: in memory only, never an input to dosing.
 /// Thread-safe; readers ask for the latest heart rate, recent steps and freshness without knowing the transport.
 /// Each new sample also goes to `AppCoordinator.watchActivity` for display, and its arrival (no values) to
-/// `WatchActivityArrivalStore`.
-final class WatchActivityFeed: Sendable {
+/// `WatchActivityArrivalStore`. The times of the loop's cycles go to `WatchLoopCycleStore` beside it.
+final class WatchActivityFeed: LifetimeOwner {
     private struct State: Sendable {
         var history = WatchActivityHistory()
         var arrivals: WatchActivityArrivalLog
+        var cycles: WatchLoopCycleLog
     }
+
+    let lifetime = CancelBag()
 
     private let state: OSAllocatedUnfairLock<State>
     private let appCoordinator: AppCoordinator
+    /// thread-safe
+    private nonisolated(unsafe) let defaults: UserDefaults
 
-    init(appCoordinator: AppCoordinator) {
+    init(appCoordinator: AppCoordinator, defaults: UserDefaults = .standard) {
         self.appCoordinator = appCoordinator
-        state = OSAllocatedUnfairLock(initialState: State(arrivals: WatchActivityArrivalStore.load()))
+        self.defaults = defaults
+        state = OSAllocatedUnfairLock(initialState: State(
+            arrivals: WatchActivityArrivalStore.load(from: defaults),
+            cycles: WatchLoopCycleStore.load(from: defaults)
+        ))
+        // stamped as the loop publishes, stored later, so the loop does not wait for the store
+        let changes = appCoordinator.isLooping.dropFirst().map { [glucose = appCoordinator.glucoseRaw] isLooping in
+            LoopChange(
+                isLooping: isLooping,
+                at: Date(),
+                // newest -> oldest
+                readingAt: isLooping ? glucose.value.first { $0.type != GlucoseType.manual.rawValue }?.dateString : nil
+            )
+        }
+        observe(changes) { me, change in me.loopChanged(change) }
+    }
+
+    private struct LoopChange: Sendable {
+        let isLooping: Bool
+        let at: Date
+        let readingAt: Date?
+    }
+
+    private func loopChanged(_ change: LoopChange) {
+        state.withLock { state in
+            if change.isLooping {
+                state.cycles.started(at: change.at, readingAt: change.readingAt)
+            } else {
+                guard state.cycles.ended(at: change.at) else { return }
+            }
+            WatchLoopCycleStore.save(state.cycles, to: defaults)
+        }
     }
 
     /// A WatchConnectivity payload; ignored without a decodable sample.
@@ -588,10 +795,11 @@ final class WatchActivityFeed: Sendable {
                 refreshPreferredAt: sample.refreshPreferredDate,
                 refreshChain: sample.refreshChain,
                 lastPull: sample.lastPull,
-                heartRateCount: sample.heartRates?.count
+                heartRateCount: sample.heartRates?.count,
+                route: sample.route
             )
             guard state.arrivals.record(arrival) else { return }
-            WatchActivityArrivalStore.save(state.arrivals)
+            WatchActivityArrivalStore.save(state.arrivals, to: defaults)
         }
     }
 
@@ -762,32 +970,51 @@ enum WatchFeedExport {
     static let header = [
         "record", "time", "sample_time", "source", "transport", "wake", "launched", "refresh_requested_for", "refresh_chain",
         "pull_time", "pull_replied", "pull_seconds", "pull_reloaded", "heart_rate_count", "push_reason",
-        "remaining_after", "seconds_since_contact"
+        "remaining_after", "seconds_since_contact", "route", "cycle_start", "cycle_position", "cycle_lag_seconds",
+        "cycle_end"
     ].joined(separator: ",")
 
-    /// One line per record, arrivals then pushes, each oldest first; dates in ISO 8601 UTC, empty when unknown.
-    static func csv(arrivals: [WatchActivityArrival], pushes: [ComplicationPushRecord]) -> String {
+    /// One line per record, arrivals, pushes, then loop cycles, each oldest first; dates in ISO 8601 UTC, empty when
+    /// unknown. The cycle columns of an arrival are those of the cycle for the same reading, for sensor wakes only; a
+    /// cycle's `sample_time` is the time of its reading.
+    static func csv(
+        arrivals: [WatchActivityArrival],
+        pushes: [ComplicationPushRecord],
+        cycles: [WatchLoopCycle] = []
+    ) -> String {
+        let firstCycles = WatchLoopTiming.firstCycles(cycles)
         let formatter = ISO8601DateFormatter()
         func date(_ date: Date?) -> String { date.map(formatter.string(from:)) ?? "" }
         func flag(_ value: Bool?) -> String { value.map { $0 ? "1" : "0" } ?? "" }
         func seconds(_ value: TimeInterval?) -> String { value.map { String(format: "%.1f", $0) } ?? "" }
 
         let arrivalLines = arrivals.sorted { $0.arrivedAt < $1.arrivedAt }.map { arrival in
-            [
+            let cycle = arrival.wake == WatchWakeKind.bluetooth.rawValue ?
+                WatchLoopTiming.cycle(forSampleAt: arrival.sampleAt, in: firstCycles) : nil
+            let timing = cycle.map { WatchLoopTiming(arrivedAt: arrival.arrivedAt, cycle: $0) }
+            return [
                 "arrival", date(arrival.arrivedAt), date(arrival.sampleAt), arrival.source, arrival.transport.rawValue,
                 arrival.wake ?? "", flag(arrival.launched), date(arrival.refreshPreferredAt),
                 arrival.refreshChain.map { "\($0)" } ?? "",
                 date(arrival.lastPull?.at), flag(arrival.lastPull?.replied), seconds(arrival.lastPull?.duration),
-                flag(arrival.lastPull?.reloaded), arrival.heartRateCount.map { "\($0)" } ?? "", "", "", ""
+                flag(arrival.lastPull?.reloaded), arrival.heartRateCount.map { "\($0)" } ?? "", "", "", "",
+                arrival.route ?? "", date(cycle?.startedAt), timing?.position.rawValue ?? "", seconds(timing?.lag),
+                date(cycle?.endedAt)
             ].map(field).joined(separator: ",")
         }
         let pushLines = pushes.sorted { $0.at < $1.at }.map { push in
             [
                 "push", date(push.at), "", "", "", "", "", "", "", "", "", "", "", "", push.reason, "\(push.remainingAfter)",
-                seconds(push.sinceContact)
+                seconds(push.sinceContact), "", "", "", "", ""
             ].map(field).joined(separator: ",")
         }
-        return ([header] + arrivalLines + pushLines).joined(separator: "\n") + "\n"
+        let cycleLines = cycles.map { cycle in
+            (
+                ["cycle", date(cycle.startedAt), date(cycle.readingAt)] + Array(repeating: "", count: 15) +
+                    [date(cycle.startedAt), "", "", date(cycle.endedAt)]
+            ).joined(separator: ",")
+        }
+        return ([header] + arrivalLines + pushLines + cycleLines).joined(separator: "\n") + "\n"
     }
 
     /// quoted when it holds a comma, a quote or a line break (a tag from another build)
